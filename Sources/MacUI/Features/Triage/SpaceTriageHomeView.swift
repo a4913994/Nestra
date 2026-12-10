@@ -3,18 +3,21 @@ import DesignTokens
 import DeviceModels
 import SwiftUI
 
-/// Next-Generation Original "Space" Stage ("Warm Titanium & Signal Persimmon"):
-/// - Top Editorial Space Declaration (44pt sculptural metric + contextual insight + honest USB Popover)
-/// - Center Direct-Manipulation Dual Stage: Interactive Squarified Space Map <-> Bidirectional Living iPhone
-/// - Bottom Frameless 3-Column Precision Telemetry Strip (zero Bento 5-box mimicry!)
+/// Next-Generation "Space" Stage — Rich, Full, Zero Empty Black Boxes:
+/// 1. Editorial 44pt available-space header + full-width 4-segment Stacked Storage Ribbon
+///    (clicking "系统与缓存" opens a dedicated, honest System & Cache Popover — NEVER Hardware Diagnostics!)
+/// 2. Rich 2×3 Heavy Apps Showcase Grid (38pt real HD PNG icons + binary/data micro-bars + live streaming hydration)
+///    bidirectionally linked with the 20-icon living iPhone on the right
+/// 3. Direct Real iPhone Camera Roll Filmstrip (6 crisp real /DCIM thumbnails right on the landing stage)
+/// 4. Frameless 3-column precision telemetry strip at bottom
 public struct SpaceTriageHomeView: View {
     @Environment(\.colorScheme) private var scheme
     let store: NestCleanAppStore
     let onSwitchTab: (WorkspaceTab) -> Void
 
     @State private var highlightedBundleID: String?
-    @State private var hoveredBlock: SpaceTreemapItem?
     @State private var showCablePopover = false
+    @State private var showSystemCachePopover = false
 
     public init(store: NestCleanAppStore, onSwitchTab: @escaping (WorkspaceTab) -> Void) {
         self.store = store
@@ -23,7 +26,7 @@ public struct SpaceTriageHomeView: View {
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
                 if let pending = store.pendingResumeTasks.first {
                     inlineNoticeStrip(
                         tone: NestColors.amber,
@@ -41,178 +44,431 @@ public struct SpaceTriageHomeView: View {
                 }
 
                 if let ov = store.overview {
-                    editorialSpaceHeader(ov)
-                    dualInteractiveStage(ov)
+                    editorialHeaderAndRibbon(ov)
+
+                    HStack(alignment: .top, spacing: 28) {
+                        // Left: Rich Actionable Stage (2×3 Heavy Apps + 6-Photo Real DCIM Filmstrip)
+                        VStack(alignment: .leading, spacing: 18) {
+                            heavyAppsShowcaseSection(ov)
+                            cameraRollFilmstripSection(ov)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        // Right: Bidirectional Living Physical iPhone (20 real installed App icons!)
+                        LiveiPhoneDeviceView(
+                            overview: ov,
+                            topApps: store.apps.sorted { $0.totalDiskBytes > $1.totalDiskBytes },
+                            client: store.client,
+                            isWaitingMode: false,
+                            highlightedBundleID: highlightedBundleID,
+                            stagedBundleIDs: store.stagedBundleIDs,
+                            onHoverApp: { app in
+                                highlightedBundleID = app?.bundleID
+                            },
+                            onTapApp: { app in
+                                store.toggleStagedApp(app.bundleID)
+                            },
+                            onTapBattery: {
+                                store.showHardwareReport = true
+                            }
+                        )
+                    }
+
                     NestHairlineDivider()
                     bottomTelemetryStrip(ov)
                 }
             }
             .padding(.horizontal, 40)
-            .padding(.top, 16)
+            .padding(.top, 14)
             .padding(.bottom, 22)
         }
     }
 
-    // MARK: - 1. Editorial Open Space Declaration
+    // MARK: - 1. Editorial Header + Full-Width Interactive Storage Ribbon
 
-    private func editorialSpaceHeader(_ ov: DeviceOverview) -> some View {
+    private func editorialHeaderAndRibbon(_ ov: DeviceOverview) -> some View {
         let total = max(1.0, Double(ov.storage.totalBytes))
         let usedPct = Int((Double(ov.storage.usedBytes) / total * 100.0).rounded())
-        let top6Bytes = store.apps.sorted { $0.totalDiskBytes > $1.totalDiskBytes }.prefix(6).reduce(Int64(0)) { $0 + $1.totalDiskBytes }
+        let measuredApps = store.apps.reduce(Int64(0)) { $0 + $1.totalDiskBytes }
+        let appsBytes = measuredApps > 0 ? measuredApps : ov.storage.appsBytes
+        let photosBytes = (store.deviceMediaIndex?.totalBytes ?? 0) > 0 ? (store.deviceMediaIndex?.totalBytes ?? 0) : ov.storage.photosBytes
+        let systemOtherBytes = max(0, ov.storage.usedBytes - appsBytes - photosBytes)
         let usbShort = store.usbCable?.speedLabel.components(separatedBy: " ").prefix(2).joined(separator: " ") ?? "USB 2.0"
 
-        return HStack(alignment: .bottom, spacing: 20) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("可用空间")
-                    .font(NestFont.captionMedium)
-                    .foregroundStyle(NestColors.textTertiary)
-
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .bottom, spacing: 16) {
                 HStack(alignment: .firstTextBaseline, spacing: 14) {
                     Text(ByteFormat.gbString(ov.storage.availableBytes))
-                        .font(.system(size: 44, weight: .light).monospacedDigit())
+                        .font(.system(size: 42, weight: .light).monospacedDigit())
                         .tracking(-1.0)
                         .foregroundStyle(NestColors.textPrimary)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(ov.device.modelName) 已用 \(usedPct)%（\(ByteFormat.gbString(ov.storage.usedBytes)) / \(ByteFormat.gbString(ov.storage.totalBytes))）")
+                        Text("可用空间 · \(ov.device.modelName) 已用 \(usedPct)%")
                             .font(NestFont.bodyMedium)
                             .monospacedDigit()
                             .foregroundStyle(NestColors.textSecondary)
-                        if top6Bytes > 0 {
-                            Text("前 6 个常用应用占了 \(ByteFormat.gbString(top6Bytes)) · 点击下方任意区块加入整理托盘")
-                                .font(NestFont.caption)
-                                .monospacedDigit()
+                        Text("已用 \(ByteFormat.gbString(ov.storage.usedBytes)) / \(ByteFormat.gbString(ov.storage.totalBytes)) · 点击下方应用或右侧手机图标直接加入整理托盘")
+                            .font(NestFont.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(NestColors.textTertiary)
+                    }
+                }
+
+                Spacer()
+
+                HStack(spacing: 8) {
+                    Button {
+                        showCablePopover.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("iOS \(ov.device.productVersion) · \(usbShort)")
+                            Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold))
+                        }
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                    .popover(isPresented: $showCablePopover, arrowEdge: .bottom) {
+                        usbCapabilityPopover(ov)
+                    }
+
+                    Button("硬件检测") {
+                        store.showHardwareReport = true
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                }
+            }
+
+            // Sleek full-width 9pt Stacked Storage Ribbon (keeps System & Cache tidy instead of eating 50% of the screen!)
+            VStack(alignment: .leading, spacing: 7) {
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(NestColors.barTrack)
+                        HStack(spacing: 2) {
+                            if appsBytes > 0 {
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(NestColors.sand)
+                                    .frame(width: max(6, w * CGFloat(Double(appsBytes) / total)))
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { store.router.navigate(to: .apps(.all)) }
+                            }
+                            if photosBytes > 0 {
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(NestColors.cobalt)
+                                    .frame(width: max(5, w * CGFloat(Double(photosBytes) / total)))
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { store.router.navigate(to: .photos(.all)) }
+                            }
+                            if systemOtherBytes > 0 {
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(NestColors.systemSlate.opacity(0.65))
+                                    .frame(width: max(6, w * CGFloat(Double(systemOtherBytes) / total)))
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { showSystemCachePopover = true }
+                            }
+                        }
+                    }
+                }
+                .frame(height: 9)
+                .clipShape(Capsule())
+
+                HStack(spacing: 18) {
+                    if appsBytes > 0 {
+                        Button { store.router.navigate(to: .apps(.all)) } label: {
+                            legendDot(NestColors.sand, "应用 \(ByteFormat.gbString(appsBytes))")
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if photosBytes > 0 {
+                        Button { store.router.navigate(to: .photos(.all)) } label: {
+                            legendDot(NestColors.cobalt, "照片与视频 \(ByteFormat.gbString(photosBytes))")
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button {
+                        showSystemCachePopover.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            legendDot(NestColors.systemSlate.opacity(0.85), "系统与缓存 \(ByteFormat.gbString(systemOtherBytes))")
+                            Image(systemName: "questionmark.circle")
+                                .font(.system(size: 10.5))
                                 .foregroundStyle(NestColors.textTertiary)
-                        } else {
-                            Text("正在后台统计各应用占用体积，点击下方区块可交互查看")
-                                .font(NestFont.caption)
-                                .foregroundStyle(NestColors.textTertiary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showSystemCachePopover, arrowEdge: .bottom) {
+                        systemCacheInfoPopover(ov: ov, systemOtherBytes: systemOtherBytes)
+                    }
+
+                    legendDot(NestColors.celadon, "可用 \(ByteFormat.gbString(ov.storage.availableBytes))")
+                    Spacer()
+                }
+            }
+        }
+    }
+
+    // MARK: - 2. Rich 2×3 Heavy Apps Showcase Grid (Streaming Hydration, Zero Empty Boxes!)
+
+    private func heavyAppsShowcaseSection(_ ov: DeviceOverview) -> some View {
+        let sorted = store.apps.sorted { $0.totalDiskBytes > $1.totalDiskBytes }
+        let top6 = Array(sorted.prefix(6))
+        let tailCount = max(0, sorted.count - top6.count)
+        let tailBytes = sorted.dropFirst(6).reduce(Int64(0)) { $0 + $1.totalDiskBytes }
+        let maxTopBytes = Double(max(1, top6.first?.totalDiskBytes ?? 1))
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text("空间占用大户")
+                    .font(NestFont.rowTitle)
+                    .foregroundStyle(NestColors.textPrimary)
+
+                if let prog = store.appsScanProgress {
+                    HStack(spacing: 5) {
+                        ProgressView().controlSize(.mini)
+                        Text("正在实时核对体积 \(prog.scanned)/\(prog.total)…")
+                            .font(NestFont.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(NestColors.textTertiary)
+                    }
+                }
+
+                Spacer()
+
+                Button {
+                    store.router.navigate(to: .apps(.all))
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(tailCount > 0 && tailBytes > 0 ? "其余 \(tailCount) 个（\(ByteFormat.gbString(tailBytes))）" : "全部 \(store.apps.count) 个应用")
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                    }
+                    .font(NestFont.captionMedium)
+                    .foregroundStyle(NestColors.textSecondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if top6.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("正在读取已安装应用列表…")
+                        .font(NestFont.body)
+                        .foregroundStyle(NestColors.textSecondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 160)
+                .nestBentoTile()
+            } else {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                    spacing: 10
+                ) {
+                    ForEach(top6) { app in
+                        heavyAppCard(app: app, udid: ov.device.udid, maxBytes: maxTopBytes)
+                    }
+                }
+            }
+        }
+    }
+
+    private func heavyAppCard(app: InstalledApp, udid: String, maxBytes: Double) -> some View {
+        let isHovered = highlightedBundleID == app.bundleID
+        let isStaged = store.stagedBundleIDs.contains(app.bundleID)
+        let staticFrac = CGFloat(Double(app.staticDiskBytes) / maxBytes)
+        let dynamicFrac = CGFloat(Double(app.dynamicDiskBytes) / maxBytes)
+
+        return HStack(spacing: 12) {
+            DeviceAppIconView(
+                bundleID: app.bundleID,
+                appName: app.name,
+                udid: udid,
+                client: store.client,
+                size: 38
+            )
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(app.name)
+                        .font(NestFont.rowTitle)
+                        .foregroundStyle(NestColors.textPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(app.totalDiskBytes > 0 ? ByteFormat.gbString(app.totalDiskBytes) : "统计中")
+                        .font(NestFont.rowMetric)
+                        .foregroundStyle(app.totalDiskBytes > 0 ? NestColors.textPrimary : NestColors.textTertiary)
+                }
+
+                // Crisp inline dual-segment binary vs documents micro-bar
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(NestColors.barTrack)
+                        if app.totalDiskBytes > 0 {
+                            HStack(spacing: 1.5) {
+                                if app.staticDiskBytes > 0 {
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                        .fill(NestColors.systemSlate.opacity(0.7))
+                                        .frame(width: max(3, w * staticFrac))
+                                }
+                                if app.dynamicDiskBytes > 0 {
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                        .fill(NestColors.sand)
+                                        .frame(width: max(3, w * dynamicFrac))
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(height: 4)
+
+                HStack {
+                    if app.totalDiskBytes > 0 {
+                        Text("本体 \(ByteFormat.gbString(app.staticDiskBytes)) · 文稿 \(ByteFormat.gbString(app.dynamicDiskBytes))")
+                            .font(NestFont.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(NestColors.textTertiary)
+                            .lineLimit(1)
+                    } else {
+                        Text("v\(app.version)")
+                            .font(NestFont.caption)
+                            .foregroundStyle(NestColors.textTertiary)
+                    }
+                    Spacer()
+                    if isStaged {
+                        Circle().fill(NestColors.persimmon).frame(width: 6.5, height: 6.5)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(
+                    isHovered || isStaged
+                        ? NestColors.selectionFill(for: scheme)
+                        : NestColors.bentoTileFill(for: scheme)
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(
+                    isStaged
+                        ? NestColors.persimmon
+                        : (isHovered ? NestColors.persimmon.opacity(0.55) : NestColors.hairline(for: scheme)),
+                    lineWidth: isStaged ? 1.4 : 0.75
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .onTapGesture {
+            store.toggleStagedApp(app.bundleID)
+        }
+        .onHover { h in
+            highlightedBundleID = h ? app.bundleID : (highlightedBundleID == app.bundleID ? nil : highlightedBundleID)
+        }
+    }
+
+    // MARK: - 3. Real iPhone Camera Roll Live Filmstrip (6 Real Thumbnails Right on Landing Stage!)
+
+    private func cameraRollFilmstripSection(_ ov: DeviceOverview) -> some View {
+        let previewItems = Array((store.deviceMediaIndex?.items ?? []).prefix(6))
+
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                HStack(spacing: 8) {
+                    Text("相机胶卷")
+                        .font(NestFont.rowTitle)
+                        .foregroundStyle(NestColors.textPrimary)
+                    if let idx = store.deviceMediaIndex {
+                        Text("\(idx.photoCount) 张照片 · \(idx.videoCount) 段视频 · \(ByteFormat.gbString(idx.totalBytes))")
+                            .font(NestFont.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(NestColors.textTertiary)
+                    }
+                }
+                Spacer()
+                Button("暗房对比") {
+                    store.showCinemaReview = true
+                }
+                .buttonStyle(.plain)
+                .font(NestFont.captionMedium)
+                .foregroundStyle(NestColors.textSecondary)
+                .padding(.trailing, 8)
+
+                Button {
+                    store.router.navigate(to: .photos(.all))
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("全部照片")
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                    }
+                    .font(NestFont.captionMedium)
+                    .foregroundStyle(NestColors.persimmon)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if previewItems.isEmpty {
+                HStack {
+                    Text(store.isIndexingDeviceMedia ? "正在读取 iPhone 相机胶卷…" : "暂无本机存储照片")
+                        .font(NestFont.caption)
+                        .foregroundStyle(NestColors.textTertiary)
+                    Spacer()
+                }
+                .frame(height: 82)
+                .nestBentoTile(cornerRadius: 10, padding: 12)
+            } else {
+                HStack(spacing: 8) {
+                    ForEach(previewItems) { item in
+                        let isStaged = store.stagedMediaPaths.contains(item.path)
+                        ZStack(alignment: .topTrailing) {
+                            DeviceMediaThumbnailView(
+                                item: item,
+                                udid: ov.device.udid,
+                                client: store.client,
+                                height: 82
+                            )
+                            .frame(maxWidth: .infinity)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(
+                                        isStaged ? NestColors.persimmon : NestColors.hairline(for: scheme),
+                                        lineWidth: isStaged ? 1.8 : 0.6
+                                    )
+                            )
+
+                            if isStaged {
+                                Circle()
+                                    .fill(NestColors.persimmon)
+                                    .frame(width: 8, height: 8)
+                                    .padding(6)
+                            }
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .onTapGesture {
+                            store.toggleStagedMedia(item.path)
                         }
                     }
                 }
             }
-
-            Spacer()
-
-            // Quiet hardware telemetry pills (Honest USB Popover + Hardware Report)
-            HStack(spacing: 10) {
-                Button {
-                    showCablePopover.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("iOS \(ov.device.productVersion) · \(usbShort)")
-                        Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold))
-                    }
-                }
-                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                .popover(isPresented: $showCablePopover, arrowEdge: .bottom) {
-                    usbCapabilityPopover(ov)
-                }
-
-                Button("硬件检测") {
-                    store.showHardwareReport = true
-                }
-                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-            }
         }
     }
 
-    // MARK: - 2. Center Direct-Manipulation Dual Stage (Interactive Space Map <-> Bidirectional iPhone)
-
-    private func dualInteractiveStage(_ ov: DeviceOverview) -> some View {
-        let treemapItems = store.buildSpaceTreemapItems()
-        let sortedApps = store.apps.sorted { $0.totalDiskBytes > $1.totalDiskBytes }
-
-        return HStack(alignment: .top, spacing: 28) {
-            // Left: Proportional Interactive Spatial Treemap + live precision focus bar
-            VStack(alignment: .leading, spacing: 10) {
-                InteractiveSpaceMapView(
-                    items: treemapItems,
-                    udid: ov.device.udid,
-                    client: store.client,
-                    stagedBundleIDs: store.stagedBundleIDs,
-                    highlightedBundleID: $highlightedBundleID,
-                    hoveredItem: $hoveredBlock
-                ) { item in
-                    handleBlockTap(item)
-                }
-                .frame(height: 364)
-
-                // Single-line live instrument readout directly beneath the Treemap
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(hoveredBlock != nil ? NestColors.persimmon : NestColors.textTertiary.opacity(0.4))
-                        .frame(width: 6, height: 6)
-
-                    Text(hoveredBlock?.detail ?? "移动光标悬停色块或右侧手机图标，查看精确占用；点击应用块直接放入整理托盘。")
-                        .font(NestFont.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(hoveredBlock != nil ? NestColors.textPrimary : NestColors.textTertiary)
-                        .lineLimit(1)
-
-                    Spacer()
-
-                    Button("暗房对比照片") {
-                        store.showCinemaReview = true
-                    }
-                    .buttonStyle(.plain)
-                    .font(NestFont.captionMedium)
-                    .foregroundStyle(NestColors.textSecondary)
-                }
-                .padding(.horizontal, 4)
-            }
-            .frame(maxWidth: .infinity)
-
-            // Right: Bidirectional Living Physical iPhone
-            LiveiPhoneDeviceView(
-                overview: ov,
-                topApps: sortedApps,
-                client: store.client,
-                isWaitingMode: false,
-                highlightedBundleID: highlightedBundleID,
-                stagedBundleIDs: store.stagedBundleIDs,
-                onHoverApp: { app in
-                    highlightedBundleID = app?.bundleID
-                    if let app {
-                        hoveredBlock = SpaceTreemapItem(
-                            id: "app::\(app.bundleID)",
-                            title: app.name,
-                            detail: "\(app.name) · 共 \(ByteFormat.gbString(app.totalDiskBytes))（本体 \(ByteFormat.gbString(app.staticDiskBytes)) · 文稿 \(ByteFormat.gbString(app.dynamicDiskBytes))）",
-                            bytes: app.totalDiskBytes,
-                            category: .app,
-                            bundleID: app.bundleID
-                        )
-                    } else {
-                        hoveredBlock = nil
-                    }
-                },
-                onTapApp: { app in
-                    store.toggleStagedApp(app.bundleID)
-                },
-                onTapBattery: {
-                    store.showHardwareReport = true
-                }
-            )
-        }
-    }
-
-    // MARK: - 3. Bottom Frameless 3-Column Telemetry Strip (Zero Card Clutter!)
+    // MARK: - 4. Bottom Frameless 3-Column Precision Telemetry Strip
 
     private func bottomTelemetryStrip(_ ov: DeviceOverview) -> some View {
         HStack(alignment: .top, spacing: 0) {
-            // Segment 1: Battery & Health
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Text("电池与健康")
                         .font(NestFont.caption)
                         .foregroundStyle(NestColors.textTertiary)
                     Spacer()
-                    Button("检测报告 ›") {
-                        store.showHardwareReport = true
-                    }
-                    .buttonStyle(.plain)
-                    .font(NestFont.captionMedium)
-                    .foregroundStyle(NestColors.textSecondary)
+                    Button("检测报告 ›") { store.showHardwareReport = true }
+                        .buttonStyle(.plain)
+                        .font(NestFont.captionMedium)
+                        .foregroundStyle(NestColors.textSecondary)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("\(ov.battery.levelPercent)%")
@@ -229,22 +485,18 @@ public struct SpaceTriageHomeView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.trailing, 24)
 
-            NestHairlineDivider(vertical: true)
-                .frame(height: 52)
+            NestHairlineDivider(vertical: true).frame(height: 48)
 
-            // Segment 2: Encrypted Local Backup
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Text("本机加密备份")
                         .font(NestFont.caption)
                         .foregroundStyle(NestColors.textTertiary)
                     Spacer()
-                    Button("管理 ›") {
-                        store.router.navigate(to: .vault)
-                    }
-                    .buttonStyle(.plain)
-                    .font(NestFont.captionMedium)
-                    .foregroundStyle(NestColors.textSecondary)
+                    Button("管理 ›") { store.router.navigate(to: .vault) }
+                        .buttonStyle(.plain)
+                        .font(NestFont.captionMedium)
+                        .foregroundStyle(NestColors.textSecondary)
                 }
                 HStack(spacing: 10) {
                     Text(store.backups.first.map { "上次 \(String($0.createdAt.prefix(10)))" } ?? "尚未创建备份")
@@ -252,20 +504,16 @@ public struct SpaceTriageHomeView: View {
                         .monospacedDigit()
                         .foregroundStyle(NestColors.textPrimary)
                     Spacer()
-                    Button("开始备份") {
-                        Task { await store.runIncrementalBackup() }
-                    }
-                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                    Button("开始备份") { Task { await store.runIncrementalBackup() } }
+                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 24)
 
-            NestHairlineDivider(vertical: true)
-                .frame(height: 52)
+            NestHairlineDivider(vertical: true).frame(height: 48)
 
-            // Segment 3: Auto-Archive & Archive Folder
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Text("插线自动归档照片")
                         .font(NestFont.caption)
@@ -290,26 +538,47 @@ public struct SpaceTriageHomeView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 24)
         }
-        .padding(.top, 2)
     }
 
-    // MARK: - Actions & Popovers
+    // MARK: - Dedicated System & Cache Popover (Replaces Accidental Hardware Diagnostics Jump!)
 
-    private func handleBlockTap(_ item: SpaceTreemapItem) {
-        switch item.category {
-        case .app:
-            if let bid = item.bundleID {
-                store.toggleStagedApp(bid)
+    private func systemCacheInfoPopover(ov: DeviceOverview, systemOtherBytes: Int64) -> some View {
+        let sysPartition = ov.storage.systemBytes
+        let cacheAndOther = max(0, systemOtherBytes - sysPartition)
+
+        return VStack(alignment: .leading, spacing: 11) {
+            Text("系统与缓存构成")
+                .font(NestFont.rowTitle)
+                .foregroundStyle(NestColors.textPrimary)
+
+            VStack(spacing: 7) {
+                HStack {
+                    Text("iOS 系统分区").font(NestFont.caption).foregroundStyle(NestColors.textSecondary)
+                    Spacer()
+                    Text(ByteFormat.gbString(sysPartition)).font(NestFont.captionMedium)
+                }
+                HStack {
+                    Text("系统数据与共享缓存").font(NestFont.caption).foregroundStyle(NestColors.textSecondary)
+                    Spacer()
+                    Text(ByteFormat.gbString(cacheAndOther)).font(NestFont.captionMedium)
+                }
             }
-        case .otherApps:
-            store.router.navigate(to: .apps(.all))
-        case .photos:
-            store.router.navigate(to: .photos(.all))
-        case .system:
-            store.showHardwareReport = true
-        case .available:
-            break
+
+            NestHairlineDivider()
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("如何安全缩减系统缓存")
+                    .font(NestFont.captionMedium)
+                    .foregroundStyle(NestColors.textPrimary)
+                Text("1. 重启 iPhone 可让系统自动清理部分临时日志与更新残留；\n2. 在手机「设置 → Safari」清除历史记录与网站数据；\n3. 系统分区受苹果沙盒保护，第三方工具无法直接删除。")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textSecondary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .padding(16)
+        .frame(width: 300)
     }
 
     private func usbCapabilityPopover(_ ov: DeviceOverview) -> some View {
@@ -343,6 +612,16 @@ public struct SpaceTriageHomeView: View {
         }
         .padding(16)
         .frame(width: 276)
+    }
+
+    private func legendDot(_ color: Color, _ label: String) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(label)
+                .font(NestFont.caption)
+                .monospacedDigit()
+                .foregroundStyle(NestColors.textSecondary)
+        }
     }
 
     private func inlineNoticeStrip(

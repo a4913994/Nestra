@@ -118,6 +118,7 @@ public final class NestCleanAppStore {
     public private(set) var isIndexingDeviceMedia = false
     public var preferredMediaBucket: CleanupBucket?
     public private(set) var apps: [InstalledApp] = []
+    public private(set) var appsScanProgress: (scanned: Int, total: Int)?
     public private(set) var homeScreenLayout: HomeScreenLayout?
     public private(set) var homeScreenSnapshots: [HomeScreenSnapshot] = []
     public private(set) var currentFilePath = "/"
@@ -370,6 +371,13 @@ public final class NestCleanAppStore {
             for await note in stream {
                 if note.method == "event.device.changed" {
                     await self.evaluateConnectionState()
+                } else if note.method == "event.apps.progress",
+                          let ev = try? note.decodeParams(AppsProgressEvent.self) {
+                    if self.overview?.device.udid == ev.udid || self.overview == nil {
+                        self.apps = ev.apps
+                        self.appsScanProgress = ev.done ? nil : (ev.scannedCount, ev.totalCount)
+                        self.rebuildMissionPlan()
+                    }
                 }
             }
         }

@@ -32,6 +32,7 @@
   ],
   "events": [
     "event.job.progress",
-    "event.device.changed"
+    "event.device.changed",
+    "event.apps.progress"
   ]
 }

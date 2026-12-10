@@ -35,6 +35,20 @@ public struct AppsListResult: Codable, Sendable, Equatable {
     public let apps: [InstalledApp]
 }
 
+public struct AppsProgressEvent: Codable, Sendable, Equatable {
+    public let udid: String
+    public let apps: [InstalledApp]
+    public let scannedCount: Int
+    public let totalCount: Int
+    public let done: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case udid, apps, done
+        case scannedCount = "scanned_count"
+        case totalCount = "total_count"
+    }
+}
+
 public struct UninstallAppResult: Codable, Sendable, Equatable {
     public let bundleID: String
     public let removed: Bool

@@ -353,16 +353,24 @@ private actor DeviceMediaThumbnailLoader {
     }
 }
 
-private struct DeviceMediaThumbnailView: View {
+public struct DeviceMediaThumbnailView: View {
     @Environment(\.colorScheme) private var scheme
     let item: DeviceMediaItem
     let udid: String?
     let client: NestCleanClient
+    let height: CGFloat
     @State private var image: NSImage?
 
-    var body: some View {
+    public init(item: DeviceMediaItem, udid: String?, client: NestCleanClient, height: CGFloat = 136) {
+        self.item = item
+        self.udid = udid
+        self.client = client
+        self.height = height
+    }
+
+    public var body: some View {
         Color.clear
-            .frame(height: 136)
+            .frame(height: height)
             .overlay {
                 if let image {
                     Image(nsImage: image)

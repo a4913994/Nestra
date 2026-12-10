@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -379,13 +380,51 @@ func (m *Manager) handleSetDemoMode(ctx context.Context, params json.RawMessage)
 	return SetDemoModeResult{DemoMode: p.Enabled}, nil
 }
 
+type AppsProgressEvent struct {
+	UDID         string                  `json:"udid"`
+	Apps         []services.InstalledApp `json:"apps"`
+	ScannedCount int                     `json:"scanned_count"`
+	TotalCount   int                     `json:"total_count"`
+	Done         bool                    `json:"done"`
+}
+
+func (m *Manager) appsDiskCacheFile(udid string) string {
+	safe := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, udid)
+	return "apps-cache-" + safe + ".json"
+}
+
+type persistedAppsCache struct {
+	Apps      []services.InstalledApp `json:"apps"`
+	FetchedAt time.Time               `json:"fetched_at"`
+}
+
+func (m *Manager) loadPersistedApps(udid string) (cachedAppsEntry, bool) {
+	var p persistedAppsCache
+	if ok, _ := m.localStore.LoadJSON(m.appsDiskCacheFile(udid), &p); ok && len(p.Apps) > 0 {
+		return cachedAppsEntry{apps: p.Apps, fetchedAt: p.FetchedAt}, true
+	}
+	return cachedAppsEntry{}, false
+}
+
+func (m *Manager) savePersistedApps(udid string, apps []services.InstalledApp) {
+	_ = m.localStore.SaveJSON(m.appsDiskCacheFile(udid), persistedAppsCache{
+		Apps:      apps,
+		FetchedAt: time.Now().UTC(),
+	})
+}
+
 func (m *Manager) handleAppsList(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
 	var p OverviewParams
 	if len(params) > 0 {
 		_ = json.Unmarshal(params, &p)
 	}
 	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
-		// 1. Return full cached sizes immediately when fresh (< 5 min).
+		// 1. Check fresh in-memory cache (< 5 min).
 		m.mu.RLock()
 		cached, hasCache := m.appsCache[dev.UDID]
 		scanning := m.appsScanning[dev.UDID]
@@ -394,16 +433,33 @@ func (m *Manager) handleAppsList(ctx context.Context, params json.RawMessage) (a
 			return AppsListResult{Apps: cached.apps}, nil
 		}
 
-		// 2. Kick off non-blocking background Browse for exact per-app Static/DynamicDiskUsage (~25s on iOS)
-		// and notify the Mac client once sizes arrive, while returning all real apps in ~20ms right now!
+		// 2. Load persisted disk snapshot immediately (0.01s instant hydration on app relaunch — zero empty boxes!)
+		// while kicking off a live streaming Browse refresh in the background.
+		var immediateApps []services.InstalledApp
+		if !hasCache {
+			if diskCached, okDisk := m.loadPersistedApps(dev.UDID); okDisk {
+				immediateApps = diskCached.apps
+				m.mu.Lock()
+				m.appsCache[dev.UDID] = diskCached
+				m.mu.Unlock()
+			}
+		} else {
+			immediateApps = cached.apps
+		}
+
 		if !scanning {
 			m.mu.Lock()
 			if !m.appsScanning[dev.UDID] {
 				m.appsScanning[dev.UDID] = true
 				attachedCopy := *dev
-				go m.warmAppSizesAsync(attachedCopy)
+				seedCopy := append([]services.InstalledApp(nil), immediateApps...)
+				go m.warmAppSizesAsync(attachedCopy, seedCopy)
 			}
 			m.mu.Unlock()
+		}
+
+		if len(immediateApps) > 0 {
+			return AppsListResult{Apps: immediateApps}, nil
 		}
 
 		apps, err := services.ListInstalledAppsFast(ctx, m.mux, *dev)
@@ -418,7 +474,7 @@ func (m *Manager) handleAppsList(ctx context.Context, params json.RawMessage) (a
 	return AppsListResult{Apps: apps}, nil
 }
 
-func (m *Manager) warmAppSizesAsync(dev usbmux.AttachedDevice) {
+func (m *Manager) warmAppSizesAsync(dev usbmux.AttachedDevice, seedApps []services.InstalledApp) {
 	defer func() {
 		m.mu.Lock()
 		delete(m.appsScanning, dev.UDID)
@@ -426,7 +482,49 @@ func (m *Manager) warmAppSizesAsync(dev usbmux.AttachedDevice) {
 	}()
 	bgCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	apps, err := services.ListInstalledApps(bgCtx, m.mux, dev)
+
+	// Seed map with existing fast/disk apps so streamed updates smoothly fill in sizes without shrinking the list.
+	mergedByID := make(map[string]services.InstalledApp, len(seedApps))
+	for _, a := range seedApps {
+		mergedByID[a.BundleID] = a
+	}
+	if len(mergedByID) == 0 {
+		if fast, err := services.ListInstalledAppsFast(bgCtx, m.mux, dev); err == nil {
+			for _, a := range fast {
+				mergedByID[a.BundleID] = a
+			}
+		}
+	}
+
+	var lastPublish time.Time
+	apps, err := services.ListInstalledAppsStream(bgCtx, m.mux, dev, func(batch []services.InstalledApp, scanned int, total int, done bool) {
+		for _, a := range batch {
+			mergedByID[a.BundleID] = a
+		}
+		if !done && time.Since(lastPublish) < 350*time.Millisecond {
+			return
+		}
+		lastPublish = time.Now()
+		merged := make([]services.InstalledApp, 0, len(mergedByID))
+		for _, a := range mergedByID {
+			merged = append(merged, a)
+		}
+		services.SortAppsForCleanup(merged)
+		if total < len(merged) {
+			total = len(merged)
+		}
+		m.mu.Lock()
+		m.appsCache[dev.UDID] = cachedAppsEntry{apps: merged, fetchedAt: time.Now()}
+		m.mu.Unlock()
+
+		m.server.Publish("event.apps.progress", AppsProgressEvent{
+			UDID:         dev.UDID,
+			Apps:         merged,
+			ScannedCount: scanned,
+			TotalCount:   total,
+			Done:         done,
+		})
+	})
 	if err != nil || len(apps) == 0 {
 		return
 	}
@@ -436,9 +534,14 @@ func (m *Manager) warmAppSizesAsync(dev usbmux.AttachedDevice) {
 		fetchedAt: time.Now(),
 	}
 	m.mu.Unlock()
-	// Notify connected clients so the UI refreshes with exact per-app GB sizes!
-	res, _ := m.listCurrent(bgCtx)
-	m.server.Publish("event.device.changed", res)
+	m.savePersistedApps(dev.UDID, apps)
+	m.server.Publish("event.apps.progress", AppsProgressEvent{
+		UDID:         dev.UDID,
+		Apps:         apps,
+		ScannedCount: len(apps),
+		TotalCount:   len(apps),
+		Done:         true,
+	})
 }
 
 func (m *Manager) handleAppIcon(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {

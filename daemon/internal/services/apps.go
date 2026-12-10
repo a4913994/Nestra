@@ -73,6 +73,17 @@ func ListInstalledAppsFast(ctx context.Context, mux *usbmux.Client, dev usbmux.A
 
 // ListInstalledApps streams user apps with exact StaticDiskUsage + DynamicDiskUsage via installation_proxy Browse.
 func ListInstalledApps(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice) ([]InstalledApp, error) {
+	return ListInstalledAppsStream(ctx, mux, dev, nil)
+}
+
+// ListInstalledAppsStream invokes onBatch incrementally as iOS installd streams CurrentList batches
+// so the Mac UI hydrates app sizes live instead of waiting ~16-25s for completion.
+func ListInstalledAppsStream(
+	ctx context.Context,
+	mux *usbmux.Client,
+	dev usbmux.AttachedDevice,
+	onBatch func(appsSoFar []InstalledApp, scanned int, total int, done bool),
+) ([]InstalledApp, error) {
 	conn, err := dialLockdownService(ctx, mux, dev, "com.apple.mobile.installation_proxy")
 	if err != nil {
 		return nil, err
@@ -98,6 +109,7 @@ func ListInstalledApps(ctx context.Context, mux *usbmux.Client, dev usbmux.Attac
 	}
 
 	apps := make([]InstalledApp, 0, 64)
+	totalAmount := 0
 	for {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -108,6 +120,9 @@ func ListInstalledApps(ctx context.Context, mux *usbmux.Client, dev usbmux.Attac
 		}
 		if errStr := plist.GetString(resp, "Error"); errStr != "" {
 			return nil, fmt.Errorf("installation_proxy browse error: %s", errStr)
+		}
+		if t, ok := plist.GetInt64(resp, "Total"); ok && t > 0 {
+			totalAmount = int(t)
 		}
 		if list, ok := resp["CurrentList"].([]any); ok {
 			for _, rawEntry := range list {
@@ -122,7 +137,17 @@ func ListInstalledApps(ctx context.Context, mux *usbmux.Client, dev usbmux.Attac
 				apps = append(apps, buildInstalledApp(bundleID, entry))
 			}
 		}
-		if plist.GetString(resp, "Status") == "Complete" {
+		done := plist.GetString(resp, "Status") == "Complete"
+		if onBatch != nil && (len(apps) > 0 || done) {
+			snapshot := append([]InstalledApp(nil), apps...)
+			SortAppsForCleanup(snapshot)
+			total := totalAmount
+			if total < len(snapshot) {
+				total = len(snapshot)
+			}
+			onBatch(snapshot, len(snapshot), total, done)
+		}
+		if done {
 			break
 		}
 	}

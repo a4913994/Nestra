@@ -65,6 +65,16 @@ public struct AppManagerView: View {
                         .font(NestFont.caption)
                         .monospacedDigit()
                         .foregroundStyle(NestColors.textTertiary)
+
+                    if let prog = store.appsScanProgress {
+                        HStack(spacing: 5) {
+                            ProgressView().controlSize(.mini)
+                            Text("流式更新 \(prog.scanned)/\(prog.total)")
+                                .font(NestFont.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(NestColors.persimmon)
+                        }
+                    }
                 }
 
                 Spacer()
@@ -203,10 +213,15 @@ public struct AppManagerView: View {
         }
     }
 
+    private var maxFilteredAppBytes: Double {
+        Double(max(1, filteredApps.map(\.totalDiskBytes).max() ?? 1))
+    }
+
     private func appRow(_ app: InstalledApp) -> some View {
         let isChecked = store.stagedBundleIDs.contains(app.bundleID)
         let isFocused = store.selectedAppBundleID == app.bundleID
         let isHovered = hoveredID == app.bundleID
+        let frac = CGFloat(Double(app.totalDiskBytes) / maxFilteredAppBytes)
 
         return HStack(spacing: 14) {
             DeviceAppIconView(
@@ -217,7 +232,7 @@ public struct AppManagerView: View {
                 size: 34
             )
 
-            VStack(alignment: .leading, spacing: 2.5) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Text(app.name)
                         .font(NestFont.rowTitle)
@@ -234,6 +249,20 @@ public struct AppManagerView: View {
                     .monospacedDigit()
                     .foregroundStyle(NestColors.textTertiary)
                     .lineLimit(1)
+
+                if app.totalDiskBytes > 0 {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(NestColors.barTrack.opacity(0.6))
+                            Capsule()
+                                .fill(NestColors.sand.opacity(0.75))
+                                .frame(width: max(3, geo.size.width * frac))
+                        }
+                    }
+                    .frame(maxWidth: 220)
+                    .frame(height: 2.5)
+                    .padding(.top, 1)
+                }
             }
 
             Spacer()
