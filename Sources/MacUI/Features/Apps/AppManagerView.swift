@@ -21,7 +21,6 @@ public struct AppManagerView: View {
     @State private var filter: AppRouteFilter
     @State private var sortKey: SortKey = .total
     @State private var query = ""
-    @State private var selectedBundleIDs: Set<String> = []
     @State private var hoveredID: String?
     @State private var showSearch = false
 
@@ -33,14 +32,6 @@ public struct AppManagerView: View {
 
     private var totalAllAppsBytes: Int64 {
         store.apps.reduce(0) { $0 + $1.totalDiskBytes }
-    }
-
-    private var selectedApps: [InstalledApp] {
-        store.apps.filter { selectedBundleIDs.contains($0.bundleID) }
-    }
-
-    private var selectedReclaimBytes: Int64 {
-        selectedApps.reduce(0) { $0 + $1.totalDiskBytes }
     }
 
     private var filteredApps: [InstalledApp] {
@@ -195,39 +186,7 @@ public struct AppManagerView: View {
                             .padding(.horizontal, 40)
                     }
                 }
-                .padding(.bottom, 20)
-            }
-
-            // Quiet bottom batch-uninstall settlement bar
-            if !selectedBundleIDs.isEmpty {
-                NestHairlineDivider()
-                HStack(spacing: 14) {
-                    Text("已选 \(selectedBundleIDs.count) 个应用")
-                        .font(NestFont.captionMedium)
-                        .foregroundStyle(NestColors.textSecondary)
-
-                    Button("取消选择") {
-                        selectedBundleIDs.removeAll()
-                    }
-                    .buttonStyle(.plain)
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textTertiary)
-
-                    Spacer()
-
-                    Button("卸载 \(selectedBundleIDs.count) 个 · 释放 \(ByteFormat.gbString(selectedReclaimBytes))") {
-                        let targets = selectedApps
-                        selectedBundleIDs.removeAll()
-                        Task {
-                            for app in targets {
-                                await store.uninstallApp(app)
-                            }
-                        }
-                    }
-                    .buttonStyle(NestPrimaryButtonStyle())
-                }
-                .padding(.horizontal, 40)
-                .padding(.vertical, 12)
+                .padding(.bottom, 72)
             }
         }
         .onChange(of: initialFilter) { _, newVal in
@@ -245,7 +204,7 @@ public struct AppManagerView: View {
     }
 
     private func appRow(_ app: InstalledApp) -> some View {
-        let isChecked = selectedBundleIDs.contains(app.bundleID)
+        let isChecked = store.stagedBundleIDs.contains(app.bundleID)
         let isFocused = store.selectedAppBundleID == app.bundleID
         let isHovered = hoveredID == app.bundleID
 
@@ -322,11 +281,7 @@ public struct AppManagerView: View {
     }
 
     private func toggleSelection(_ id: String) {
-        if selectedBundleIDs.contains(id) {
-            selectedBundleIDs.remove(id)
-        } else {
-            selectedBundleIDs.insert(id)
-        }
+        store.toggleStagedApp(id)
     }
 
     private func moveSelection(delta: Int) {

@@ -133,8 +133,10 @@ public final class NestCleanAppStore {
     public private(set) var rememberedDevices: [RememberedDevice] = []
     public private(set) var pendingResumeTasks: [PendingResumeTask] = []
 
-    // MARK: - Native Navigation & Non-Blocking Inspector / Popover UI
+    // MARK: - Native Navigation, Cross-Page Staging Tray & Modals
     public let router = NavigationRouter()
+    public var stagedBundleIDs: Set<String> = []
+    public var stagedMediaPaths: Set<String> = []
     public var selectedAppBundleID: String?
     public var selectedFileEntryID: String?
     public var showInspector = false
@@ -189,6 +191,140 @@ public final class NestCleanAppStore {
 
     public var unmountedBackupVolumeName: String? {
         ExternalVolumeGuard.missingVolumeName(for: backupConfig.destinationPath)
+    }
+
+    // MARK: - Cross-Page Staging Tray Computed State & Actions
+
+    public var stagedApps: [InstalledApp] {
+        apps.filter { stagedBundleIDs.contains($0.bundleID) }
+            .sorted { $0.totalDiskBytes > $1.totalDiskBytes }
+    }
+
+    public var stagedMediaItems: [DeviceMediaItem] {
+        (deviceMediaIndex?.items ?? []).filter { stagedMediaPaths.contains($0.path) }
+    }
+
+    public var totalStagedCount: Int {
+        stagedApps.count + stagedMediaItems.count
+    }
+
+    public var totalStagedBytes: Int64 {
+        let appBytes = stagedApps.reduce(Int64(0)) { $0 + $1.totalDiskBytes }
+        let mediaBytes = stagedMediaItems.reduce(Int64(0)) { $0 + $1.byteSize }
+        return appBytes + mediaBytes
+    }
+
+    public func toggleStagedApp(_ bundleID: String) {
+        if stagedBundleIDs.contains(bundleID) {
+            stagedBundleIDs.remove(bundleID)
+        } else {
+            stagedBundleIDs.insert(bundleID)
+        }
+    }
+
+    public func toggleStagedMedia(_ path: String) {
+        if stagedMediaPaths.contains(path) {
+            stagedMediaPaths.remove(path)
+        } else {
+            stagedMediaPaths.insert(path)
+        }
+    }
+
+    public func clearStagingTray() {
+        stagedBundleIDs.removeAll()
+        stagedMediaPaths.removeAll()
+    }
+
+    public func executeStagingTray() async {
+        let mediaPaths = Array(stagedMediaPaths)
+        let targetApps = stagedApps
+        guard !mediaPaths.isEmpty || !targetApps.isEmpty else { return }
+
+        if !mediaPaths.isEmpty {
+            await exportSelectedDeviceMedia(remotePaths: mediaPaths)
+            stagedMediaPaths.removeAll()
+        }
+        if !targetApps.isEmpty {
+            for app in targetApps {
+                await uninstallApp(app)
+            }
+            stagedBundleIDs.removeAll()
+        }
+    }
+
+    /// Builds proportional Squarified Treemap items directly from real device storage, top apps, and DCIM media.
+    public func buildSpaceTreemapItems() -> [SpaceTreemapItem] {
+        guard let ov = overview else { return [] }
+        var blocks: [SpaceTreemapItem] = []
+
+        let sortedApps = apps.sorted { $0.totalDiskBytes > $1.totalDiskBytes }
+        let measuredApps = sortedApps.filter { $0.totalDiskBytes > 0 }
+        let topApps = Array(measuredApps.prefix(7))
+        let tailApps = Array(measuredApps.dropFirst(7))
+        let totalMeasuredAppsBytes = measuredApps.reduce(Int64(0)) { $0 + $1.totalDiskBytes }
+
+        for app in topApps {
+            blocks.append(SpaceTreemapItem(
+                id: "app::\(app.bundleID)",
+                title: app.name,
+                detail: "\(app.name) · 本体 \(ByteFormat.gbString(app.staticDiskBytes)) · 文稿与数据 \(ByteFormat.gbString(app.dynamicDiskBytes)) · 点击加入整理托盘",
+                bytes: app.totalDiskBytes,
+                category: .app,
+                bundleID: app.bundleID
+            ))
+        }
+
+        let tailBytes = tailApps.reduce(Int64(0)) { $0 + $1.totalDiskBytes }
+        if tailBytes > 0 {
+            blocks.append(SpaceTreemapItem(
+                id: "other_apps",
+                title: "其余 \(tailApps.count) 个应用",
+                detail: "其余 \(tailApps.count) 个应用共占 \(ByteFormat.gbString(tailBytes)) · 点击查看全部应用",
+                bytes: tailBytes,
+                category: .otherApps,
+                symbol: "square.stack.3d.up"
+            ))
+        }
+
+        let photosBytes = (deviceMediaIndex?.totalBytes ?? 0) > 0 ? (deviceMediaIndex?.totalBytes ?? 0) : ov.storage.photosBytes
+        if photosBytes > 0 {
+            let pCount = deviceMediaIndex?.photoCount ?? 0
+            let vCount = deviceMediaIndex?.videoCount ?? 0
+            blocks.append(SpaceTreemapItem(
+                id: "photos_block",
+                title: "照片与视频",
+                detail: "本机相机胶卷 \(pCount) 张照片 · \(vCount) 段视频（\(ByteFormat.gbString(photosBytes))）· 点击浏览并归档",
+                bytes: max(photosBytes, ov.storage.totalBytes / 32),
+                displayBytes: photosBytes,
+                category: .photos,
+                symbol: "photo.on.rectangle"
+            ))
+        }
+
+        let accountedUsed = totalMeasuredAppsBytes + photosBytes
+        let systemOtherBytes = max(0, ov.storage.usedBytes - accountedUsed)
+        if systemOtherBytes > 0 {
+            blocks.append(SpaceTreemapItem(
+                id: "system_other",
+                title: "系统与缓存",
+                detail: "iOS 系统文件与应用共享缓存（\(ByteFormat.gbString(systemOtherBytes))）· 不可直接删除",
+                bytes: systemOtherBytes,
+                category: .system,
+                symbol: "cpu"
+            ))
+        }
+
+        if ov.storage.availableBytes > 0 {
+            blocks.append(SpaceTreemapItem(
+                id: "available_space",
+                title: "可用空间",
+                detail: "当前剩余可用 \(ByteFormat.gbString(ov.storage.availableBytes)) / 总容量 \(ByteFormat.gbString(ov.storage.totalBytes))",
+                bytes: ov.storage.availableBytes,
+                category: .available,
+                symbol: "sparkles"
+            ))
+        }
+        return blocks
     }
 
     // MARK: - Lifecycle Bootstrap & Daemon Supervision

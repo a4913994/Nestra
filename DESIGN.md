@@ -1,19 +1,17 @@
-# NestClean Design System — 「松烟墨 × 青瓷釉 · Obsidian Ink & Celadon」
+# NestClean Design System — 「暖钛宣纸 × 阳极曜石 × 釉瓷朱砂」
 
-NestClean combines calm, museum-grade mineral restraint with full-width native macOS behind-window vibrancy (`NSVisualEffectView(.behindWindow, .followsWindowActiveState)`).
+NestClean defines a next-generation, unmistakably original macOS iPhone management identity built around **direct spatial manipulation** rather than static Bento tables or borrowed window silhouettes.
 
-## 1. Original Identity & Mineral Color System (`Sources/DesignTokens/DesignTokens.swift`)
+## 1. Precision Industrial Palette (`Sources/DesignTokens/DesignTokens.swift`)
 
-- **Zero Neon Glows / Zero Borrowed Silhouettes**:
-  - Unified native macOS window (`18pt` rounded glass, real traffic lights, native shadow).
-  - **Dark (`Obsidian Slate`)**: `#161A1E @ 89%`, subtle `white @ 4.2%` Bento tiles, `white @ 7.5%` hairlines.
-  - **Light (`Rice-Paper Porcelain`)**: `#F5F6F3 @ 91%`, crisp `white @ 74%` Bento tiles, `black @ 7.5%` hairlines.
-- **Primary Action CTA**: Solid tactile Porcelain Ivory (`#F2F3EE` + Ink label) in Dark Mode, Obsidian Ink (`#181C20` + White label) in Light Mode — zero colored outer neon shadows.
-- **Low-Saturation Mineral Semantics**: Celadon (`#63BAA6` / `#2A8A78`) · Slate Blue (`#6B9EC8` / `#3B74A6`) · Warm Sand (`#C89D6C` / `#A8763E`) · Mist (`#5C6670`).
+- **Light (`Warm Alabaster Titanium`)**: `#F6F5F1 @ 93%` warm titanium paper glass, crisp white `#FFFFFF` interactive tiles, `#18191B` deep charcoal ink, `0.5pt` hairlines.
+- **Dark (`Anodized Obsidian`)**: `#121316 @ 91%` anodized dark titanium glass, subtle elevated architectural tile tones, `#F4F3EF` warm alabaster ink.
+- **< 2% Signal Persimmon (`#E05A36` Dark / `#C94826` Light)**: Used with Leica/Braun instrument restraint ONLY for the active `4.5pt` navigation dot, bidirectional iPhone focus rings, and Staging Tray counter badge.
+- **Zero Neon Glows**: Solid matte Charcoal Ink (Light) / Warm Alabaster (Dark) primary capsule buttons.
 
-## 2. Original Navigation & Full-Width Architecture
+## 2. Signature Spatial Architecture
 
-- **Left-Aligned Text Tab Strip**: `概览 · 清理 · 照片 · 应用 · 备份` (`⌘1`–`⌘5`) right beside native traffic lights with a crisp `2pt` Celadon underline and `‹`/`›` (`⌘[`/`⌘]`) history stack — dedicating 100% of the `1120pt` viewport width to content and photo walls.
-- **Living Physical iPhone Home Screen Mirror (`LiveiPhoneDeviceView`)**: Displays the connected iPhone's real 4×4 + 4-icon Dock of actual installed iOS App PNG icons fetched via `springboardservices`, paired with a serene Bento matrix and honest hardware-accurate USB capability popovers.
-- **Precision Hardware Diagnostics (`HardwareDiagnosticsModalView`)**: Centered 2-column medical-grade report covering real battery mAh design/nominal capacity, cycle count, temperature, USB hardware ceiling, and one-click text copy.
-- **Darkroom Triage & Confirmation Wall (`CinemaReviewOverlayView`)**: Pure `#000000` 2×2 multi-shot comparison (`Space`/`K`/`D`) ending in a "Review before deleting" confirmation summary.
+- **4 Pure Top-Level Views**: `空间` (`⌘1`) · `照片` (`⌘2`) · `应用` (`⌘3`) · `备份` (`⌘4`) with native `‹`/`›` (`⌘[`/`⌘]`) history.
+- **Interactive Spatial Treemap (`InteractiveSpaceMapView`)**: Deterministic Squarified Treemap rendering real iPhone storage proportions with real HD iOS App PNG icons, dashed open available-space block, and adaptive 3-tier density.
+- **Bidirectional Living iPhone (`LiveiPhoneDeviceView`)**: Hovering a Treemap block illuminates the matching real App icon on the iPhone screen; clicking any App icon on the iPhone stages it directly into the cross-page **Nest Staging Tray (`StagingTrayView`)**.
+- **Bottom Frameless 3-Column Telemetry Strip**: Battery Health (`HardwareDiagnosticsModalView`) · Encrypted Local Backup · Auto-Archive — zero Bento card clutter.

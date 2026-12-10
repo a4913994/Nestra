@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Whisper-quiet obsidian/porcelain background wash over native behind-window glass (0.0% idle CPU).
+/// Pure, whisper-quiet warm titanium / anodized obsidian canvas wash (0.0% idle CPU).
 public struct AmbientBackdropView: View {
     @Environment(\.colorScheme) private var scheme
     let tone: AmbientTone
@@ -10,23 +10,11 @@ public struct AmbientBackdropView: View {
     }
 
     public var body: some View {
-        ZStack {
-            NestColors.windowTint(for: scheme)
-            RadialGradient(
-                colors: [
-                    NestColors.celadon.opacity(scheme == .dark ? 0.055 : 0.045),
-                    Color.clear
-                ],
-                center: UnitPoint(x: 0.22, y: 0.14),
-                startRadius: 20,
-                endRadius: 540
-            )
-        }
-        .allowsHitTesting(false)
+        NestColors.windowTint(for: scheme)
+            .allowsHitTesting(false)
     }
 }
 
-/// Quiet museum-grade Bento tile (subtle 4% elevation, crisp 0.5pt border, zero heavy glow).
 public struct NestBentoTileModifier: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     let cornerRadius: CGFloat
@@ -75,7 +63,6 @@ public struct NestGlassCardModifier: ViewModifier {
     }
 }
 
-/// Elevated floating sheet/popover glass surface.
 public struct NestFloatingGlassModifier: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     let cornerRadius: CGFloat
@@ -94,11 +81,11 @@ public struct NestFloatingGlassModifier: ViewModifier {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(NestColors.rimStroke(for: scheme), lineWidth: 0.75)
             )
-            .shadow(color: .black.opacity(scheme == .dark ? 0.50 : 0.16), radius: 32, y: 14)
+            .shadow(color: .black.opacity(scheme == .dark ? 0.52 : 0.16), radius: 32, y: 14)
     }
 }
 
-/// Tactile solid Porcelain Ivory (Dark) / Obsidian Ink (Light) capsule primary CTA — zero cheap neon glow.
+/// Solid tactile Warm Alabaster (Dark) / Charcoal Ink (Light) capsule primary CTA.
 public struct NestPrimaryButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var isEnabled
@@ -130,7 +117,6 @@ public struct NestPrimaryButtonStyle: ButtonStyle {
 public typealias NestHeroPillButtonStyle = NestPrimaryButtonStyle
 public typealias NestEmeraldButtonStyle = NestPrimaryButtonStyle
 
-/// Quiet secondary capsule/rounded control button.
 public struct NestSubtleGlassButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var scheme
     let compact: Bool
@@ -158,7 +144,6 @@ public struct NestSubtleGlassButtonStyle: ButtonStyle {
     }
 }
 
-/// Subtle hairline divider (0.5pt).
 public struct NestHairlineDivider: View {
     @Environment(\.colorScheme) private var scheme
     let vertical: Bool
@@ -174,7 +159,7 @@ public struct NestHairlineDivider: View {
     }
 }
 
-/// Restrained mineral checkbox.
+/// Precision industrial checkbox (Signal Persimmon checked state).
 public struct NestCheckCircle: View {
     @Environment(\.colorScheme) private var scheme
     let isSelected: Bool
@@ -187,7 +172,7 @@ public struct NestCheckCircle: View {
         ZStack {
             if isSelected {
                 RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                    .fill(NestColors.celadon)
+                    .fill(NestColors.persimmon)
                     .frame(width: 16, height: 16)
                 Image(systemName: "checkmark")
                     .font(.system(size: 10, weight: .bold))
@@ -205,7 +190,6 @@ public struct NestCheckCircle: View {
     }
 }
 
-/// Minimal celadon switch.
 public struct NestMinimalSwitch: View {
     @Environment(\.colorScheme) private var scheme
     @Binding var isOn: Bool

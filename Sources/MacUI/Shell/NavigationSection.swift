@@ -1,9 +1,8 @@
 import Foundation
 
-/// 5 clear workspaces for NestClean's original top-left text tab strip.
+/// 4 pure, unmistakable primary views for NestClean ("空间" unifies Overview + Direct-Manipulation Cleanup).
 public enum WorkspaceTab: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
-    case triage     // 概览
-    case cleanup    // 清理
+    case triage     // 空间
     case media      // 照片
     case apps       // 应用
     case vault      // 备份
@@ -12,8 +11,7 @@ public enum WorkspaceTab: String, CaseIterable, Identifiable, Codable, Hashable,
 
     public var title: String {
         switch self {
-        case .triage: return "概览"
-        case .cleanup: return "清理"
+        case .triage: return "空间"
         case .media: return "照片"
         case .apps: return "应用"
         case .vault: return "备份"
@@ -24,8 +22,7 @@ public enum WorkspaceTab: String, CaseIterable, Identifiable, Codable, Hashable,
 
     public var systemImage: String {
         switch self {
-        case .triage: return "iphone"
-        case .cleanup: return "sparkles"
+        case .triage: return "square.grid.2x2"
         case .media: return "photo.on.rectangle"
         case .apps: return "square.stack.3d.up"
         case .vault: return "externaldrive"
@@ -35,10 +32,9 @@ public enum WorkspaceTab: String, CaseIterable, Identifiable, Codable, Hashable,
     public var shortcutDigit: Character {
         switch self {
         case .triage: return "1"
-        case .cleanup: return "2"
-        case .media: return "3"
-        case .apps: return "4"
-        case .vault: return "5"
+        case .media: return "2"
+        case .apps: return "3"
+        case .vault: return "4"
         }
     }
 }

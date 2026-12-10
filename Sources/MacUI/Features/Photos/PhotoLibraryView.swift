@@ -12,7 +12,6 @@ public struct PhotoLibraryView: View {
     let initialFilter: PhotoRouteFilter
 
     @State private var filter: PhotoRouteFilter
-    @State private var selectedPaths: Set<String> = []
     @State private var hoveredPath: String?
     @State private var isExporting = false
 
@@ -36,8 +35,10 @@ public struct PhotoLibraryView: View {
         }
     }
 
+    private var selectedPaths: Set<String> { store.stagedMediaPaths }
+
     private var selectedTotalBytes: Int64 {
-        mediaItems.filter { selectedPaths.contains($0.path) }.reduce(0) { $0 + $1.byteSize }
+        mediaItems.filter { store.stagedMediaPaths.contains($0.path) }.reduce(0) { $0 + $1.byteSize }
     }
 
     public var body: some View {
@@ -71,7 +72,7 @@ public struct PhotoLibraryView: View {
                             Task {
                                 await store.exportSelectedDeviceMedia(remotePaths: paths)
                                 isExporting = false
-                                selectedPaths.removeAll()
+                                store.stagedMediaPaths.removeAll()
                             }
                         }
                         .buttonStyle(NestPrimaryButtonStyle(compact: true))
@@ -117,9 +118,9 @@ public struct PhotoLibraryView: View {
                     if !mediaItems.isEmpty {
                         Button(selectedPaths.count == mediaItems.count ? "取消全选" : "全选当前") {
                             if selectedPaths.count == mediaItems.count {
-                                selectedPaths.removeAll()
+                                store.stagedMediaPaths.removeAll()
                             } else {
-                                selectedPaths = Set(mediaItems.prefix(200).map(\.path))
+                                store.stagedMediaPaths = Set(mediaItems.prefix(200).map(\.path))
                             }
                         }
                         .buttonStyle(.plain)
@@ -306,11 +307,7 @@ public struct PhotoLibraryView: View {
     }
 
     private func toggleSelection(_ path: String) {
-        if selectedPaths.contains(path) {
-            selectedPaths.remove(path)
-        } else {
-            selectedPaths.insert(path)
-        }
+        store.toggleStagedMedia(path)
     }
 }
 

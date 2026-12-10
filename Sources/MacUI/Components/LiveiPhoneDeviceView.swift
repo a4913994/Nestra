@@ -3,10 +3,10 @@ import DeviceModels
 import IPCClient
 import SwiftUI
 
-/// Precision physical iPhone chassis displaying a living mirror of the connected device's real apps:
-/// - Brushed metallic chamfered bezel, hardware side buttons, Dynamic Island with lens glint
-/// - Live status bar (time + real battery %), serene wallpaper, real 4×4 grid of installed iPhone App icons + 4-icon Dock
-/// - Pure static SwiftUI vectors & cached PNG icons (0.0% idle CPU)
+/// Living physical iPhone chassis with bidirectional direct-manipulation linkage:
+/// - Hovering a block in the Space Map highlights the exact App icon inside this iPhone screen with a Signal Persimmon ring
+/// - Clicking any App icon inside the iPhone screen stages/focuses it in the Space Map
+/// - Clicking the top-right battery indicator opens the 2-column Hardware Diagnostics report
 public struct LiveiPhoneDeviceView: View {
     @Environment(\.colorScheme) private var scheme
 
@@ -14,170 +14,171 @@ public struct LiveiPhoneDeviceView: View {
     let topApps: [InstalledApp]
     let client: NestCleanClient?
     let isWaitingMode: Bool
+    let highlightedBundleID: String?
+    let stagedBundleIDs: Set<String>
+    let onHoverApp: ((InstalledApp?) -> Void)?
+    let onTapApp: ((InstalledApp) -> Void)?
+    let onTapBattery: (() -> Void)?
 
     public init(
         overview: DeviceOverview?,
         topApps: [InstalledApp] = [],
         client: NestCleanClient? = nil,
-        isWaitingMode: Bool = false
+        isWaitingMode: Bool = false,
+        highlightedBundleID: String? = nil,
+        stagedBundleIDs: Set<String> = [],
+        onHoverApp: ((InstalledApp?) -> Void)? = nil,
+        onTapApp: ((InstalledApp) -> Void)? = nil,
+        onTapBattery: (() -> Void)? = nil
     ) {
         self.overview = overview
         self.topApps = topApps
         self.client = client
         self.isWaitingMode = isWaitingMode
+        self.highlightedBundleID = highlightedBundleID
+        self.stagedBundleIDs = stagedBundleIDs
+        self.onHoverApp = onHoverApp
+        self.onTapApp = onTapApp
+        self.onTapBattery = onTapBattery
     }
 
     public var body: some View {
         ZStack {
             hardwareSideButtons
 
-            // Brushed aluminum/titanium outer frame
             ZStack {
-                RoundedRectangle(cornerRadius: 42, style: .continuous)
+                RoundedRectangle(cornerRadius: 40, style: .continuous)
                     .fill(
                         LinearGradient(
                             colors: scheme == .dark
                                 ? [
-                                    Color(red: 0.42, green: 0.46, blue: 0.50),
-                                    Color(red: 0.22, green: 0.25, blue: 0.28),
-                                    Color(red: 0.34, green: 0.38, blue: 0.42),
-                                    Color(red: 0.17, green: 0.19, blue: 0.22)
+                                    Color(red: 0.42, green: 0.44, blue: 0.47),
+                                    Color(red: 0.22, green: 0.24, blue: 0.26),
+                                    Color(red: 0.34, green: 0.36, blue: 0.39),
+                                    Color(red: 0.17, green: 0.18, blue: 0.20)
                                 ]
                                 : [
-                                    Color(red: 0.80, green: 0.83, blue: 0.86),
-                                    Color(red: 0.56, green: 0.60, blue: 0.65),
-                                    Color(red: 0.74, green: 0.78, blue: 0.82),
-                                    Color(red: 0.48, green: 0.52, blue: 0.58)
+                                    Color(red: 0.80, green: 0.81, blue: 0.83),
+                                    Color(red: 0.56, green: 0.58, blue: 0.62),
+                                    Color(red: 0.74, green: 0.76, blue: 0.79),
+                                    Color(red: 0.48, green: 0.50, blue: 0.54)
                                 ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
 
-                // Glossy black screen bezel
-                RoundedRectangle(cornerRadius: 38.5, style: .continuous)
-                    .fill(Color(red: 0.03, green: 0.035, blue: 0.045))
+                RoundedRectangle(cornerRadius: 36.5, style: .continuous)
+                    .fill(Color(red: 0.03, green: 0.035, blue: 0.04))
                     .padding(3.5)
 
-                // Screen canvas
                 screenContent
-                    .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
-                    .padding(8.5)
+                    .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+                    .padding(8)
             }
-            .frame(width: 224, height: 458)
+            .frame(width: 196, height: 398)
             .shadow(
-                color: Color.black.opacity(scheme == .dark ? 0.46 : 0.18),
-                radius: 26,
+                color: Color.black.opacity(scheme == .dark ? 0.46 : 0.17),
+                radius: 22,
                 x: 0,
-                y: 16
+                y: 12
             )
         }
-        .frame(width: 238, height: 472)
+        .frame(width: 208, height: 406)
     }
 
     private var hardwareSideButtons: some View {
         ZStack {
-            VStack(spacing: 10) {
-                Capsule()
-                    .fill(Color.primary.opacity(0.24))
-                    .frame(width: 3, height: 18)
-                Spacer().frame(height: 6)
-                Capsule()
-                    .fill(Color.primary.opacity(0.24))
-                    .frame(width: 3, height: 34)
-                Capsule()
-                    .fill(Color.primary.opacity(0.24))
-                    .frame(width: 3, height: 34)
+            VStack(spacing: 9) {
+                Capsule().fill(Color.primary.opacity(0.24)).frame(width: 3, height: 16)
+                Spacer().frame(height: 5)
+                Capsule().fill(Color.primary.opacity(0.24)).frame(width: 3, height: 30)
+                Capsule().fill(Color.primary.opacity(0.24)).frame(width: 3, height: 30)
             }
-            .offset(x: -113, y: -90)
+            .offset(x: -99, y: -76)
 
-            Capsule()
-                .fill(Color.primary.opacity(0.24))
-                .frame(width: 3, height: 52)
-                .offset(x: 113, y: -66)
+            Capsule().fill(Color.primary.opacity(0.24)).frame(width: 3, height: 42)
+                .offset(x: 99, y: -56)
         }
     }
 
     @ViewBuilder
     private var screenContent: some View {
         ZStack {
-            // Calm mineral celadon-sky wallpaper inside the iPhone screen
             LinearGradient(
                 colors: isWaitingMode
                     ? [
-                        Color(red: 0.11, green: 0.16, blue: 0.21),
-                        Color(red: 0.07, green: 0.10, blue: 0.14),
-                        Color(red: 0.05, green: 0.07, blue: 0.10)
+                        Color(red: 0.12, green: 0.14, blue: 0.17),
+                        Color(red: 0.07, green: 0.08, blue: 0.10)
                     ]
                     : [
-                        Color(red: 0.26, green: 0.48, blue: 0.62),
-                        Color(red: 0.17, green: 0.30, blue: 0.43),
-                        Color(red: 0.11, green: 0.17, blue: 0.25)
+                        Color(red: 0.21, green: 0.29, blue: 0.36),
+                        Color(red: 0.13, green: 0.18, blue: 0.24),
+                        Color(red: 0.08, green: 0.10, blue: 0.14)
                     ],
                 startPoint: .top,
                 endPoint: .bottom
             )
 
-            RadialGradient(
-                colors: [Color(red: 0.55, green: 0.80, blue: 0.78).opacity(isWaitingMode ? 0.14 : 0.26), Color.clear],
-                center: UnitPoint(x: 0.5, y: 0.22),
-                startRadius: 10,
-                endRadius: 150
-            )
-
             VStack(spacing: 0) {
-                // Status Bar + Dynamic Island
+                // Status bar + Dynamic Island
                 ZStack {
                     HStack {
                         Text(formattedClock)
-                            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.94))
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.92))
                         Spacer()
-                        HStack(spacing: 3.5) {
-                            if let bat = overview?.battery {
-                                Text("\(bat.levelPercent)%")
-                                    .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
-                                    .foregroundStyle(.white.opacity(0.9))
-                                Image(systemName: bat.isCharging ? "battery.100.bolt" : "battery.100")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(bat.levelPercent <= 20 ? NestColors.amber : .white)
-                            } else {
-                                Image(systemName: "wifi")
-                                    .font(.system(size: 9.5))
-                                    .foregroundStyle(.white.opacity(0.65))
+                        Button {
+                            onTapBattery?()
+                        } label: {
+                            HStack(spacing: 3) {
+                                if let bat = overview?.battery {
+                                    Text("\(bat.levelPercent)%")
+                                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(.white.opacity(0.88))
+                                    Image(systemName: bat.isCharging ? "battery.100.bolt" : "battery.100")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(bat.levelPercent <= 20 ? NestColors.amber : .white)
+                                } else {
+                                    Image(systemName: "wifi")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(.white.opacity(0.6))
+                                }
                             }
                         }
+                        .buttonStyle(.plain)
+                        .help("点击查看硬件检测报告")
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 13)
 
                     Capsule()
                         .fill(Color.black)
-                        .frame(width: 52, height: 15)
+                        .frame(width: 48, height: 14)
                         .overlay(alignment: .trailing) {
                             Circle()
                                 .fill(Color(red: 0.14, green: 0.20, blue: 0.34))
-                                .frame(width: 5.5, height: 5.5)
-                                .padding(.trailing, 5)
+                                .frame(width: 5, height: 5)
+                                .padding(.trailing, 4.5)
                         }
                 }
-                .padding(.top, 9)
+                .padding(.top, 8)
 
                 if isWaitingMode || overview == nil {
                     Spacer()
-                    VStack(spacing: 12) {
+                    VStack(spacing: 10) {
                         ZStack {
                             Circle()
-                                .strokeBorder(NestColors.celadon.opacity(0.45), lineWidth: 1)
-                                .frame(width: 60, height: 60)
+                                .strokeBorder(NestColors.persimmon.opacity(0.45), lineWidth: 1)
+                                .frame(width: 54, height: 54)
                             Image(systemName: "cable.connector")
-                                .font(.system(size: 22, weight: .light))
-                                .foregroundStyle(NestColors.celadon)
+                                .font(.system(size: 20, weight: .light))
+                                .foregroundStyle(.white.opacity(0.88))
                         }
                         Text("等待连接")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.9))
-                        Text("插入数据线后自动同步")
-                            .font(.system(size: 10.5))
+                        Text("插上数据线即自动识别")
+                            .font(.system(size: 10))
                             .foregroundStyle(.white.opacity(0.55))
                     }
                     Spacer()
@@ -185,16 +186,14 @@ public struct LiveiPhoneDeviceView: View {
                     connectedHomeScreenMirror
                 }
 
-                // Home Indicator
                 Capsule()
-                    .fill(Color.white.opacity(0.55))
-                    .frame(width: 62, height: 3.5)
-                    .padding(.bottom, 7)
+                    .fill(Color.white.opacity(0.5))
+                    .frame(width: 56, height: 3)
+                    .padding(.bottom, 6)
             }
         }
     }
 
-    /// Real 4×4 grid + 4-icon Dock populated directly from your iPhone's real installed App PNG icons.
     private var connectedHomeScreenMirror: some View {
         let gridApps = Array(topApps.prefix(16))
         let dockApps = Array(topApps.dropFirst(16).prefix(4))
@@ -204,27 +203,15 @@ public struct LiveiPhoneDeviceView: View {
         return VStack(spacing: 0) {
             if let client, !gridApps.isEmpty {
                 LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
-                    spacing: 11
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4),
+                    spacing: 10
                 ) {
                     ForEach(gridApps) { app in
-                        VStack(spacing: 3) {
-                            DeviceAppIconView(
-                                bundleID: app.bundleID,
-                                appName: app.name,
-                                udid: udid,
-                                client: client,
-                                size: 35
-                            )
-                            Text(app.name)
-                                .font(.system(size: 7.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.88))
-                                .lineLimit(1)
-                        }
+                        interactiveAppIcon(app: app, udid: udid, client: client, showLabel: true)
                     }
                 }
-                .padding(.horizontal, 13)
-                .padding(.top, 18)
+                .padding(.horizontal, 12)
+                .padding(.top, 16)
             } else {
                 Spacer()
                 ProgressView()
@@ -232,40 +219,75 @@ public struct LiveiPhoneDeviceView: View {
                     .tint(.white)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
 
-            // Page indicator dots
             HStack(spacing: 4) {
-                Circle().fill(Color.white.opacity(0.9)).frame(width: 4, height: 4)
-                Circle().fill(Color.white.opacity(0.35)).frame(width: 4, height: 4)
-                Circle().fill(Color.white.opacity(0.35)).frame(width: 4, height: 4)
+                Circle().fill(Color.white.opacity(0.9)).frame(width: 3.5, height: 3.5)
+                Circle().fill(Color.white.opacity(0.35)).frame(width: 3.5, height: 3.5)
+                Circle().fill(Color.white.opacity(0.35)).frame(width: 3.5, height: 3.5)
             }
-            .padding(.bottom, 8)
+            .padding(.bottom, 7)
 
-            // Frosted iOS Dock (4 real apps)
             if let client, !effectiveDock.isEmpty {
-                HStack(spacing: 10) {
+                HStack(spacing: 9) {
                     ForEach(effectiveDock) { app in
-                        DeviceAppIconView(
-                            bundleID: app.bundleID,
-                            appName: app.name,
-                            udid: udid,
-                            client: client,
-                            size: 35
-                        )
+                        interactiveAppIcon(app: app, udid: udid, client: client, showLabel: false)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Color.white.opacity(0.20), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
                 )
                 .padding(.horizontal, 10)
-                .padding(.bottom, 10)
+                .padding(.bottom, 9)
             }
         }
+    }
+
+    private func interactiveAppIcon(app: InstalledApp, udid: String?, client: NestCleanClient, showLabel: Bool) -> some View {
+        let isHighlighted = highlightedBundleID == app.bundleID
+        let isStaged = stagedBundleIDs.contains(app.bundleID)
+
+        return VStack(spacing: 2.5) {
+            ZStack(alignment: .topTrailing) {
+                DeviceAppIconView(
+                    bundleID: app.bundleID,
+                    appName: app.name,
+                    udid: udid,
+                    client: client,
+                    size: 32
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 32 * 0.225, style: .continuous)
+                        .strokeBorder(
+                            isHighlighted || isStaged ? NestColors.persimmon : Color.clear,
+                            lineWidth: isHighlighted ? 2.2 : 1.5
+                        )
+                )
+                .scaleEffect(isHighlighted ? 1.10 : 1.0)
+                .animation(NestMotion.snappy, value: isHighlighted)
+
+                if isStaged {
+                    Circle()
+                        .fill(NestColors.persimmon)
+                        .frame(width: 8, height: 8)
+                        .offset(x: 2, y: -2)
+                }
+            }
+
+            if showLabel {
+                Text(app.name)
+                    .font(.system(size: 7.5, weight: isHighlighted ? .semibold : .medium))
+                    .foregroundStyle(isHighlighted ? .white : .white.opacity(0.84))
+                    .lineLimit(1)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { onTapApp?(app) }
+        .onHover { h in onHoverApp?(h ? app : nil) }
     }
 
     private var formattedClock: String {

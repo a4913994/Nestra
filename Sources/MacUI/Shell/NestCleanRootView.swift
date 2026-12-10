@@ -66,11 +66,18 @@ public struct NestCleanRootView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
-                VStack(spacing: 0) {
-                    topNavigationBar
-                    NestHairlineDivider()
-                    activeRouteView
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ZStack(alignment: .bottomTrailing) {
+                    VStack(spacing: 0) {
+                        topNavigationBar
+                        NestHairlineDivider()
+                        activeRouteView
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+
+                    // Cross-page floating Staging Tray (invisible when empty, zero noise!)
+                    StagingTrayView(store: store)
+                        .padding(.trailing, 28)
+                        .padding(.bottom, 22)
                 }
             }
 
@@ -215,15 +222,14 @@ public struct NestCleanRootView: View {
                 }
                 .padding(.trailing, 18)
 
-                // Clean Left-Aligned Text Tab Strip with 2pt Celadon Underline
-                HStack(spacing: 22) {
+                // Original 4-view precision navigation with signature 4.5pt Signal Persimmon active dot
+                HStack(spacing: 24) {
                     ForEach(WorkspaceTab.allCases) { tab in
                         let isSelected = activeTab == tab
                         Button {
                             store.router.switchTab(tab)
                         } label: {
-                            VStack(spacing: 0) {
-                                Spacer(minLength: 0)
+                            HStack(spacing: 6) {
                                 Text(tab.title)
                                     .font(isSelected ? NestFont.rowTitle : NestFont.body)
                                     .foregroundStyle(
@@ -231,11 +237,9 @@ public struct NestCleanRootView: View {
                                             ? NestColors.textPrimary
                                             : (hoveredTab == tab ? NestColors.textPrimary.opacity(0.82) : NestColors.textSecondary)
                                     )
-                                Spacer(minLength: 0)
-                                Rectangle()
-                                    .fill(isSelected ? NestColors.celadon : Color.clear)
-                                    .frame(height: 2)
-                                    .clipShape(Capsule())
+                                Circle()
+                                    .fill(isSelected ? NestColors.persimmon : Color.clear)
+                                    .frame(width: 4.5, height: 4.5)
                             }
                             .frame(height: 48)
                             .contentShape(Rectangle())

@@ -24,8 +24,7 @@ public enum AppRoute: Equatable, Hashable, Sendable {
 
     public var workspaceTab: WorkspaceTab {
         switch self {
-        case .overview: return .triage
-        case .cleanup: return .cleanup
+        case .overview, .cleanup: return .triage
         case .photos: return .media
         case .apps, .homeScreen: return .apps
         case .vault: return .vault
@@ -34,8 +33,8 @@ public enum AppRoute: Equatable, Hashable, Sendable {
 
     public var breadcrumbTitle: String {
         switch self {
-        case .overview: return "概览"
-        case .cleanup: return "清理"
+        case .overview: return "空间"
+        case .cleanup: return "空间 · 整理"
         case .photos(let f): return f == .all ? "照片" : "照片 · \(f.rawValue)"
         case .apps(let f): return f == .all ? "应用" : "应用 · \(f.rawValue)"
         case .homeScreen: return "应用 · 主屏幕"
@@ -71,7 +70,6 @@ public final class NavigationRouter {
     public func switchTab(_ tab: WorkspaceTab) {
         switch tab {
         case .triage: navigate(to: .overview)
-        case .cleanup: navigate(to: .cleanup)
         case .media: navigate(to: .photos(.all))
         case .apps: navigate(to: .apps(.all))
         case .vault: navigate(to: .vault)

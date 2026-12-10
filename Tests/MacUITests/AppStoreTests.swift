@@ -7,9 +7,9 @@ import XCTest
 final class AppStoreTests: XCTestCase {
     func testFourOriginalWorkspacesHaveUniqueShortcuts() {
         let tabs = WorkspaceTab.allCases
-        XCTAssertEqual(tabs.count, 5)
+        XCTAssertEqual(tabs.count, 4)
         let shortcuts = Set(tabs.map(\.shortcutDigit))
-        XCTAssertEqual(shortcuts.count, 5)
+        XCTAssertEqual(shortcuts.count, 4)
     }
 
     func testLifecycleOnboardingStartsHonestlyWithoutFakeHardware() {
@@ -37,7 +37,7 @@ final class AppStoreTests: XCTestCase {
 
     func testPlainLanguageCopyAndIsolatedProgressBoundaries() {
         let tabs = WorkspaceTab.allCases.map(\.title)
-        XCTAssertEqual(tabs, ["概览", "清理", "照片", "应用", "备份"])
+        XCTAssertEqual(tabs, ["空间", "照片", "应用", "备份"])
 
         let store = NestCleanAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
         store.rebuildMissionPlan()
@@ -76,6 +76,52 @@ final class AppStoreTests: XCTestCase {
 
         router.goForward()
         XCTAssertEqual(router.current, .apps(.large))
+    }
+
+    func testSpaceTreemapLayoutProducesBoundedNonOverlappingRects() {
+        let items = [
+            SpaceTreemapItem(id: "sys", title: "系统", detail: "", bytes: 50_000_000_000, category: .system),
+            SpaceTreemapItem(id: "wx", title: "微信", detail: "", bytes: 8_000_000_000, category: .app, bundleID: "com.tencent.xin"),
+            SpaceTreemapItem(id: "ding", title: "蚂蚁钉", detail: "", bytes: 4_500_000_000, category: .app, bundleID: "com.alibaba.ding"),
+            SpaceTreemapItem(id: "avail", title: "可用", detail: "", bytes: 13_000_000_000, category: .available),
+        ]
+        let bounds = CGRect(x: 0, y: 0, width: 640, height: 380)
+        let rects = SpaceTreemapLayout.layout(items: items, in: bounds, gap: 6)
+        XCTAssertEqual(rects.count, items.count)
+
+        for r in rects {
+            XCTAssertGreaterThan(r.rect.width, 0)
+            XCTAssertGreaterThan(r.rect.height, 0)
+            XCTAssertGreaterThanOrEqual(r.rect.minX, bounds.minX - 0.5)
+            XCTAssertGreaterThanOrEqual(r.rect.minY, bounds.minY - 0.5)
+            XCTAssertLessThanOrEqual(r.rect.maxX, bounds.maxX + 0.5)
+            XCTAssertLessThanOrEqual(r.rect.maxY, bounds.maxY + 0.5)
+        }
+        // Largest byte item must have strictly larger area than smallest item
+        let sysArea = rects.first(where: { $0.id == "sys" })!.rect.width * rects.first(where: { $0.id == "sys" })!.rect.height
+        let dingArea = rects.first(where: { $0.id == "ding" })!.rect.width * rects.first(where: { $0.id == "ding" })!.rect.height
+        XCTAssertGreaterThan(sysArea, dingArea * 5)
+
+        // Pairwise non-overlapping check
+        for i in 0..<rects.count {
+            for j in (i + 1)..<rects.count {
+                XCTAssertFalse(rects[i].rect.intersects(rects[j].rect), "Treemap rects \(rects[i].id) and \(rects[j].id) must not overlap")
+            }
+        }
+    }
+
+    func testStagingTrayTogglesAcrossAppsAndMedia() {
+        let store = NestCleanAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
+        XCTAssertEqual(store.totalStagedCount, 0)
+
+        store.toggleStagedApp("com.tencent.xin")
+        XCTAssertTrue(store.stagedBundleIDs.contains("com.tencent.xin"))
+        store.toggleStagedMedia("/DCIM/104APPLE/IMG_0001.HEIC")
+        XCTAssertTrue(store.stagedMediaPaths.contains("/DCIM/104APPLE/IMG_0001.HEIC"))
+
+        store.clearStagingTray()
+        XCTAssertTrue(store.stagedBundleIDs.isEmpty)
+        XCTAssertTrue(store.stagedMediaPaths.isEmpty)
     }
 
     func testCommandPaletteFuzzyMatchingAndArrowNavigation() {
