@@ -3,233 +3,231 @@ import DesignTokens
 import DeviceModels
 import SwiftUI
 
-/// Dedicated, ultra-calm Cleanup workspace organized into clear action groups:
-/// - "搬到 Mac" (Large videos & camera roll exported & SHA-256 verified before freeing phone space)
-/// - "应用空间" (Heavy apps with real PNG icons -> drill directly into Apps for batch uninstall)
-/// - Bottom quiet settlement bar with Porcelain Ivory primary CTA
+/// Dual iPhone + Mac Safety Cleaner Studio (Milestone 1).
+/// - iPhone side: real com.apple.crashreportcopymobile logs, AFC transfer residue, HouseArrest shared docs (100% sandbox-compliant).
+/// - Mac side: Mole-inspired 6-layer path validation + Dry-Run preview + /usr/bin/trash reversible cleanup (old iOS backups, .ipsw, Xcode symbols, safe caches).
 public struct SmartCleanupView: View {
     @Environment(\.colorScheme) private var scheme
     let store: NestCleanAppStore
-    @State private var selectedIDs: Set<String> = []
-    @State private var hoveredID: String?
+    @State private var activeScope: CleanupScopeTab = .all
+    @State private var showConfirmExecute = false
+
+    private enum CleanupScopeTab: String, CaseIterable, Identifiable {
+        case all = "全部"
+        case iphone = "iPhone 端"
+        case mac = "Mac 端"
+        var id: String { rawValue }
+    }
 
     public init(store: NestCleanAppStore) {
         self.store = store
     }
 
-    private struct CleanupRowModel: Identifiable {
-        let id: String
-        let group: String
-        let title: String
-        let subtitle: String
-        let byteSize: Int64
-        let iconBundleID: String?
-        let fallbackSymbol: String
-        let actionOnlyLabel: String?
-        let drillRoute: AppRoute
+    private var visibleItems: [CleanableItem] {
+        guard let scan = store.cleanupScan else { return [] }
+        switch activeScope {
+        case .all: return scan.phoneItems + scan.macItems
+        case .iphone: return scan.phoneItems
+        case .mac: return scan.macItems
+        }
     }
 
-    private var rows: [CleanupRowModel] {
-        var list: [CleanupRowModel] = []
-        let sortedApps = store.apps.sorted { $0.totalDiskBytes > $1.totalDiskBytes }
-        let heavyApps = sortedApps.filter { $0.totalDiskBytes >= 1_000_000_000 }
-        let heavyBytes = heavyApps.reduce(Int64(0)) { $0 + $1.totalDiskBytes }
-
-        // Group 1: 可直接清理 / 应用空间
-        if let firstHeavy = heavyApps.first ?? sortedApps.first {
-            let names = (heavyApps.isEmpty ? Array(sortedApps.prefix(2)) : Array(heavyApps.prefix(2))).map(\.name).joined(separator: "、")
-            let count = heavyApps.isEmpty ? sortedApps.count : heavyApps.count
-            list.append(CleanupRowModel(
-                id: "heavy_apps",
-                group: "应用与数据",
-                title: "大体积应用",
-                subtitle: "\(names) 等 \(count) 个应用 · 查看详情并选择卸载",
-                byteSize: heavyBytes > 0 ? heavyBytes : sortedApps.reduce(0) { $0 + $1.totalDiskBytes },
-                iconBundleID: firstHeavy.bundleID,
-                fallbackSymbol: "square.stack.3d.up",
-                actionOnlyLabel: "管理",
-                drillRoute: .apps(.large)
-            ))
-        }
-
-        // Group 2: 搬到 Mac (原片导出核对后释放)
-        if let idx = store.deviceMediaIndex {
-            if idx.largeVideoCount > 0 {
-                list.append(CleanupRowModel(
-                    id: "large_videos",
-                    group: "搬到 Mac",
-                    title: "大视频",
-                    subtitle: "\(idx.largeVideoCount) 段超过 100 MB 的视频 · 先存到 Mac 再删",
-                    byteSize: idx.largeVideoBytes,
-                    iconBundleID: nil,
-                    fallbackSymbol: "film",
-                    actionOnlyLabel: nil,
-                    drillRoute: .photos(.largeVideos)
-                ))
-            }
-            if idx.videoCount > 0 {
-                list.append(CleanupRowModel(
-                    id: "all_videos",
-                    group: "搬到 Mac",
-                    title: "全部视频",
-                    subtitle: "\(idx.videoCount) 段本机视频 · 按年/月核对归档至 Mac",
-                    byteSize: idx.videoBytes,
-                    iconBundleID: nil,
-                    fallbackSymbol: "video",
-                    actionOnlyLabel: nil,
-                    drillRoute: .photos(.videosOnly)
-                ))
-            }
-            list.append(CleanupRowModel(
-                id: "camera_roll",
-                group: "搬到 Mac",
-                title: "本机相机胶卷照片",
-                subtitle: "\(idx.photoCount) 张照片 · 原片保存至 \(store.archiveDirectory.lastPathComponent)",
-                byteSize: idx.photoBytes,
-                iconBundleID: nil,
-                fallbackSymbol: "photo.on.rectangle",
-                actionOnlyLabel: nil,
-                drillRoute: .photos(.photosOnly)
-            ))
-        }
-
-        // Group 3: 整理
-        list.append(CleanupRowModel(
-            id: "similar_review",
-            group: "整理",
-            title: "相似照片对比筛选",
-            subtitle: "全黑暗房并排对比连拍，按空格快速决定留哪张",
-            byteSize: 0,
-            iconBundleID: nil,
-            fallbackSymbol: "square.on.square",
-            actionOnlyLabel: "打开",
-            drillRoute: .photos(.all)
-        ))
-        return list
+    private var selectedItems: [CleanableItem] {
+        guard let scan = store.cleanupScan else { return [] }
+        return (scan.phoneItems + scan.macItems).filter { store.selectedCleanupIDs.contains($0.id) }
     }
 
     private var selectedTotalBytes: Int64 {
-        rows.filter { selectedIDs.contains($0.id) }.reduce(0) { $0 + $1.byteSize }
+        selectedItems.reduce(0) { $0 + $1.byteSize }
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("清理")
-                    .font(NestFont.pageTitle)
+        VStack(alignment: .leading, spacing: 0) {
+            headerBar
+            NestHairlineDivider()
+
+            if store.isScanningCleanup && store.cleanupScan == nil {
+                VStack(spacing: 12) {
+                    ProgressView().controlSize(.regular)
+                    Text("正在以只读模式扫描 iPhone 诊断日志、共享文档与 Mac 端 iOS 关联残留…")
+                        .font(NestFont.body)
+                        .foregroundStyle(NestColors.textSecondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        safetyBanner
+
+                        if let res = store.lastCleanupResult {
+                            receiptBanner(res)
+                        }
+
+                        if visibleItems.isEmpty {
+                            emptyCleanState
+                        } else {
+                            VStack(spacing: 0) {
+                                ForEach(visibleItems) { item in
+                                    cleanupRow(item)
+                                    NestHairlineDivider()
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 40)
+                    .padding(.vertical, 20)
+                }
+            }
+
+            NestHairlineDivider()
+            bottomActionBar
+        }
+        .task {
+            if store.cleanupScan == nil {
+                await store.scanDualCleanup()
+            }
+        }
+        .alert("确认执行安全清理？", isPresented: $showConfirmExecute) {
+            Button("取消", role: .cancel) {}
+            Button("确认清理（\(ByteFormat.gbString(selectedTotalBytes))）", role: .destructive) {
+                Task { await store.executeDualCleanup(dryRun: false) }
+            }
+        } message: {
+            Text("Mac 端项目将优先移入「废纸篓」以支持撤销；iPhone 端仅清理诊断日志与所选共享文档，绝不触碰系统分区与相机胶卷原图。")
+        }
+    }
+
+    private var headerBar: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("双端安全清理")
+                        .font(NestFont.pageTitle)
+                        .foregroundStyle(NestColors.textPrimary)
+                    if let scan = store.cleanupScan {
+                        Text("iPhone \(ByteFormat.gbString(scan.phoneTotalBytes)) · Mac \(ByteFormat.gbString(scan.macTotalBytes))")
+                            .font(NestFont.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(NestColors.textTertiary)
+                    }
+                }
+                Text("仅扫真实可安全释放项：手机崩溃日志 / 共享文档缓存 + Mac 旧备份 / 过期固件 / 调试符号。")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+
+            Spacer()
+
+            HStack(spacing: 4) {
+                ForEach(CleanupScopeTab.allCases) { tab in
+                    let active = activeScope == tab
+                    Button {
+                        activeScope = tab
+                    } label: {
+                        Text(tab.rawValue)
+                            .font(active ? NestFont.captionMedium : NestFont.caption)
+                            .foregroundStyle(active ? NestColors.textPrimary : NestColors.textSecondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(active ? NestColors.elevatedSurface(for: scheme) : .clear, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(3)
+            .background(NestColors.bentoTileFill(for: scheme), in: Capsule())
+
+            Button {
+                Task { await store.scanDualCleanup() }
+            } label: {
+                HStack(spacing: 5) {
+                    if store.isScanningCleanup {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "arrow.clockwise").font(.system(size: 11))
+                    }
+                    Text("重新扫描")
+                }
+            }
+            .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+            .disabled(store.isScanningCleanup)
+        }
+        .padding(.horizontal, 40)
+        .padding(.vertical, 16)
+    }
+
+    private var safetyBanner: some View {
+        HStack(spacing: 12) {
+            Circle().fill(NestColors.celadon).frame(width: 7, height: 7)
+            Text("安全护城河：6 重路径与软链校验 · Mac 端全部移入废纸篓可撤回 · 手机端严守沙盒红线不删微信/照片私有库。")
+                .font(NestFont.caption)
+                .foregroundStyle(NestColors.textSecondary)
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func receiptBanner(_ res: CleanupExecuteResult) -> some View {
+        HStack(spacing: 12) {
+            Circle().fill(res.dryRun ? NestColors.cobalt : NestColors.celadon).frame(width: 7, height: 7)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(res.dryRun
+                     ? "预演校验完成：\(res.deletedCount) 项通过安全检查，预计可释放 \(ByteFormat.gbString(res.freedBytes))"
+                     : "清理已完成：成功处理 \(res.deletedCount) 项，实测释放 \(ByteFormat.gbString(res.freedBytes))")
+                    .font(NestFont.bodyMedium)
                     .foregroundStyle(NestColors.textPrimary)
-                if let ov = store.overview {
-                    Text("当前可用 \(ByteFormat.gbString(ov.storage.availableBytes))，勾选要搬到 Mac 的项目，右下角实时计算可腾出空间。")
+                if res.skippedCount > 0 {
+                    Text("已自动跳过 \(res.skippedCount) 项受保护或无权限条目。")
                         .font(NestFont.caption)
                         .foregroundStyle(NestColors.textTertiary)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 40)
-            .padding(.top, 20)
-            .padding(.bottom, 16)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    ForEach(groupedSections, id: \.title) { section in
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(section.title)
-                                .font(NestFont.captionMedium)
-                                .foregroundStyle(NestColors.textTertiary)
-                                .padding(.bottom, 8)
-
-                            NestHairlineDivider()
-
-                            ForEach(section.items) { row in
-                                cleanupRow(row)
-                                NestHairlineDivider()
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 40)
-                .padding(.bottom, 24)
-            }
-
-            NestHairlineDivider()
-
-            // Quiet bottom settlement bar
-            HStack(spacing: 14) {
-                Text("已选 \(selectedIDs.count) 项")
-                    .font(NestFont.captionMedium)
-                    .foregroundStyle(NestColors.textSecondary)
-
-                Button("全不选") {
-                    selectedIDs.removeAll()
-                }
-                .buttonStyle(.plain)
-                .font(NestFont.caption)
-                .foregroundStyle(NestColors.textTertiary)
-
-                Button("推荐") {
-                    selectedIDs = Set(rows.filter { $0.actionOnlyLabel == nil && $0.byteSize > 0 }.map(\.id))
-                }
-                .buttonStyle(.plain)
-                .font(NestFont.captionMedium)
-                .foregroundStyle(NestColors.celadon)
-
-                Spacer()
-
-                Button(selectedTotalBytes > 0 ? "搬到 Mac · \(ByteFormat.gbString(selectedTotalBytes))" : "选择上方项目") {
-                    executeSelectedCleanup()
-                }
-                .buttonStyle(NestPrimaryButtonStyle())
-                .disabled(selectedTotalBytes == 0)
-            }
-            .padding(.horizontal, 40)
-            .padding(.vertical, 14)
+            Spacer()
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(
+            (res.dryRun ? NestColors.cobalt : NestColors.celadon).opacity(0.11),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
     }
 
-    private var groupedSections: [(title: String, items: [CleanupRowModel])] {
-        var order: [String] = []
-        var dict: [String: [CleanupRowModel]] = [:]
-        for r in rows {
-            if dict[r.group] == nil { order.append(r.group) }
-            dict[r.group, default: []].append(r)
-        }
-        return order.map { ($0, dict[$0] ?? []) }
-    }
-
-    private func cleanupRow(_ row: CleanupRowModel) -> some View {
-        let isSelected = selectedIDs.contains(row.id)
-        let isHovered = hoveredID == row.id
-
+    private func cleanupRow(_ item: CleanableItem) -> some View {
+        let checked = store.selectedCleanupIDs.contains(item.id)
         return HStack(spacing: 14) {
-            if let bid = row.iconBundleID {
-                DeviceAppIconView(
-                    bundleID: bid,
-                    appName: row.title,
-                    udid: store.overview?.device.udid,
-                    client: store.client,
-                    size: 32
-                )
-            } else {
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(NestColors.elevatedSurface(for: scheme))
-                    .frame(width: 32, height: 32)
-                    .overlay(
-                        Image(systemName: row.fallbackSymbol)
-                            .font(.system(size: 14))
-                            .foregroundStyle(NestColors.textSecondary)
-                    )
+            Button {
+                store.toggleCleanupItem(item.id)
+            } label: {
+                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 16))
+                    .foregroundStyle(checked ? NestColors.persimmon : NestColors.textTertiary)
             }
+            .buttonStyle(.plain)
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(row.title)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(item.scope == "iphone" ? "iPhone" : "Mac")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(item.scope == "iphone" ? NestColors.cobalt : NestColors.sand)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            (item.scope == "iphone" ? NestColors.cobalt : NestColors.sand).opacity(0.14),
+                            in: Capsule()
+                        )
+                    Text(item.title)
                         .font(NestFont.rowTitle)
                         .foregroundStyle(NestColors.textPrimary)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(NestColors.textTertiary)
+                        .lineLimit(1)
+                    if item.reversible {
+                        Text("移至废纸篓")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(NestColors.textTertiary)
+                    }
                 }
-                Text(row.subtitle)
+                Text("\(item.detail) · \(item.itemCount) 个文件")
                     .font(NestFont.caption)
                     .foregroundStyle(NestColors.textTertiary)
                     .lineLimit(1)
@@ -237,72 +235,71 @@ public struct SmartCleanupView: View {
 
             Spacer()
 
-            if row.byteSize > 0 {
-                Text(ByteFormat.gbString(row.byteSize))
-                    .font(NestFont.rowMetric)
-                    .foregroundStyle(NestColors.textSecondary)
-                    .padding(.trailing, 8)
-            }
-
-            if let label = row.actionOnlyLabel {
-                Button(label) {
-                    if row.id == "similar_review" {
-                        store.showCinemaReview = true
-                    } else {
-                        store.router.navigate(to: row.drillRoute)
-                    }
-                }
-                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-            } else {
-                Button {
-                    if isSelected { selectedIDs.remove(row.id) } else { selectedIDs.insert(row.id) }
-                } label: {
-                    NestCheckCircle(isSelected: isSelected)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
+            if item.scope == "mac" {
+                Button("访达显示") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
                 }
                 .buttonStyle(.plain)
+                .font(NestFont.caption)
+                .foregroundStyle(NestColors.textSecondary)
+                .padding(.trailing, 8)
             }
+
+            Text(ByteFormat.gbString(item.byteSize))
+                .font(NestFont.rowMetric)
+                .foregroundStyle(NestColors.textPrimary)
+                .frame(width: 82, alignment: .trailing)
         }
-        .padding(.horizontal, 8)
-        .frame(height: 58)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isHovered ? NestColors.hoverFill(for: scheme) : Color.clear)
-        )
+        .padding(.vertical, 12)
         .contentShape(Rectangle())
         .onTapGesture {
-            if row.id == "similar_review" {
-                store.showCinemaReview = true
-            } else if row.actionOnlyLabel != nil {
-                store.router.navigate(to: row.drillRoute)
-            } else {
-                if isSelected { selectedIDs.remove(row.id) } else { selectedIDs.insert(row.id) }
-            }
+            store.toggleCleanupItem(item.id)
         }
-        .onHover { h in hoveredID = h ? row.id : (hoveredID == row.id ? nil : hoveredID) }
     }
 
-    private func executeSelectedCleanup() {
-        guard let idx = store.deviceMediaIndex else {
-            store.startRescueTransaction()
-            return
+    private var emptyCleanState: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("当前范围非常干净，没有检测到可安全清理的残留文件。")
+                .font(NestFont.rowTitle)
+                .foregroundStyle(NestColors.textPrimary)
+            Text("如需释放更大空间，建议前往「照片」无损归档大视频，或在「应用」整理不常用大户软件。")
+                .font(NestFont.caption)
+                .foregroundStyle(NestColors.textTertiary)
         }
-        var paths: [String] = []
-        if selectedIDs.contains("large_videos") {
-            paths.append(contentsOf: idx.items.filter(\.isLargeVideo).map(\.path))
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .nestBentoTile()
+    }
+
+    private var bottomActionBar: some View {
+        HStack(spacing: 12) {
+            Text("已勾选 \(selectedItems.count) 项 · 预计释放 \(ByteFormat.gbString(selectedTotalBytes))")
+                .font(NestFont.bodyMedium)
+                .monospacedDigit()
+                .foregroundStyle(NestColors.textPrimary)
+
+            Spacer()
+
+            Button("安全预演（只看不删）") {
+                Task { await store.executeDualCleanup(dryRun: true) }
+            }
+            .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+            .disabled(selectedItems.isEmpty || store.isExecutingCleanup)
+
+            Button {
+                showConfirmExecute = true
+            } label: {
+                HStack(spacing: 6) {
+                    if store.isExecutingCleanup {
+                        ProgressView().controlSize(.mini)
+                    }
+                    Text("安全清理所选项目")
+                }
+            }
+            .buttonStyle(NestPrimaryButtonStyle(compact: true))
+            .disabled(selectedItems.isEmpty || store.isExecutingCleanup)
         }
-        if selectedIDs.contains("all_videos") {
-            paths.append(contentsOf: idx.items.filter { $0.kind == "video" }.map(\.path))
-        }
-        if selectedIDs.contains("camera_roll") {
-            paths.append(contentsOf: idx.items.filter { $0.kind == "photo" }.prefix(50).map(\.path))
-        }
-        let unique = Array(Set(paths))
-        if !unique.isEmpty {
-            Task { await store.exportSelectedDeviceMedia(remotePaths: unique) }
-        } else {
-            store.startRescueTransaction()
-        }
+        .padding(.horizontal, 40)
+        .padding(.vertical, 14)
     }
 }

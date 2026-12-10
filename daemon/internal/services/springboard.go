@@ -1,11 +1,14 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"time"
 
+	"github.com/nestclean/daemon/internal/protocol/plist"
 	"github.com/nestclean/daemon/internal/store"
+	"github.com/nestclean/daemon/internal/transport/usbmux"
 )
 
 // HomeScreenNode represents an item on an iPhone Home Screen page: app icon, folder, or immutable widget.
@@ -30,6 +33,135 @@ type HomeScreenSnapshot struct {
 	Label     string           `json:"label"`
 	CreatedAt string           `json:"created_at"`
 	Layout    HomeScreenLayout `json:"layout"`
+}
+
+// FetchRealHomeScreenLayout queries com.apple.springboardservices getIconState (formatVersion 2)
+// to read the real Dock, Pages, Folders, and Widgets on a connected iPhone.
+func FetchRealHomeScreenLayout(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice, apps []InstalledApp) (HomeScreenLayout, error) {
+	conn, err := dialLockdownService(ctx, mux, dev, "com.apple.springboardservices")
+	if err != nil {
+		return HomeScreenLayout{}, err
+	}
+	defer conn.Close()
+
+	if err := writeLengthPrefixedPlist(conn, map[string]any{
+		"command":       "getIconState",
+		"formatVersion": "2",
+	}); err != nil {
+		return HomeScreenLayout{}, err
+	}
+	raw, err := readLengthPrefixedPlistAnyWithTimeout(conn, 8*time.Second)
+	if err != nil {
+		return HomeScreenLayout{}, err
+	}
+	pagesRaw, ok := raw.([]any)
+	if !ok || len(pagesRaw) == 0 {
+		return HomeScreenLayout{}, fmt.Errorf("unexpected springboardservices getIconState payload")
+	}
+
+	appIndex := make(map[string]InstalledApp, len(apps))
+	for _, a := range apps {
+		appIndex[a.BundleID] = a
+	}
+
+	parseNode := func(item any) (HomeScreenNode, bool) {
+		m, ok := plist.AsDict(item)
+		if !ok {
+			return HomeScreenNode{}, false
+		}
+		// Widget / icon stack
+		if elType := plist.GetString(m, "elementType"); elType == "widget" || elType == "widgetStack" {
+			disp := plist.GetString(m, "displayName")
+			if disp == "" {
+				disp = "桌面小组件"
+			}
+			return HomeScreenNode{Type: "widget", DisplayName: disp}, true
+		}
+		if _, hasWidgets := m["elements"]; hasWidgets {
+			return HomeScreenNode{Type: "widget", DisplayName: "智能叠放小组件"}, true
+		}
+		// Folder
+		if listType := plist.GetString(m, "listType"); listType == "folder" {
+			name := plist.GetString(m, "displayName")
+			if name == "" {
+				name = "文件夹"
+			}
+			var children []HomeScreenNode
+			if iconLists, ok := m["iconLists"].([]any); ok {
+				for _, pageAny := range iconLists {
+					if arr, ok := pageAny.([]any); ok {
+						for _, ch := range arr {
+							if cm, ok := plist.AsDict(ch); ok {
+								if bid := plist.GetString(cm, "bundleIdentifier"); bid != "" {
+									disp := plist.GetString(cm, "displayName")
+									cat := "实用工具"
+									if a, found := appIndex[bid]; found {
+										if a.Name != "" {
+											disp = a.Name
+										}
+										if a.Category != "" {
+											cat = a.Category
+										}
+									}
+									if disp == "" {
+										disp = bid
+									}
+									children = append(children, HomeScreenNode{
+										Type: "app", BundleID: bid, DisplayName: disp, Category: cat,
+									})
+								}
+							}
+						}
+					}
+				}
+			}
+			return HomeScreenNode{Type: "folder", DisplayName: name, Children: children}, true
+		}
+		// Regular app icon
+		if bid := plist.GetString(m, "bundleIdentifier"); bid != "" {
+			disp := plist.GetString(m, "displayName")
+			cat := "实用工具"
+			if a, found := appIndex[bid]; found {
+				if a.Name != "" {
+					disp = a.Name
+				}
+				if a.Category != "" {
+					cat = a.Category
+				}
+			}
+			if disp == "" {
+				disp = bid
+			}
+			return HomeScreenNode{Type: "app", BundleID: bid, DisplayName: disp, Category: cat}, true
+		}
+		return HomeScreenNode{}, false
+	}
+
+	layout := HomeScreenLayout{
+		UDID:      dev.UDID,
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	for idx, pageAny := range pagesRaw {
+		arr, ok := pageAny.([]any)
+		if !ok {
+			continue
+		}
+		nodes := make([]HomeScreenNode, 0, len(arr))
+		for _, item := range arr {
+			if n, ok := parseNode(item); ok {
+				nodes = append(nodes, n)
+			}
+		}
+		if idx == 0 {
+			layout.Dock = nodes
+		} else if len(nodes) > 0 {
+			layout.Pages = append(layout.Pages, nodes)
+		}
+	}
+	if len(layout.Pages) == 0 {
+		return HomeScreenLayout{}, fmt.Errorf("no home screen pages parsed")
+	}
+	return layout, nil
 }
 
 // OrganizeByCategory groups regular apps into category folders while strictly preserving Dock and all Widget nodes.

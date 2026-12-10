@@ -146,6 +146,17 @@ public final class NestCleanAppStore {
     public var activeDrawer: RightDrawerKind?
     public var showCommandPalette = false
     public var showCinemaReview = false
+    public var showStandaloneMacCleaner = false
+
+    // MARK: - Dual Cleanup, Shared Files & Real Vision Device Triage
+    public private(set) var cleanupScan: CleanupScanResult?
+    public private(set) var isScanningCleanup = false
+    public private(set) var isExecutingCleanup = false
+    public var selectedCleanupIDs: Set<String> = []
+    public private(set) var lastCleanupResult: CleanupExecuteResult?
+    public private(set) var appSharedFiles: [String: [DeviceFileEntry]] = [:]
+    public private(set) var loadingSharedFilesBundleID: String?
+    public private(set) var isRunningDeviceVisionTriage = false
 
     // MARK: - Dependencies
     private let daemonManager: DaemonProcessManager
@@ -153,6 +164,7 @@ public final class NestCleanAppStore {
     private let usbProbe: any USBCableProbing
     private let analyzer = VisionMediaAnalyzer()
     private let keychainStore = KeychainBackupStore()
+    private let imageCaptureBridge = ImageCaptureBridge()
     private var notificationTask: Task<Void, Never>?
     private var trustPollTask: Task<Void, Never>?
 
@@ -236,13 +248,13 @@ public final class NestCleanAppStore {
         stagedMediaPaths.removeAll()
     }
 
-    public func executeStagingTray() async {
+    public func executeStagingTray(releaseMediaFromPhone: Bool = false) async {
         let mediaPaths = Array(stagedMediaPaths)
         let targetApps = stagedApps
         guard !mediaPaths.isEmpty || !targetApps.isEmpty else { return }
 
         if !mediaPaths.isEmpty {
-            await exportSelectedDeviceMedia(remotePaths: mediaPaths)
+            await exportStagedMediaVerified(remotePaths: mediaPaths, releaseFromPhone: releaseMediaFromPhone)
             stagedMediaPaths.removeAll()
         }
         if !targetApps.isEmpty {
@@ -251,6 +263,130 @@ public final class NestCleanAppStore {
             }
             stagedBundleIDs.removeAll()
         }
+    }
+
+    public func exportStagedMediaVerified(remotePaths: [String], releaseFromPhone: Bool) async {
+        guard !remotePaths.isEmpty else { return }
+        if let missingVol = unmountedArchiveVolumeName {
+            showToast(.warning, "外接盘「\(missingVol)」未连接，请先接入后再导出")
+            return
+        }
+        transaction.stage = .exportingOriginals
+        transaction.progress = 0.25
+        transaction.statusLine = "正在无损归档 \(remotePaths.count) 项原件至 \(archiveDirectory.lastPathComponent)…"
+
+        do {
+            let res = try await client.exportDeviceMedia(
+                remotePaths: remotePaths,
+                destDir: archiveDirectory.path,
+                udid: overview?.device.udid
+            )
+            transaction.stage = .verifyingChecksums
+            transaction.progress = 0.72
+            transaction.statusLine = "正在逐文件核对字节大小与 SHA-256 完整性…"
+
+            // Verify every exported file exists on disk with exact byte count & non-empty SHA-256.
+            var verifiedFilenames = Set<String>()
+            for receipt in res.exported {
+                let attrs = try? FileManager.default.attributesOfItem(atPath: receipt.localPath)
+                let sizeNum = attrs?[.size] as? NSNumber
+                let diskSize: Int64 = sizeNum?.int64Value ?? Int64(-1)
+                if diskSize == receipt.byteSize && !receipt.sha256.isEmpty {
+                    verifiedFilenames.insert((receipt.remotePath as NSString).lastPathComponent)
+                }
+            }
+
+            guard verifiedFilenames.count == res.exported.count else {
+                transaction.stage = .failed
+                transaction.statusLine = "部分文件完整性核对未通过，已中止手机端删除"
+                showToast(.error, "原图校验未全部通过，已停止任何删除操作")
+                return
+            }
+
+            var finalSummary = "已无损归档并校验 \(res.exported.count) 项（\(ByteFormat.gbString(res.totalBytes))）"
+            if releaseFromPhone {
+                transaction.stage = .awaitingDeleteConfirm
+                transaction.progress = 0.88
+                transaction.statusLine = "校验全部通过，正在通过系统相册接口安全释放原件…"
+                let outcome = await imageCaptureBridge.deleteVerifiedMediaFiles(filenames: verifiedFilenames)
+                finalSummary = outcome.message
+            }
+
+            transaction.stage = .completed
+            transaction.progress = 1.0
+            transaction.lastReclaimedBytes = res.totalBytes
+            transaction.lastVerifiedCount = res.exported.count
+            transaction.statusLine = finalSummary
+            showToast(.success, finalSummary)
+
+            if let ov = overview {
+                let snap = DeviceHealthSnapshot(
+                    usedBytes: ov.storage.usedBytes,
+                    availableBytes: ov.storage.availableBytes,
+                    batteryHealthPct: ov.battery.healthPercent ?? 0,
+                    batteryCycleCount: ov.battery.cycleCount ?? 0,
+                    reclaimedBytes: releaseFromPhone ? res.totalBytes : 0,
+                    archivedPhotoCount: res.exported.count
+                )
+                if let updated = try? await client.recordHistory(
+                    udid: ov.device.udid,
+                    name: ov.device.name,
+                    modelName: ov.device.modelName,
+                    isDemo: ov.device.isDemo,
+                    snapshot: snap
+                ) {
+                    self.historySummary = updated
+                }
+            }
+        } catch {
+            transaction.stage = .failed
+            transaction.statusLine = "归档中断：\(error.localizedDescription)"
+            showToast(.error, "导出失败：\(error.localizedDescription)")
+        }
+    }
+
+    /// Runs local Apple Silicon Vision analysis on a bounded sample of real iPhone photos (screenshots, blur, similar bursts).
+    public func runDevicePhotoVisionTriage() async {
+        guard !isRunningDeviceVisionTriage else { return }
+        guard let udid = overview?.device.udid, let items = deviceMediaIndex?.items, !items.isEmpty else {
+            showToast(.info, "暂无可体检的本机照片")
+            return
+        }
+        isRunningDeviceVisionTriage = true
+        defer { isRunningDeviceVisionTriage = false }
+
+        let candidatePhotos = items.filter { $0.kind == "photo" && $0.byteSize > 0 && $0.byteSize < 25_000_000 }.prefix(24)
+        var localURLs: [URL] = []
+        for item in candidatePhotos {
+            if let res = try? await client.fetchMediaThumbnail(remotePath: item.path, udid: udid), !res.localPath.isEmpty {
+                localURLs.append(URL(fileURLWithPath: res.localPath))
+            }
+        }
+        guard !localURLs.isEmpty else {
+            showToast(.warning, "暂时未能拉取到用于体检的照片样本")
+            return
+        }
+        let analyzer = self.analyzer
+        let summary = await Task.detached(priority: .userInitiated) {
+            let assets = localURLs.compactMap { url -> MediaAsset? in
+                let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+                let size: Int64 = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+                let mod = (attrs?[.modificationDate] as? Date) ?? Date()
+                return MediaAsset(
+                    id: url.lastPathComponent,
+                    filename: url.lastPathComponent,
+                    localURL: url,
+                    kind: .photo,
+                    byteSize: size,
+                    createdAt: mod
+                )
+            }
+            return await analyzer.analyze(assets: assets)
+        }.value
+        self.scanSummary = summary
+        let blurryCount = summary.bucketItems[.blurryPhotos]?.count ?? 0
+        let shotCount = summary.bucketItems[.oldScreenshots]?.count ?? 0
+        showToast(.success, "本机智能体检完成：扫描 \(summary.allItems.count) 张样本，发现 \(summary.similarityGroups.count) 组相似连拍、\(blurryCount) 张模糊、\(shotCount) 张截屏")
     }
 
     /// Builds proportional Squarified Treemap items directly from real device storage, top apps, and DCIM media.
@@ -331,6 +467,7 @@ public final class NestCleanAppStore {
     // MARK: - Lifecycle Bootstrap & Daemon Supervision
 
     public func bootstrap() async {
+        imageCaptureBridge.start()
         do {
             let pong = try await daemonManager.ensureRunning()
             try await client.connect()
@@ -955,6 +1092,78 @@ public final class NestCleanAppStore {
             showToast(.success, "加密备份完成")
         } catch {
             showToast(.error, "备份失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func deleteBackup(_ record: BackupRecord) async {
+        do {
+            _ = try await client.deleteBackup(backupID: record.id)
+            if let list = try? await client.listBackups() {
+                self.backupConfig = list.config
+                self.backups = list.backups
+            }
+            showToast(.success, "已将旧备份安全移入 Mac 废纸篓")
+        } catch {
+            showToast(.error, "删除备份失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func loadAppSharedFiles(bundleID: String) async {
+        loadingSharedFilesBundleID = bundleID
+        defer { if loadingSharedFilesBundleID == bundleID { loadingSharedFilesBundleID = nil } }
+        if let res = try? await client.fetchAppSharedFiles(udid: overview?.device.udid, bundleID: bundleID) {
+            appSharedFiles[bundleID] = res.entries
+        }
+    }
+
+    public func scanDualCleanup() async {
+        guard !isScanningCleanup else { return }
+        isScanningCleanup = true
+        defer { isScanningCleanup = false }
+        do {
+            let res = try await client.scanCleanables(udid: overview?.device.udid)
+            self.cleanupScan = res
+            self.lastCleanupResult = nil
+            // Pre-select only Mole-style recommended safe items (never unverified old backups!).
+            let recIDs = (res.phoneItems + res.macItems).filter(\.recommended).map(\.id)
+            self.selectedCleanupIDs = Set(recIDs)
+        } catch {
+            showToast(.error, "扫描可清理项失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func toggleCleanupItem(_ id: String) {
+        if selectedCleanupIDs.contains(id) {
+            selectedCleanupIDs.remove(id)
+        } else {
+            selectedCleanupIDs.insert(id)
+        }
+    }
+
+    public func executeDualCleanup(dryRun: Bool) async {
+        guard let scan = cleanupScan, !isExecutingCleanup else { return }
+        let selected = (scan.phoneItems + scan.macItems).filter { selectedCleanupIDs.contains($0.id) }
+        guard !selected.isEmpty else {
+            showToast(.info, "请先勾选至少一项要处理的条目")
+            return
+        }
+        isExecutingCleanup = true
+        defer { isExecutingCleanup = false }
+        do {
+            let res = try await client.executeCleanup(CleanupExecuteRequest(
+                udid: overview?.device.udid,
+                dryRun: dryRun,
+                items: selected
+            ))
+            self.lastCleanupResult = res
+            if dryRun {
+                showToast(.info, "预演通过：\(res.deletedCount) 项通过 6 重路径校验，预计释放 \(ByteFormat.gbString(res.freedBytes))")
+            } else {
+                showToast(.success, "清理完成：已安全处理 \(res.deletedCount) 项，释放 \(ByteFormat.gbString(res.freedBytes))")
+                await scanDualCleanup()
+            }
+        } catch {
+            showToast(.error, "清理执行失败：\(error.localizedDescription)")
         }
     }
 

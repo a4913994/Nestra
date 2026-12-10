@@ -48,6 +48,9 @@ type BatteryInfo struct {
 	DesignCapacityMah  *int     `json:"design_capacity_mah,omitempty"`
 	NominalCapacityMah *int     `json:"nominal_capacity_mah,omitempty"`
 	TemperatureC       *float64 `json:"temperature_c,omitempty"`
+	VoltageMv          *int     `json:"voltage_mv,omitempty"`
+	InstantAmperageMa  *int     `json:"instant_amperage_ma,omitempty"`
+	AdapterWatts       *int     `json:"adapter_watts,omitempty"`
 	IsCharging         bool     `json:"is_charging"`
 	ExternalConnected  bool     `json:"external_connected"`
 }
@@ -257,6 +260,18 @@ func FetchOverview(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedD
 				t := diag.tempC
 				overview.Battery.TemperatureC = &t
 			}
+			if diag.voltageMv > 0 {
+				v := diag.voltageMv
+				overview.Battery.VoltageMv = &v
+			}
+			if diag.hasAmperage {
+				a := diag.amperageMa
+				overview.Battery.InstantAmperageMa = &a
+			}
+			if diag.adapterWatts > 0 {
+				w := diag.adapterWatts
+				overview.Battery.AdapterWatts = &w
+			}
 			overview.Evidence = append(overview.Evidence, EvidenceItem{
 				Kind:    "observation",
 				Summary: fmt.Sprintf("Battery cycle count (%d), health (%d%%), capacity (%d/%d mAh) read from diagnostics_relay IOPMPowerSource", diag.cycles, diag.healthPct, diag.nominalMah, diag.designMah),
@@ -269,12 +284,16 @@ func FetchOverview(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedD
 }
 
 type batteryDiagSample struct {
-	cycles     int
-	healthPct  int
-	designMah  int
-	nominalMah int
-	tempC      float64
-	ok         bool
+	cycles       int
+	healthPct    int
+	designMah    int
+	nominalMah   int
+	tempC        float64
+	voltageMv    int
+	amperageMa   int
+	hasAmperage  bool
+	adapterWatts int
+	ok           bool
 }
 
 func fetchBatteryHealthViaDiagnostics(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice) batteryDiagSample {
@@ -309,6 +328,18 @@ func fetchBatteryHealthViaDiagnostics(ctx context.Context, mux *usbmux.Client, d
 	}
 	if rawTemp, has := plist.GetInt64(ioReg, "Temperature"); has && rawTemp > 0 {
 		out.tempC = float64(rawTemp) / 100.0
+	}
+	if v, has := plist.GetInt64(ioReg, "Voltage"); has && v > 0 {
+		out.voltageMv = int(v)
+	}
+	if a, has := plist.GetInt64(ioReg, "InstantAmperage"); has {
+		out.amperageMa = int(a)
+		out.hasAmperage = true
+	}
+	if ad, hasAD := plist.AsDict(ioReg["AdapterDetails"]); hasAD {
+		if w, hasW := plist.GetInt64(ad, "Watts"); hasW && w > 0 {
+			out.adapterWatts = int(w)
+		}
 	}
 	var designCap, nominalCap int64
 	if bd, hasBD := plist.AsDict(ioReg["BatteryData"]); hasBD {

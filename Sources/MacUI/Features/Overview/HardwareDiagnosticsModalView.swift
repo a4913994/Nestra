@@ -64,6 +64,15 @@ public struct HardwareDiagnosticsModalView: View {
                             if let temp = ov.battery.temperatureC {
                                 specRow("电池温度", String(format: "%.1f °C", temp))
                             }
+                            if let mv = ov.battery.voltageMv {
+                                specRow("实时电压", String(format: "%.2f V", Double(mv) / 1000.0))
+                            }
+                            if let ma = ov.battery.instantAmperageMa {
+                                specRow("瞬时电流", "\(ma) mA")
+                            }
+                            if let w = ov.battery.adapterWatts {
+                                specRow("充电器协商功率", "\(w) W")
+                            }
                             specRow("充电状态", ov.battery.isCharging ? "充电中" : (ov.battery.externalConnected ? "已接通电源" : "电池供电"))
                         }
 
@@ -94,6 +103,38 @@ public struct HardwareDiagnosticsModalView: View {
                             }
                             let usbCap = (ov.device.supportsUSB3 ?? false) ? "USB 3 (最高 10 Gb/s)" : "USB 2.0 (硬件上限 480 Mb/s)"
                             specRow("机身接口上限", usbCap)
+                        }
+
+                        sectionBlock("电池与空间历史档案") {
+                            let snaps = store.historySummary?.snapshots ?? []
+                            if snaps.isEmpty {
+                                Text("已开启自动健康打点：每次连线将记录真实容量与电池衰退趋势。")
+                                    .font(NestFont.caption)
+                                    .foregroundStyle(NestColors.textTertiary)
+                            } else {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("已记录 \(snaps.count) 次实机健康快照 · 累计释放 \(ByteFormat.gbString(store.historySummary?.totalReclaimedBytes ?? 0))")
+                                        .font(NestFont.caption)
+                                        .monospacedDigit()
+                                        .foregroundStyle(NestColors.textSecondary)
+                                    HStack(alignment: .bottom, spacing: 6) {
+                                        ForEach(snaps.suffix(8)) { snap in
+                                            let pct = max(12, min(100, snap.batteryHealthPct > 0 ? snap.batteryHealthPct : 85))
+                                            VStack(spacing: 3) {
+                                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                                    .fill(pct >= 80 ? NestColors.celadon : NestColors.amber)
+                                                    .frame(height: CGFloat(pct) * 0.34)
+                                                Text(String(snap.timestamp.prefix(10).suffix(5)))
+                                                    .font(.system(size: 9.5).monospacedDigit())
+                                                    .foregroundStyle(NestColors.textTertiary)
+                                            }
+                                            .frame(maxWidth: .infinity)
+                                        }
+                                    }
+                                    .frame(height: 50, alignment: .bottom)
+                                    .padding(.top, 2)
+                                }
+                            }
                         }
 
                         sectionBlock("连接与诊断") {

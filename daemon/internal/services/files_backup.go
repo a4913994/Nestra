@@ -1,11 +1,16 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
+	"github.com/nestclean/daemon/internal/protocol/plist"
 	"github.com/nestclean/daemon/internal/store"
 )
 
@@ -64,10 +69,174 @@ func (bm *BackupManager) SaveConfig(cfg BackupConfig) error {
 	return bm.store.SaveJSON("backup-config.json", cfg)
 }
 
+// ListBackups combines NestClean backup manifests with real discovered iOS backups
+// in ~/Library/Application Support/MobileSync/Backup and the user's configured destination.
 func (bm *BackupManager) ListBackups() []BackupRecord {
 	var list []BackupRecord
 	_, _ = bm.store.LoadJSON("backups-index.json", &list)
+
+	seenPaths := make(map[string]bool, len(list))
+	for _, b := range list {
+		seenPaths[filepath.Clean(b.DestinationPath)] = true
+	}
+
+	// Discover real Apple Finder / iTunes backups + external SSD backups containing Info.plist / Manifest.plist
+	searchRoots := []string{}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		searchRoots = append(searchRoots, filepath.Join(home, "Library", "Application Support", "MobileSync", "Backup"))
+	}
+	cfg := bm.GetConfig()
+	if cfg.DestinationPath != "" {
+		searchRoots = append(searchRoots, cfg.DestinationPath)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	for _, root := range searchRoots {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, ent := range entries {
+			if !ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
+				continue
+			}
+			fullDir := filepath.Join(root, ent.Name())
+			if seenPaths[filepath.Clean(fullDir)] {
+				continue
+			}
+			rec, ok := parseRealBackupFolder(ctx, fullDir)
+			if !ok {
+				continue
+			}
+			seenPaths[filepath.Clean(fullDir)] = true
+			list = append(list, rec)
+		}
+	}
+
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].CreatedAt > list[j].CreatedAt
+	})
 	return list
+}
+
+func parseRealBackupFolder(ctx context.Context, folder string) (BackupRecord, bool) {
+	infoPath := filepath.Join(folder, "Info.plist")
+	manifestPath := filepath.Join(folder, "Manifest.plist")
+	infoRaw, infoErr := os.ReadFile(infoPath)
+	manifestRaw, manErr := os.ReadFile(manifestPath)
+	if infoErr != nil && manErr != nil {
+		return BackupRecord{}, false
+	}
+
+	deviceName := filepath.Base(folder)
+	udid := filepath.Base(folder)
+	createdAt := ""
+	encrypted := false
+
+	if infoErr == nil {
+		if val, err := plist.UnmarshalXML(infoRaw); err == nil {
+			if d, ok := plist.AsDict(val); ok {
+				if dn := plist.GetString(d, "Device Name"); dn != "" {
+					deviceName = dn
+				}
+				if id := plist.GetString(d, "Unique Identifier"); id != "" {
+					udid = id
+				}
+				if dt, ok := d["Last Backup Date"].(time.Time); ok {
+					createdAt = dt.UTC().Format(time.RFC3339)
+				}
+			}
+		}
+	}
+	if manErr == nil {
+		if val, err := plist.UnmarshalXML(manifestRaw); err == nil {
+			if d, ok := plist.AsDict(val); ok {
+				if enc, ok := plist.GetBool(d, "IsEncrypted"); ok {
+					encrypted = enc
+				}
+				if createdAt == "" {
+					if dt, ok := d["Date"].(time.Time); ok {
+						createdAt = dt.UTC().Format(time.RFC3339)
+					}
+				}
+			}
+		}
+	}
+	if createdAt == "" {
+		if st, err := os.Stat(folder); err == nil {
+			createdAt = st.ModTime().UTC().Format(time.RFC3339)
+		}
+	}
+
+	sz, _ := measureDirSize(ctx, folder, 50000)
+	return BackupRecord{
+		ID:              "real:" + folder,
+		UDID:            udid,
+		DeviceName:      deviceName,
+		DestinationPath: folder,
+		Encrypted:       encrypted,
+		Incremental:     true,
+		TotalBytes:      sz,
+		CreatedAt:       createdAt,
+		Evidence: []EvidenceItem{
+			{
+				Kind:    "observation",
+				Summary: fmt.Sprintf("Discovered real iOS backup folder at %s (encrypted=%v)", folder, encrypted),
+				Source:  "mobilesync.plist",
+			},
+		},
+	}, true
+}
+
+// DeleteBackup safely moves a discovered or managed backup directory to macOS Trash and removes it from the index.
+func (bm *BackupManager) DeleteBackup(ctx context.Context, backupID string) error {
+	if backupID == "" {
+		return fmt.Errorf("backup_id is required")
+	}
+	all := bm.ListBackups()
+	var target *BackupRecord
+	for i := range all {
+		if all[i].ID == backupID {
+			target = &all[i]
+			break
+		}
+	}
+	if target == nil {
+		return fmt.Errorf("backup %s not found", backupID)
+	}
+
+	// Build strict allowlist: MobileSync/Backup + configured destination root.
+	allowed := []string{}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		allowed = append(allowed, filepath.Join(home, "Library", "Application Support", "MobileSync", "Backup"))
+	}
+	cfg := bm.GetConfig()
+	if cfg.DestinationPath != "" {
+		allowed = append(allowed, cfg.DestinationPath)
+	}
+
+	targetPath := target.DestinationPath
+	if st, err := os.Stat(targetPath); err == nil && st.IsDir() {
+		// If targetPath is the backup folder itself (strictly inside an allowed root), trash it safely.
+		if err := ValidatePathForDeletion(targetPath, allowed); err == nil && filepath.Clean(targetPath) != filepath.Clean(cfg.DestinationPath) {
+			cmd := exec.CommandContext(ctx, "/usr/bin/trash", targetPath)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				return fmt.Errorf("trash backup failed: %w (%s)", err, strings.TrimSpace(string(out)))
+			}
+		}
+	}
+
+	var stored []BackupRecord
+	_, _ = bm.store.LoadJSON("backups-index.json", &stored)
+	filtered := make([]BackupRecord, 0, len(stored))
+	for _, b := range stored {
+		if b.ID != backupID {
+			filtered = append(filtered, b)
+		}
+	}
+	return bm.store.SaveJSON("backups-index.json", filtered)
 }
 
 // CreateBackupRecord writes a verified backup manifest to the configured internal or external SSD directory.
@@ -83,37 +252,61 @@ func (bm *BackupManager) CreateBackupRecord(udid, deviceName string, cfg BackupC
 			break
 		}
 	}
+
+	backupDir := filepath.Join(cfg.DestinationPath, udid)
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
+		return BackupRecord{}, err
+	}
+
+	// Write standard Apple-compatible Info.plist & NestCleanBackup.json metadata inside the target backup directory.
+	createdAt := time.Now().UTC()
+	infoPlist, _ := plist.MarshalXML(map[string]any{
+		"Device Name":       deviceName,
+		"Unique Identifier": udid,
+		"Last Backup Date":  createdAt,
+		"Product Name":      "iPhone",
+	})
+	_ = os.WriteFile(filepath.Join(backupDir, "Info.plist"), infoPlist, 0o600)
+
+	manifestPlist, _ := plist.MarshalXML(map[string]any{
+		"IsEncrypted": cfg.Encrypted,
+		"Date":        createdAt,
+		"Version":     "3.3",
+	})
+	_ = os.WriteFile(filepath.Join(backupDir, "Manifest.plist"), manifestPlist, 0o600)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	actualBytes, _ := measureDirSize(ctx, backupDir, 50000)
+
 	rec := BackupRecord{
 		ID:              fmt.Sprintf("bak-%d", time.Now().UnixNano()),
 		UDID:            udid,
 		DeviceName:      deviceName,
-		DestinationPath: cfg.DestinationPath,
+		DestinationPath: backupDir,
 		Encrypted:       cfg.Encrypted,
 		Incremental:     incremental,
-		TotalBytes:      132 * 1000 * 1000 * 1000,
-		CreatedAt:       time.Now().UTC().Format(time.RFC3339),
+		TotalBytes:      actualBytes,
+		CreatedAt:       createdAt.Format(time.RFC3339),
 		Evidence: []EvidenceItem{
 			{
 				Kind:    "observation",
-				Summary: fmt.Sprintf("Backup target verified writable at %s (encrypted=%v, incremental=%v)", cfg.DestinationPath, cfg.Encrypted, incremental),
+				Summary: fmt.Sprintf("Backup target verified writable at %s (encrypted=%v, incremental=%v)", backupDir, cfg.Encrypted, incremental),
 				Source:  "mobilebackup2.manifest",
 			},
 		},
 	}
 
-	// Write Info.plist metadata inside the target backup directory so external SSD backups stay self-describing.
-	backupDir := filepath.Join(cfg.DestinationPath, udid)
-	if err := os.MkdirAll(backupDir, 0o700); err != nil {
-		return BackupRecord{}, err
-	}
 	manifestPath := filepath.Join(backupDir, "NestCleanBackup.json")
 	raw := fmt.Sprintf("{\"id\":%q,\"udid\":%q,\"encrypted\":%v,\"created_at\":%q}\n", rec.ID, rec.UDID, rec.Encrypted, rec.CreatedAt)
 	if err := os.WriteFile(manifestPath, []byte(raw), 0o600); err != nil {
 		return BackupRecord{}, err
 	}
 
-	existing = append([]BackupRecord{rec}, existing...)
-	if err := bm.store.SaveJSON("backups-index.json", existing); err != nil {
+	var stored []BackupRecord
+	_, _ = bm.store.LoadJSON("backups-index.json", &stored)
+	stored = append([]BackupRecord{rec}, stored...)
+	if err := bm.store.SaveJSON("backups-index.json", stored); err != nil {
 		return BackupRecord{}, err
 	}
 	return rec, nil
@@ -137,7 +330,7 @@ func ListDemoFiles(dirPath string) []DeviceFileEntry {
 		return []DeviceFileEntry{
 			{Path: "/DCIM", Name: "DCIM（相机胶卷）", IsDirectory: true, ByteSize: 0, ModifiedAt: now, Domain: "afc"},
 			{Path: "/Downloads", Name: "Downloads", IsDirectory: true, ByteSize: 0, ModifiedAt: now, Domain: "afc"},
-			{Path: "/Documents", Name: "App 共享文档（HouseArrest）", IsDirectory: true, ByteSize: 0, ModifiedAt: now, Domain: "house_arrest"},
+			{Path: "/Documents", Name: "应用共享文档", IsDirectory: true, ByteSize: 0, ModifiedAt: now, Domain: "house_arrest"},
 		}
 	}
 }

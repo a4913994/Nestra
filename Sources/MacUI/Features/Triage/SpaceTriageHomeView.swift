@@ -131,6 +131,11 @@ public struct SpaceTriageHomeView: View {
                         usbCapabilityPopover(ov)
                     }
 
+                    Button("双端清理") {
+                        store.router.navigate(to: .cleanup)
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+
                     Button("硬件检测") {
                         store.showHardwareReport = true
                     }

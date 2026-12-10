@@ -8,6 +8,8 @@ public struct StagingTrayView: View {
     @Environment(\.colorScheme) private var scheme
     let store: NestCleanAppStore
     @State private var showSheet = false
+    @State private var releaseMediaFromPhone = false
+    @State private var showConfirmExecution = false
 
     public init(store: NestCleanAppStore) {
         self.store = store
@@ -151,19 +153,58 @@ public struct StagingTrayView: View {
 
             NestHairlineDivider()
 
+            if !stagedMedia.isEmpty {
+                HStack(spacing: 8) {
+                    Toggle(isOn: $releaseMediaFromPhone) {
+                        Text("校验通过后同时安全释放手机原件")
+                            .font(NestFont.caption)
+                            .foregroundStyle(NestColors.textSecondary)
+                    }
+                    .toggleStyle(.checkbox)
+                    Spacer()
+                }
+            }
+
             HStack {
-                Text("照片先存至 Mac 并核对完整")
+                Text(stagedApps.isEmpty ? "照片先存至 Mac 并逐字节校验" : "含 \(stagedApps.count) 个应用将从手机卸载")
                     .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textTertiary)
+                    .foregroundStyle(stagedApps.isEmpty ? NestColors.textTertiary : NestColors.amber)
                 Spacer()
                 Button("立即整理") {
-                    showSheet = false
-                    Task { await store.executeStagingTray() }
+                    if !stagedApps.isEmpty || releaseMediaFromPhone {
+                        showConfirmExecution = true
+                    } else {
+                        showSheet = false
+                        Task { await store.executeStagingTray(releaseMediaFromPhone: false) }
+                    }
                 }
                 .buttonStyle(NestPrimaryButtonStyle(compact: true))
             }
         }
         .padding(16)
-        .frame(width: 340)
+        .frame(width: 356)
+        .alert("确认执行所选整理操作？", isPresented: $showConfirmExecution) {
+            Button("取消", role: .cancel) {}
+            Button("确认执行", role: .destructive) {
+                let release = releaseMediaFromPhone
+                showSheet = false
+                Task { await store.executeStagingTray(releaseMediaFromPhone: release) }
+            }
+        } message: {
+            Text(confirmationSummary(appsCount: stagedApps.count, mediaCount: stagedMedia.count, releaseMedia: releaseMediaFromPhone))
+        }
+    }
+
+    private func confirmationSummary(appsCount: Int, mediaCount: Int, releaseMedia: Bool) -> String {
+        var parts: [String] = []
+        if mediaCount > 0 {
+            parts.append(releaseMedia
+                         ? "无损归档 \(mediaCount) 项照片/视频并在 SHA-256 核对通过后从 iPhone 释放原件"
+                         : "无损归档 \(mediaCount) 项照片/视频至 Mac（保留手机原件）")
+        }
+        if appsCount > 0 {
+            parts.append("从 iPhone 卸载 \(appsCount) 个选中的应用（含文稿与数据）")
+        }
+        return parts.joined(separator: "；") + "。"
     }
 }

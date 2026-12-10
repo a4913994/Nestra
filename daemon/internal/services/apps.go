@@ -387,6 +387,18 @@ func readLengthPrefixedPlist(conn net.Conn) (map[string]any, error) {
 }
 
 func readLengthPrefixedPlistWithTimeout(conn net.Conn, timeout time.Duration) (map[string]any, error) {
+	val, err := readLengthPrefixedPlistAnyWithTimeout(conn, timeout)
+	if err != nil {
+		return nil, err
+	}
+	dict, ok := plist.AsDict(val)
+	if !ok {
+		return nil, fmt.Errorf("service plist response was not a dict")
+	}
+	return dict, nil
+}
+
+func readLengthPrefixedPlistAnyWithTimeout(conn net.Conn, timeout time.Duration) (any, error) {
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	lenBuf := make([]byte, 4)
 	if _, err := io.ReadFull(conn, lenBuf); err != nil {
@@ -400,13 +412,5 @@ func readLengthPrefixedPlistWithTimeout(conn net.Conn, timeout time.Duration) (m
 	if _, err := io.ReadFull(conn, payload); err != nil {
 		return nil, err
 	}
-	val, err := plist.UnmarshalXML(payload)
-	if err != nil {
-		return nil, err
-	}
-	dict, ok := plist.AsDict(val)
-	if !ok {
-		return nil, fmt.Errorf("service plist response was not a dict")
-	}
-	return dict, nil
+	return plist.UnmarshalXML(payload)
 }

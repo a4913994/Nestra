@@ -198,6 +198,9 @@ public struct BatteryInfo: Codable, Sendable, Equatable {
     public let designCapacityMah: Int?
     public let nominalCapacityMah: Int?
     public let temperatureC: Double?
+    public let voltageMv: Int?
+    public let instantAmperageMa: Int?
+    public let adapterWatts: Int?
     public let isCharging: Bool
     public let externalConnected: Bool
 
@@ -208,6 +211,9 @@ public struct BatteryInfo: Codable, Sendable, Equatable {
         case designCapacityMah = "design_capacity_mah"
         case nominalCapacityMah = "nominal_capacity_mah"
         case temperatureC = "temperature_c"
+        case voltageMv = "voltage_mv"
+        case instantAmperageMa = "instant_amperage_ma"
+        case adapterWatts = "adapter_watts"
         case isCharging = "is_charging"
         case externalConnected = "external_connected"
     }
@@ -219,6 +225,9 @@ public struct BatteryInfo: Codable, Sendable, Equatable {
         designCapacityMah: Int? = nil,
         nominalCapacityMah: Int? = nil,
         temperatureC: Double?,
+        voltageMv: Int? = nil,
+        instantAmperageMa: Int? = nil,
+        adapterWatts: Int? = nil,
         isCharging: Bool,
         externalConnected: Bool
     ) {
@@ -228,6 +237,9 @@ public struct BatteryInfo: Codable, Sendable, Equatable {
         self.designCapacityMah = designCapacityMah
         self.nominalCapacityMah = nominalCapacityMah
         self.temperatureC = temperatureC
+        self.voltageMv = voltageMv
+        self.instantAmperageMa = instantAmperageMa
+        self.adapterWatts = adapterWatts
         self.isCharging = isCharging
         self.externalConnected = externalConnected
     }

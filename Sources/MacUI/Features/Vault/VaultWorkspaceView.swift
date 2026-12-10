@@ -10,6 +10,7 @@ public struct VaultWorkspaceView: View {
     let store: NestCleanAppStore
     @State private var isDropTargeted = false
     @State private var hoveredFileID: String?
+    @State private var pendingDeleteBackup: BackupRecord?
 
     public init(store: NestCleanAppStore) {
         self.store = store
@@ -93,20 +94,44 @@ public struct VaultWorkspaceView: View {
                         } else {
                             ForEach(store.backups) { rec in
                                 VStack(spacing: 0) {
-                                    HStack {
+                                    HStack(spacing: 10) {
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text("\(rec.deviceName) · \(rec.incremental ? "增量备份" : "全量备份")")
-                                                .font(NestFont.bodyMedium)
-                                                .foregroundStyle(NestColors.textPrimary)
-                                            Text(String(rec.createdAt.prefix(19)).replacingOccurrences(of: "T", with: " "))
+                                            HStack(spacing: 6) {
+                                                Text("\(rec.deviceName) · \(rec.incremental ? "增量备份" : "全量备份")")
+                                                    .font(NestFont.bodyMedium)
+                                                    .foregroundStyle(NestColors.textPrimary)
+                                                if rec.encrypted {
+                                                    Text("已加密")
+                                                        .font(.system(size: 10, weight: .medium))
+                                                        .foregroundStyle(NestColors.celadon)
+                                                        .padding(.horizontal, 6)
+                                                        .padding(.vertical, 1.5)
+                                                        .background(NestColors.celadon.opacity(0.14), in: Capsule())
+                                                }
+                                            }
+                                            Text("\(String(rec.createdAt.prefix(19)).replacingOccurrences(of: "T", with: " ")) · \(rec.destinationPath)")
                                                 .font(NestFont.caption)
                                                 .monospacedDigit()
                                                 .foregroundStyle(NestColors.textTertiary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
                                         }
                                         Spacer()
                                         Text(ByteFormat.gbString(rec.totalBytes))
                                             .font(NestFont.rowMetric)
                                             .foregroundStyle(NestColors.textSecondary)
+                                        Button("访达") {
+                                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: rec.destinationPath)])
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(NestFont.caption)
+                                        .foregroundStyle(NestColors.textSecondary)
+                                        Button("移至废纸篓") {
+                                            pendingDeleteBackup = rec
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(NestFont.caption)
+                                        .foregroundStyle(NestColors.coral)
                                     }
                                     .padding(.vertical, 10)
                                     NestHairlineDivider()
@@ -201,6 +226,22 @@ public struct VaultWorkspaceView: View {
                 }
             }
             .frame(width: 360)
+        }
+        .alert("将旧备份移入废纸篓？", isPresented: Binding(
+            get: { pendingDeleteBackup != nil },
+            set: { if !$0 { pendingDeleteBackup = nil } }
+        )) {
+            Button("取消", role: .cancel) { pendingDeleteBackup = nil }
+            Button("移入废纸篓", role: .destructive) {
+                if let target = pendingDeleteBackup {
+                    pendingDeleteBackup = nil
+                    Task { await store.deleteBackup(target) }
+                }
+            }
+        } message: {
+            if let target = pendingDeleteBackup {
+                Text("将把「\(target.deviceName)」的备份（\(ByteFormat.gbString(target.totalBytes))）安全移入 Mac 废纸篓，可在清空废纸篓前随时还原。")
+            }
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedBackupFolder(providers)

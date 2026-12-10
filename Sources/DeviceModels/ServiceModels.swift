@@ -264,3 +264,104 @@ public struct MediaExportResult: Codable, Sendable, Equatable {
         case destinationDir = "destination_dir"
     }
 }
+
+public struct CleanableItem: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let scope: String       // "iphone" | "mac"
+    public let category: String    // "crash_logs" | "afc_residue" | "house_arrest" | "mac_ios_backup" | "mac_ipsw" | "mac_xcode" | "mac_caches"
+    public let title: String
+    public let detail: String
+    public let path: String
+    public let bundleID: String?
+    public let byteSize: Int64
+    public let itemCount: Int
+    public let reversible: Bool
+    public let recommended: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, scope, category, title, detail, path
+        case bundleID = "bundle_id"
+        case byteSize = "byte_size"
+        case itemCount = "item_count"
+        case reversible, recommended
+    }
+}
+
+public struct CleanupScanResult: Codable, Sendable, Equatable {
+    public let udid: String
+    public let scannedAt: String
+    public let phoneItems: [CleanableItem]
+    public let macItems: [CleanableItem]
+    public let phoneTotalBytes: Int64
+    public let macTotalBytes: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case scannedAt = "scanned_at"
+        case phoneItems = "phone_items"
+        case macItems = "mac_items"
+        case phoneTotalBytes = "phone_total_bytes"
+        case macTotalBytes = "mac_total_bytes"
+    }
+}
+
+public struct CleanupExecuteRequest: Codable, Sendable, Equatable {
+    public let udid: String?
+    public let dryRun: Bool
+    public let items: [CleanableItem]
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case dryRun = "dry_run"
+        case items
+    }
+
+    public init(udid: String?, dryRun: Bool, items: [CleanableItem]) {
+        self.udid = udid
+        self.dryRun = dryRun
+        self.items = items
+    }
+}
+
+public struct CleanupReceipt: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let path: String
+    public let scope: String
+    public let freedBytes: Int64
+    public let status: String
+    public let message: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, path, scope
+        case freedBytes = "freed_bytes"
+        case status, message
+    }
+}
+
+public struct CleanupExecuteResult: Codable, Sendable, Equatable {
+    public let dryRun: Bool
+    public let freedBytes: Int64
+    public let deletedCount: Int
+    public let skippedCount: Int
+    public let receipts: [CleanupReceipt]
+    public let completedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case dryRun = "dry_run"
+        case freedBytes = "freed_bytes"
+        case deletedCount = "deleted_count"
+        case skippedCount = "skipped_count"
+        case receipts
+        case completedAt = "completed_at"
+    }
+}
+
+public struct BackupDeleteResult: Codable, Sendable, Equatable {
+    public let backupID: String
+    public let deleted: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case backupID = "backup_id"
+        case deleted
+    }
+}

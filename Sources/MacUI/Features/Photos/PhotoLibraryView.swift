@@ -66,11 +66,11 @@ public struct PhotoLibraryView: View {
                     Spacer()
 
                     if !selectedPaths.isEmpty {
-                        Button(isExporting ? "导出中…" : "导出至 Mac（\(ByteFormat.gbString(selectedTotalBytes))）") {
+                        Button(isExporting ? "归档核对中…" : "无损归档（\(ByteFormat.gbString(selectedTotalBytes))）") {
                             let paths = Array(selectedPaths)
                             isExporting = true
                             Task {
-                                await store.exportSelectedDeviceMedia(remotePaths: paths)
+                                await store.exportStagedMediaVerified(remotePaths: paths, releaseFromPhone: false)
                                 isExporting = false
                                 store.stagedMediaPaths.removeAll()
                             }
@@ -79,10 +79,52 @@ public struct PhotoLibraryView: View {
                         .disabled(isExporting)
                     }
 
+                    Button {
+                        Task { await store.runDevicePhotoVisionTriage() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if store.isRunningDeviceVisionTriage {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "sparkles").font(.system(size: 11))
+                            }
+                            Text(store.isRunningDeviceVisionTriage ? "体检中…" : "智能体检")
+                        }
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                    .disabled(store.isRunningDeviceVisionTriage)
+
+                    Button("暗房对比") {
+                        store.showCinemaReview = true
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+
                     Button("刷新") {
                         Task { await store.refreshDeviceMediaIndex() }
                     }
                     .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                }
+
+                if let summary = store.scanSummary, !summary.allItems.isEmpty {
+                    HStack(spacing: 12) {
+                        Circle().fill(NestColors.persimmon).frame(width: 6.5, height: 6.5)
+                        let blurryCount = summary.bucketItems[.blurryPhotos]?.count ?? 0
+                        let shotCount = summary.bucketItems[.oldScreenshots]?.count ?? 0
+                        Text("本机智能体检结果：相似连拍 \(summary.similarityGroups.count) 组 · 模糊 \(blurryCount) 张 · 截屏 \(shotCount) 张（可回收约 \(ByteFormat.gbString(summary.totalReclaimableBytes))）")
+                            .font(NestFont.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(NestColors.textSecondary)
+                        Spacer()
+                        Button("进入暗房筛选 ›") {
+                            store.showCinemaReview = true
+                        }
+                        .buttonStyle(.plain)
+                        .font(NestFont.captionMedium)
+                        .foregroundStyle(NestColors.persimmon)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
                 // Filter tabs

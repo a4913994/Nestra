@@ -191,7 +191,12 @@ public struct AppManagerView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(filteredApps) { app in
-                        appRow(app)
+                        VStack(spacing: 0) {
+                            appRow(app)
+                            if store.selectedAppBundleID == app.bundleID {
+                                sharedDocumentsDrawerRow(for: app)
+                            }
+                        }
                         NestHairlineDivider()
                             .padding(.horizontal, 40)
                     }
@@ -267,6 +272,26 @@ public struct AppManagerView: View {
 
             Spacer()
 
+            Button {
+                if store.selectedAppBundleID == app.bundleID {
+                    store.selectedAppBundleID = nil
+                } else {
+                    store.selectedAppBundleID = app.bundleID
+                    if store.appSharedFiles[app.bundleID] == nil {
+                        Task { await store.loadAppSharedFiles(bundleID: app.bundleID) }
+                    }
+                }
+            } label: {
+                Text("共享文档")
+                    .font(NestFont.caption)
+                    .foregroundStyle(isFocused ? NestColors.persimmon : NestColors.textTertiary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(NestColors.bentoTileFill(for: scheme), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 8)
+
             Text(app.totalDiskBytes > 0 ? ByteFormat.gbString(app.totalDiskBytes) : "统计中")
                 .font(NestFont.rowMetric)
                 .foregroundStyle(NestColors.textPrimary)
@@ -296,6 +321,47 @@ public struct AppManagerView: View {
         .onHover { hovering in
             hoveredID = hovering ? app.bundleID : (hoveredID == app.bundleID ? nil : hoveredID)
         }
+    }
+
+    private func sharedDocumentsDrawerRow(for app: InstalledApp) -> some View {
+        let files = store.appSharedFiles[app.bundleID]
+        let isLoading = store.loadingSharedFilesBundleID == app.bundleID
+
+        return HStack(spacing: 12) {
+            if isLoading {
+                ProgressView().controlSize(.mini)
+                Text("正在探测 \(app.name) 是否开放文件共享目录…")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary)
+            } else if let files, !files.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("已开放文件共享（\(files.count) 项，可在「双端清理」中直接清理）")
+                        .font(NestFont.captionMedium)
+                        .foregroundStyle(NestColors.cobalt)
+                    ForEach(Array(files.prefix(4)), id: \.path) { entry in
+                        HStack {
+                            Text(entry.name)
+                                .font(NestFont.caption)
+                                .foregroundStyle(NestColors.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(ByteFormat.gbString(entry.byteSize))
+                                .font(NestFont.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(NestColors.textSecondary)
+                        }
+                    }
+                }
+            } else {
+                Text("该应用未开放外部文件共享；如需释放其 \(ByteFormat.gbString(app.dynamicDiskBytes)) 文稿与缓存，请在手机应用内清理或勾选右侧从本机卸载。")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 88)
+        .padding(.vertical, 10)
+        .background(NestColors.bentoTileFill(for: scheme))
     }
 
     private func subtitleLine(for app: InstalledApp) -> String {

@@ -84,6 +84,14 @@ private struct FilesListParams: Encodable, Sendable {
     let path: String
 }
 
+private struct BackupDeleteParams: Encodable, Sendable {
+    let backupID: String
+
+    enum CodingKeys: String, CodingKey {
+        case backupID = "backup_id"
+    }
+}
+
 private struct BackupRunParams: Encodable, Sendable {
     let udid: String?
     let deviceName: String?
@@ -317,6 +325,38 @@ public actor NestCleanClient {
             method: "backup.run",
             params: BackupRunParams(udid: udid, deviceName: deviceName),
             as: BackupRecord.self
+        )
+    }
+
+    public func deleteBackup(backupID: String) async throws -> BackupDeleteResult {
+        try await connection.call(
+            method: "backup.delete",
+            params: BackupDeleteParams(backupID: backupID),
+            as: BackupDeleteResult.self
+        )
+    }
+
+    public func fetchAppSharedFiles(udid: String? = nil, bundleID: String) async throws -> FilesListResult {
+        try await connection.call(
+            method: "apps.shared_files",
+            params: AppIconParams(udid: udid, bundleID: bundleID),
+            as: FilesListResult.self
+        )
+    }
+
+    public func scanCleanables(udid: String? = nil) async throws -> CleanupScanResult {
+        try await connection.call(
+            method: "cleanup.scan",
+            params: OverviewParams(udid: udid),
+            as: CleanupScanResult.self
+        )
+    }
+
+    public func executeCleanup(_ request: CleanupExecuteRequest) async throws -> CleanupExecuteResult {
+        try await connection.call(
+            method: "cleanup.execute",
+            params: request,
+            as: CleanupExecuteResult.self
         )
     }
 

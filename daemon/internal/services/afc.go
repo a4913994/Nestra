@@ -26,6 +26,7 @@ const (
 	afcOpStatus     = 0x01
 	afcOpData       = 0x02
 	afcOpReadDir    = 0x03
+	afcOpRemovePath = 0x08
 	afcOpGetFileInf = 0x0A
 	afcOpFileOpen   = 0x0D
 	afcOpFileOpenR  = 0x0E
@@ -527,4 +528,13 @@ func afcGetFileInfo(conn net.Conn, pktNum *uint64, filePath string) (map[string]
 		}
 	}
 	return kv, nil
+}
+
+func afcRemovePath(conn net.Conn, pktNum *uint64, targetPath string) error {
+	if targetPath == "" || targetPath == "/" {
+		return fmt.Errorf("refusing to remove root AFC path")
+	}
+	payload := append([]byte(targetPath), 0)
+	_, _, err := afcRequest(conn, pktNum, afcOpRemovePath, payload)
+	return err
 }

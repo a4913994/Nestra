@@ -62,8 +62,13 @@ public struct NestCleanRootView: View {
             if store.handshakePhase != .ready {
                 VStack(spacing: 0) {
                     onboardingTopStrip
-                    OnboardingFlowView(store: store)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if store.showStandaloneMacCleaner {
+                        SmartCleanupView(store: store)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        OnboardingFlowView(store: store)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             } else {
                 ZStack(alignment: .bottomTrailing) {
@@ -166,6 +171,18 @@ public struct NestCleanRootView: View {
         ZStack {
             WindowDragRegion()
             HStack {
+                if store.showStandaloneMacCleaner {
+                    Button {
+                        store.showStandaloneMacCleaner = false
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
+                            Text("返回连接引导")
+                        }
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                    .padding(.leading, 74)
+                }
                 Spacer()
                 if !store.isDaemonConnected {
                     Button("重新连接服务") {

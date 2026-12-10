@@ -37,10 +37,15 @@ public struct OnboardingFlowView: View {
                     .padding(.top, 4)
 
                     HStack(spacing: 12) {
+                        Button("清理 Mac 本机") {
+                            store.showStandaloneMacCleaner = true
+                        }
+                        .buttonStyle(NestHeroPillButtonStyle())
+
                         Button("进入体验模式") {
                             Task { await store.enterSandboxPreview() }
                         }
-                        .buttonStyle(NestHeroPillButtonStyle())
+                        .buttonStyle(NestSubtleGlassButtonStyle())
 
                         Button("重新检测") {
                             Task { await store.evaluateConnectionState() }
