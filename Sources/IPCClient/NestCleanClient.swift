@@ -1,0 +1,408 @@
+import DeviceModels
+import Foundation
+
+private struct DemoJobParams: Encodable, Sendable {
+    let steps: Int
+    let intervalMS: Int
+
+    enum CodingKeys: String, CodingKey {
+        case steps
+        case intervalMS = "interval_ms"
+    }
+}
+
+private struct CancelJobParams: Encodable, Sendable {
+    let jobID: String
+
+    enum CodingKeys: String, CodingKey {
+        case jobID = "job_id"
+    }
+}
+
+private struct OverviewParams: Encodable, Sendable {
+    let udid: String?
+}
+
+private struct SetDemoModeParams: Encodable, Sendable {
+    let enabled: Bool
+}
+
+private struct UninstallAppParams: Encodable, Sendable {
+    let udid: String?
+    let bundleID: String
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case bundleID = "bundle_id"
+    }
+}
+
+private struct AppIconParams: Encodable, Sendable {
+    let udid: String?
+    let bundleID: String
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case bundleID = "bundle_id"
+    }
+}
+
+private struct MediaThumbnailParams: Encodable, Sendable {
+    let udid: String?
+    let remotePath: String
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case remotePath = "remote_path"
+    }
+}
+
+private struct MediaExportParams: Encodable, Sendable {
+    let udid: String?
+    let remotePaths: [String]
+    let destDir: String?
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case remotePaths = "remote_paths"
+        case destDir = "dest_dir"
+    }
+}
+
+private struct HomeScreenRollbackParams: Encodable, Sendable {
+    let udid: String?
+    let snapshotID: String
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case snapshotID = "snapshot_id"
+    }
+}
+
+private struct FilesListParams: Encodable, Sendable {
+    let udid: String?
+    let path: String
+}
+
+private struct BackupRunParams: Encodable, Sendable {
+    let udid: String?
+    let deviceName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case deviceName = "device_name"
+    }
+}
+
+private struct HistoryRecordParams: Encodable, Sendable {
+    let udid: String
+    let name: String
+    let modelName: String
+    let isDemo: Bool
+    let snapshot: DeviceHealthSnapshot
+
+    enum CodingKeys: String, CodingKey {
+        case udid, name, snapshot
+        case modelName = "model_name"
+        case isDemo = "is_demo"
+    }
+}
+
+private struct ClearQueueParams: Encodable, Sendable {
+    let taskID: String
+
+    enum CodingKeys: String, CodingKey {
+        case taskID = "task_id"
+    }
+}
+
+public struct ShutdownResult: Codable, Sendable, Equatable {
+    public let shuttingDown: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case shuttingDown = "shutting_down"
+    }
+}
+
+/// High-level typed RPC client over Unix Domain Socket to `nestclean-daemon`.
+public actor NestCleanClient {
+    public let socketPath: String
+    private let connection: UnixSocketConnection
+
+    public init(socketPath: String = DaemonProcessManager.defaultSocketPath()) {
+        self.socketPath = socketPath
+        self.connection = UnixSocketConnection(socketPath: socketPath)
+    }
+
+    public func connect() async throws {
+        try await connection.connect()
+    }
+
+    public func disconnect() async {
+        await connection.disconnect()
+    }
+
+    public func isConnected() async -> Bool {
+        await connection.isConnected
+    }
+
+    public func notifications() async -> AsyncStream<IPCNotification> {
+        await connection.notifications()
+    }
+
+    public func ping() async throws -> DaemonPingResult {
+        try await connection.call(
+            method: "system.ping",
+            params: Optional<EmptyParams>.none,
+            as: DaemonPingResult.self
+        )
+    }
+
+    public func shutdownDaemon() async throws -> ShutdownResult {
+        try await connection.call(
+            method: "system.shutdown",
+            params: Optional<EmptyParams>.none,
+            timeoutSeconds: 3.0,
+            as: ShutdownResult.self
+        )
+    }
+
+    public func getBackupConfig() async throws -> BackupConfig {
+        try await connection.call(
+            method: "backup.config.get",
+            params: Optional<EmptyParams>.none,
+            as: BackupConfig.self
+        )
+    }
+
+    public func listDevices() async throws -> DeviceListResult {
+        try await connection.call(
+            method: "device.list",
+            params: Optional<EmptyParams>.none,
+            as: DeviceListResult.self
+        )
+    }
+
+    public func deviceOverview(udid: String? = nil) async throws -> DeviceOverview {
+        try await connection.call(
+            method: "device.overview",
+            params: OverviewParams(udid: udid),
+            as: DeviceOverview.self
+        )
+    }
+
+    public func setDemoMode(enabled: Bool) async throws -> SetDemoModeResult {
+        try await connection.call(
+            method: "device.set_demo_mode",
+            params: SetDemoModeParams(enabled: enabled),
+            as: SetDemoModeResult.self
+        )
+    }
+
+    // MARK: - Step 4: Apps
+
+    public func listApps(udid: String? = nil) async throws -> AppsListResult {
+        try await connection.call(
+            method: "apps.list",
+            params: OverviewParams(udid: udid),
+            as: AppsListResult.self
+        )
+    }
+
+    public func fetchAppIcon(bundleID: String, udid: String? = nil) async throws -> AppIconResult {
+        try await connection.call(
+            method: "apps.icon",
+            params: AppIconParams(udid: udid, bundleID: bundleID),
+            as: AppIconResult.self
+        )
+    }
+
+    public func indexDeviceMedia(udid: String? = nil) async throws -> DeviceMediaIndexResult {
+        try await connection.call(
+            method: "media.index",
+            params: OverviewParams(udid: udid),
+            timeoutSeconds: 30.0,
+            as: DeviceMediaIndexResult.self
+        )
+    }
+
+    public func fetchMediaThumbnail(remotePath: String, udid: String? = nil) async throws -> MediaThumbnailResult {
+        try await connection.call(
+            method: "media.thumbnail",
+            params: MediaThumbnailParams(udid: udid, remotePath: remotePath),
+            timeoutSeconds: 20.0,
+            as: MediaThumbnailResult.self
+        )
+    }
+
+    public func exportDeviceMedia(remotePaths: [String], destDir: String? = nil, udid: String? = nil) async throws -> MediaExportResult {
+        try await connection.call(
+            method: "media.export",
+            params: MediaExportParams(udid: udid, remotePaths: remotePaths, destDir: destDir),
+            timeoutSeconds: 120.0,
+            as: MediaExportResult.self
+        )
+    }
+
+    public func uninstallApp(bundleID: String, udid: String? = nil) async throws -> UninstallAppResult {
+        try await connection.call(
+            method: "apps.uninstall",
+            params: UninstallAppParams(udid: udid, bundleID: bundleID),
+            as: UninstallAppResult.self
+        )
+    }
+
+    // MARK: - Step 5: Home Screen
+
+    public func getHomeScreenLayout(udid: String? = nil) async throws -> HomeScreenLayout {
+        try await connection.call(
+            method: "homescreen.get",
+            params: OverviewParams(udid: udid),
+            as: HomeScreenLayout.self
+        )
+    }
+
+    public func organizeHomeScreen(udid: String? = nil) async throws -> HomeScreenOrganizeResult {
+        try await connection.call(
+            method: "homescreen.organize",
+            params: OverviewParams(udid: udid),
+            as: HomeScreenOrganizeResult.self
+        )
+    }
+
+    public func listHomeScreenSnapshots(udid: String? = nil) async throws -> HomeScreenSnapshotsResult {
+        try await connection.call(
+            method: "homescreen.snapshots",
+            params: OverviewParams(udid: udid),
+            as: HomeScreenSnapshotsResult.self
+        )
+    }
+
+    public func rollbackHomeScreen(snapshotID: String, udid: String? = nil) async throws -> HomeScreenLayout {
+        try await connection.call(
+            method: "homescreen.rollback",
+            params: HomeScreenRollbackParams(udid: udid, snapshotID: snapshotID),
+            as: HomeScreenLayout.self
+        )
+    }
+
+    // MARK: - Step 6: Files & Backup
+
+    public func listFiles(path: String = "/", udid: String? = nil) async throws -> FilesListResult {
+        try await connection.call(
+            method: "files.list",
+            params: FilesListParams(udid: udid, path: path),
+            as: FilesListResult.self
+        )
+    }
+
+    public func listBackups() async throws -> BackupListResult {
+        try await connection.call(
+            method: "backup.list",
+            params: Optional<EmptyParams>.none,
+            as: BackupListResult.self
+        )
+    }
+
+    public func saveBackupConfig(_ config: BackupConfig) async throws -> BackupConfig {
+        try await connection.call(
+            method: "backup.config.set",
+            params: config,
+            as: BackupConfig.self
+        )
+    }
+
+    public func runBackup(udid: String? = nil, deviceName: String? = nil) async throws -> BackupRecord {
+        try await connection.call(
+            method: "backup.run",
+            params: BackupRunParams(udid: udid, deviceName: deviceName),
+            as: BackupRecord.self
+        )
+    }
+
+    // MARK: - Lifecycle History & Resumable Queue
+
+    public func historySummary(udid: String? = nil) async throws -> DeviceHistorySummary {
+        try await connection.call(
+            method: "history.summary",
+            params: OverviewParams(udid: udid),
+            as: DeviceHistorySummary.self
+        )
+    }
+
+    public func recordHistory(
+        udid: String,
+        name: String,
+        modelName: String,
+        isDemo: Bool,
+        snapshot: DeviceHealthSnapshot
+    ) async throws -> DeviceHistorySummary {
+        try await connection.call(
+            method: "history.record",
+            params: HistoryRecordParams(
+                udid: udid,
+                name: name,
+                modelName: modelName,
+                isDemo: isDemo,
+                snapshot: snapshot
+            ),
+            as: DeviceHistorySummary.self
+        )
+    }
+
+    public func rememberedDevices() async throws -> RememberedDevicesResult {
+        try await connection.call(
+            method: "history.devices",
+            params: Optional<EmptyParams>.none,
+            as: RememberedDevicesResult.self
+        )
+    }
+
+    public func pendingResumeTasks(udid: String? = nil) async throws -> PendingQueueResult {
+        try await connection.call(
+            method: "queue.pending",
+            params: OverviewParams(udid: udid),
+            as: PendingQueueResult.self
+        )
+    }
+
+    public func savePendingResumeTask(_ task: PendingResumeTask) async throws -> PendingResumeTask {
+        try await connection.call(
+            method: "queue.save",
+            params: task,
+            as: PendingResumeTask.self
+        )
+    }
+
+    public func clearPendingResumeTask(taskID: String) async throws -> ClearQueueResult {
+        try await connection.call(
+            method: "queue.clear",
+            params: ClearQueueParams(taskID: taskID),
+            as: ClearQueueResult.self
+        )
+    }
+
+    public func startDemoJob(steps: Int = 5, intervalMS: Int = 120) async throws -> JobStartResult {
+        try await connection.call(
+            method: "system.demo_job",
+            params: DemoJobParams(steps: steps, intervalMS: intervalMS),
+            as: JobStartResult.self
+        )
+    }
+
+    public func cancelJob(jobID: String) async throws -> CancelJobResult {
+        try await connection.call(
+            method: "job.cancel",
+            params: CancelJobParams(jobID: jobID),
+            as: CancelJobResult.self
+        )
+    }
+
+    public func callRawUnknownForTest(method: String) async throws -> DaemonPingResult {
+        try await connection.call(
+            method: method,
+            params: Optional<EmptyParams>.none,
+            as: DaemonPingResult.self
+        )
+    }
+}

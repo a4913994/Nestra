@@ -1,0 +1,387 @@
+package services
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"sort"
+	"time"
+
+	"github.com/nestclean/daemon/internal/protocol/plist"
+	"github.com/nestclean/daemon/internal/transport/lockdown"
+	"github.com/nestclean/daemon/internal/transport/usbmux"
+)
+
+type InstalledApp struct {
+	BundleID            string         `json:"bundle_id"`
+	Name                string         `json:"name"`
+	Version             string         `json:"version"`
+	Category            string         `json:"category"`
+	StaticDiskBytes     int64          `json:"static_disk_bytes"`
+	DynamicDiskBytes    int64          `json:"dynamic_disk_bytes"`
+	TotalDiskBytes      int64          `json:"total_disk_bytes"`
+	DaysSinceLastOpened *int           `json:"days_since_last_opened,omitempty"`
+	AppStoreDelisted    bool           `json:"app_store_delisted"`
+	StaleUpdateOverYear bool           `json:"stale_update_over_year"`
+	CleanupReason       string         `json:"cleanup_reason"`
+	PriorityScore       int            `json:"priority_score"`
+	Evidence            []EvidenceItem `json:"evidence"`
+}
+
+// ListInstalledAppsFast returns all installed user apps in ~20ms (without slow per-sandbox disk scan).
+func ListInstalledAppsFast(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice) ([]InstalledApp, error) {
+	conn, err := dialLockdownService(ctx, mux, dev, "com.apple.mobile.installation_proxy")
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+
+	req := map[string]any{
+		"Command": "Lookup",
+		"ClientOptions": map[string]any{
+			"ApplicationType": "User",
+			"ReturnAttributes": []string{
+				"CFBundleIdentifier",
+				"CFBundleDisplayName",
+				"CFBundleName",
+				"CFBundleShortVersionString",
+			},
+		},
+	}
+	if err := writeLengthPrefixedPlist(conn, req); err != nil {
+		return nil, err
+	}
+	resp, err := readLengthPrefixedPlistWithTimeout(conn, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	lookup, _ := plist.AsDict(resp["LookupResult"])
+	apps := make([]InstalledApp, 0, len(lookup))
+	for bundleID, rawEntry := range lookup {
+		entry, ok := plist.AsDict(rawEntry)
+		if !ok {
+			continue
+		}
+		apps = append(apps, buildInstalledApp(bundleID, entry))
+	}
+	SortAppsForCleanup(apps)
+	return apps, nil
+}
+
+// ListInstalledApps streams user apps with exact StaticDiskUsage + DynamicDiskUsage via installation_proxy Browse.
+func ListInstalledApps(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice) ([]InstalledApp, error) {
+	conn, err := dialLockdownService(ctx, mux, dev, "com.apple.mobile.installation_proxy")
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+
+	req := map[string]any{
+		"Command": "Browse",
+		"ClientOptions": map[string]any{
+			"ApplicationType": "User",
+			"ReturnAttributes": []string{
+				"CFBundleIdentifier",
+				"CFBundleDisplayName",
+				"CFBundleName",
+				"CFBundleShortVersionString",
+				"StaticDiskUsage",
+				"DynamicDiskUsage",
+			},
+		},
+	}
+	if err := writeLengthPrefixedPlist(conn, req); err != nil {
+		return nil, err
+	}
+
+	apps := make([]InstalledApp, 0, 64)
+	for {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		resp, err := readLengthPrefixedPlistWithTimeout(conn, 60*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		if errStr := plist.GetString(resp, "Error"); errStr != "" {
+			return nil, fmt.Errorf("installation_proxy browse error: %s", errStr)
+		}
+		if list, ok := resp["CurrentList"].([]any); ok {
+			for _, rawEntry := range list {
+				entry, ok := plist.AsDict(rawEntry)
+				if !ok {
+					continue
+				}
+				bundleID := plist.GetString(entry, "CFBundleIdentifier")
+				if bundleID == "" {
+					continue
+				}
+				apps = append(apps, buildInstalledApp(bundleID, entry))
+			}
+		}
+		if plist.GetString(resp, "Status") == "Complete" {
+			break
+		}
+	}
+	SortAppsForCleanup(apps)
+	return apps, nil
+}
+
+func buildInstalledApp(bundleID string, entry map[string]any) InstalledApp {
+	name := plist.GetString(entry, "CFBundleDisplayName")
+	if name == "" {
+		name = plist.GetString(entry, "CFBundleName")
+	}
+	if name == "" {
+		name = bundleID
+	}
+	staticBytes, _ := plist.GetInt64(entry, "StaticDiskUsage")
+	dynamicBytes, _ := plist.GetInt64(entry, "DynamicDiskUsage")
+	total := staticBytes + dynamicBytes
+
+	app := InstalledApp{
+		BundleID:         bundleID,
+		Name:             name,
+		Version:          plist.GetString(entry, "CFBundleShortVersionString"),
+		Category:         "未分类",
+		StaticDiskBytes:  staticBytes,
+		DynamicDiskBytes: dynamicBytes,
+		TotalDiskBytes:   total,
+		Evidence: []EvidenceItem{
+			{
+				Kind:    "observation",
+				Summary: "Bundle size and data size reported by installation_proxy",
+				Source:  "com.apple.mobile.installation_proxy",
+			},
+		},
+	}
+	scoreAppCleanupPriority(&app)
+	return app
+}
+
+// UninstallApp removes a user application by BundleID via com.apple.mobile.installation_proxy.
+func UninstallApp(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice, bundleID string) error {
+	if bundleID == "" {
+		return fmt.Errorf("bundle_id is required")
+	}
+	conn, err := dialLockdownService(ctx, mux, dev, "com.apple.mobile.installation_proxy")
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	req := map[string]any{
+		"Command":               "Uninstall",
+		"ApplicationIdentifier": bundleID,
+	}
+	if err := writeLengthPrefixedPlist(conn, req); err != nil {
+		return err
+	}
+	for {
+		resp, err := readLengthPrefixedPlist(conn)
+		if err != nil {
+			return err
+		}
+		if errStr := plist.GetString(resp, "Error"); errStr != "" {
+			return fmt.Errorf("installation_proxy uninstall error: %s", errStr)
+		}
+		if plist.GetString(resp, "Status") == "Complete" {
+			return nil
+		}
+	}
+}
+
+func scoreAppCleanupPriority(app *InstalledApp) {
+	score := 0
+	var reasons []string
+	if app.AppStoreDelisted {
+		score += 50
+		reasons = append(reasons, "App Store 已下架")
+	}
+	if app.DaysSinceLastOpened != nil && *app.DaysSinceLastOpened >= 28 {
+		score += 35
+		reasons = append(reasons, fmt.Sprintf("%d 天未打开", *app.DaysSinceLastOpened))
+	}
+	if app.StaleUpdateOverYear {
+		score += 20
+		reasons = append(reasons, "超过 1 年未更新")
+	}
+	if app.DynamicDiskBytes >= 1000*1000*1000 {
+		score += 25
+		reasons = append(reasons, fmt.Sprintf("文稿与数据占用 %.1f GB（非越狱设备需卸载或 App 内清理）", float64(app.DynamicDiskBytes)/1e9))
+	}
+	app.PriorityScore = score
+	if len(reasons) == 0 {
+		app.CleanupReason = "常规已安装 App"
+	} else {
+		app.CleanupReason = reasons[0]
+		for _, r := range reasons[1:] {
+			app.CleanupReason += " · " + r
+		}
+	}
+}
+
+func SortAppsForCleanup(apps []InstalledApp) {
+	sort.Slice(apps, func(i, j int) bool {
+		if apps[i].PriorityScore != apps[j].PriorityScore {
+			return apps[i].PriorityScore > apps[j].PriorityScore
+		}
+		return apps[i].TotalDiskBytes > apps[j].TotalDiskBytes
+	})
+}
+
+func BuildDemoApps() []InstalledApp {
+	d32 := 32
+	d45 := 45
+	d120 := 120
+	const mb int64 = 1000 * 1000
+	apps := []InstalledApp{
+		{
+			BundleID:            "com.dji.go.v5",
+			Name:                "DJI Fly",
+			Version:             "1.13.4",
+			Category:            "摄影与录像",
+			StaticDiskBytes:     1400 * mb,
+			DynamicDiskBytes:    13000 * mb,
+			TotalDiskBytes:      14400 * mb,
+			DaysSinceLastOpened: &d32,
+			Evidence: []EvidenceItem{
+				{Kind: "inference", Summary: "Demo app inventory reflecting high dynamic data usage", Source: "nestclean.demo_provider"},
+			},
+		},
+		{
+			BundleID:            "com.tencent.xin",
+			Name:                "微信",
+			Version:             "8.0.55",
+			Category:            "社交",
+			StaticDiskBytes:     680 * mb,
+			DynamicDiskBytes:    18200 * mb,
+			TotalDiskBytes:      18880 * mb,
+			Evidence: []EvidenceItem{
+				{Kind: "observation", Summary: "受 iOS 沙盒边界限制，第三方工具不可直接删除微信内部缓存，请在微信「设置 → 通用 → 存储空间」内清理或先加密备份", Source: "ios.sandbox_boundary"},
+			},
+		},
+		{
+			BundleID:            "com.google.Drive",
+			Name:                "Google 云端硬盘",
+			Version:             "4.2024.10",
+			Category:            "效率",
+			StaticDiskBytes:     424 * mb,
+			DynamicDiskBytes:    51 * mb,
+			TotalDiskBytes:      475 * mb,
+			DaysSinceLastOpened: &d45,
+			StaleUpdateOverYear: true,
+			Evidence: []EvidenceItem{
+				{Kind: "inference", Summary: "Demo stale app candidate", Source: "nestclean.demo_provider"},
+			},
+		},
+		{
+			BundleID:            "com.ideasoncanvas.mindnode",
+			Name:                "MindNode",
+			Version:             "2023.4",
+			Category:            "效率",
+			StaticDiskBytes:     170 * mb,
+			DynamicDiskBytes:    4 * mb,
+			TotalDiskBytes:      174 * mb,
+			DaysSinceLastOpened: &d120,
+			AppStoreDelisted:    true,
+			Evidence: []EvidenceItem{
+				{Kind: "inference", Summary: "Demo delisted app candidate", Source: "nestclean.demo_provider"},
+			},
+		},
+	}
+	for i := range apps {
+		scoreAppCleanupPriority(&apps[i])
+	}
+	SortAppsForCleanup(apps)
+	return apps
+}
+
+// Shared helper to open any lockdownd-brokered service connection with TLS when requested.
+func dialLockdownService(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice, serviceName string) (net.Conn, error) {
+	ld, err := lockdown.Dial(ctx, mux, dev.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer ld.Close()
+
+	pair, err := mux.ReadPairRecord(ctx, dev.UDID)
+	if err != nil {
+		return nil, err
+	}
+	if err := ld.StartSession(pair); err != nil {
+		return nil, err
+	}
+	port, enableSSL, err := ld.StartService(serviceName)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := mux.Connect(ctx, dev.DeviceID, port)
+	if err != nil {
+		return nil, err
+	}
+	if enableSSL {
+		cert, err := tls.X509KeyPair(pair.HostCertificate, pair.HostPrivateKey)
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		tlsConn := tls.Client(conn, &tls.Config{
+			Certificates:       []tls.Certificate{cert},
+			InsecureSkipVerify: true,
+		})
+		if err := tlsConn.Handshake(); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return tlsConn, nil
+	}
+	return conn, nil
+}
+
+func writeLengthPrefixedPlist(conn net.Conn, body map[string]any) error {
+	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+	payload, err := plist.MarshalXML(body)
+	if err != nil {
+		return err
+	}
+	lenBuf := make([]byte, 4)
+	binary.BigEndian.PutUint32(lenBuf, uint32(len(payload)))
+	if _, err := conn.Write(lenBuf); err != nil {
+		return err
+	}
+	_, err = conn.Write(payload)
+	return err
+}
+
+func readLengthPrefixedPlist(conn net.Conn) (map[string]any, error) {
+	return readLengthPrefixedPlistWithTimeout(conn, 15*time.Second)
+}
+
+func readLengthPrefixedPlistWithTimeout(conn net.Conn, timeout time.Duration) (map[string]any, error) {
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	lenBuf := make([]byte, 4)
+	if _, err := io.ReadFull(conn, lenBuf); err != nil {
+		return nil, err
+	}
+	respLen := binary.BigEndian.Uint32(lenBuf)
+	if respLen == 0 || respLen > 32*1024*1024 {
+		return nil, fmt.Errorf("invalid service plist frame length: %d", respLen)
+	}
+	payload := make([]byte, respLen)
+	if _, err := io.ReadFull(conn, payload); err != nil {
+		return nil, err
+	}
+	val, err := plist.UnmarshalXML(payload)
+	if err != nil {
+		return nil, err
+	}
+	dict, ok := plist.AsDict(val)
+	if !ok {
+		return nil, fmt.Errorf("service plist response was not a dict")
+	}
+	return dict, nil
+}

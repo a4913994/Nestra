@@ -1,0 +1,723 @@
+package device
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sync"
+	"time"
+
+	"github.com/nestclean/daemon/internal/ipc"
+	"github.com/nestclean/daemon/internal/services"
+	"github.com/nestclean/daemon/internal/store"
+	"github.com/nestclean/daemon/internal/transport/usbmux"
+)
+
+type DeviceListResult struct {
+	Devices  []services.DeviceSummary `json:"devices"`
+	DemoMode bool                     `json:"demo_mode"`
+}
+
+type OverviewParams struct {
+	UDID string `json:"udid,omitempty"`
+}
+
+type SetDemoModeParams struct {
+	Enabled bool `json:"enabled"`
+}
+
+type SetDemoModeResult struct {
+	DemoMode bool `json:"demo_mode"`
+}
+
+type AppsListResult struct {
+	Apps []services.InstalledApp `json:"apps"`
+}
+
+type UninstallAppParams struct {
+	UDID     string `json:"udid,omitempty"`
+	BundleID string `json:"bundle_id"`
+}
+
+type UninstallAppResult struct {
+	BundleID string `json:"bundle_id"`
+	Removed  bool   `json:"removed"`
+}
+
+type AppIconParams struct {
+	UDID     string `json:"udid,omitempty"`
+	BundleID string `json:"bundle_id"`
+}
+
+type MediaThumbnailParams struct {
+	UDID       string `json:"udid,omitempty"`
+	RemotePath string `json:"remote_path"`
+}
+
+type MediaExportParams struct {
+	UDID        string   `json:"udid,omitempty"`
+	RemotePaths []string `json:"remote_paths"`
+	DestDir     string   `json:"dest_dir,omitempty"`
+}
+
+type HomeScreenOrganizeParams struct {
+	UDID string `json:"udid,omitempty"`
+}
+
+type HomeScreenOrganizeResult struct {
+	Layout   services.HomeScreenLayout   `json:"layout"`
+	Snapshot services.HomeScreenSnapshot `json:"snapshot"`
+}
+
+type HomeScreenSnapshotsResult struct {
+	Snapshots []services.HomeScreenSnapshot `json:"snapshots"`
+}
+
+type HomeScreenRollbackParams struct {
+	UDID       string `json:"udid,omitempty"`
+	SnapshotID string `json:"snapshot_id"`
+}
+
+type FilesListParams struct {
+	UDID string `json:"udid,omitempty"`
+	Path string `json:"path,omitempty"`
+}
+
+type FilesListResult struct {
+	Path    string                     `json:"path"`
+	Entries []services.DeviceFileEntry `json:"entries"`
+}
+
+type BackupListResult struct {
+	Config  services.BackupConfig   `json:"config"`
+	Backups []services.BackupRecord `json:"backups"`
+}
+
+type BackupRunParams struct {
+	UDID       string `json:"udid,omitempty"`
+	DeviceName string `json:"device_name,omitempty"`
+}
+
+type HistoryRecordParams struct {
+	UDID      string                        `json:"udid"`
+	Name      string                        `json:"name"`
+	ModelName string                        `json:"model_name"`
+	IsDemo    bool                          `json:"is_demo"`
+	Snapshot  services.DeviceHealthSnapshot `json:"snapshot"`
+}
+
+type RememberedDevicesResult struct {
+	Devices []services.RememberedDevice `json:"devices"`
+}
+
+type PendingQueueResult struct {
+	Tasks []services.PendingResumeTask `json:"tasks"`
+}
+
+type ClearQueueParams struct {
+	TaskID string `json:"task_id"`
+}
+
+type ClearQueueResult struct {
+	TaskID  string `json:"task_id"`
+	Cleared bool   `json:"cleared"`
+}
+
+// Manager coordinates usbmuxd device discovery, hot-plug notifications, and service RPC handlers.
+type Manager struct {
+	mux         *usbmux.Client
+	server      *ipc.Server
+	localStore  *store.LocalStore
+	homeScreens *services.HomeScreenManager
+	backups     *services.BackupManager
+	history     *services.HistoryManager
+	resumeQueue *services.ResumeQueueManager
+
+	mu           sync.RWMutex
+	demoMode     bool
+	lastUDIDs    []string
+	demoApps     []services.InstalledApp
+	appsCache    map[string]cachedAppsEntry
+	appsScanning map[string]bool
+	mediaCache   map[string]cachedMediaEntry
+	iconFetcher  *services.AppIconFetcher
+	cacheRoot    string
+}
+
+type cachedAppsEntry struct {
+	apps      []services.InstalledApp
+	fetchedAt time.Time
+}
+
+type cachedMediaEntry struct {
+	index     services.DeviceMediaIndexResult
+	fetchedAt time.Time
+}
+
+func NewManager(mux *usbmux.Client, server *ipc.Server) *Manager {
+	return NewManagerWithStateDir(mux, server, "")
+}
+
+func NewManagerWithStateDir(mux *usbmux.Client, server *ipc.Server, stateDir string) *Manager {
+	if mux == nil {
+		mux = usbmux.NewClient("")
+	}
+	st := store.NewLocalStore(stateDir)
+	return &Manager{
+		mux:         mux,
+		server:      server,
+		localStore:  st,
+		homeScreens: services.NewHomeScreenManager(st),
+		backups:     services.NewBackupManager(st),
+		history:      services.NewHistoryManager(st),
+		resumeQueue:  services.NewResumeQueueManager(st),
+		demoApps:     services.BuildDemoApps(),
+		appsCache:    make(map[string]cachedAppsEntry),
+		appsScanning: make(map[string]bool),
+		mediaCache:   make(map[string]cachedMediaEntry),
+		iconFetcher:  services.NewAppIconFetcher(stateDir),
+		cacheRoot:    stateDir,
+	}
+}
+
+func (m *Manager) RegisterHandlers() {
+	m.server.Register("device.list", m.handleList)
+	m.server.Register("device.overview", m.handleOverview)
+	m.server.Register("device.set_demo_mode", m.handleSetDemoMode)
+
+	// Step 4: App management & real icons
+	m.server.Register("apps.list", m.handleAppsList)
+	m.server.Register("apps.icon", m.handleAppIcon)
+	m.server.Register("apps.uninstall", m.handleAppsUninstall)
+
+	// Step 5: Home Screen organizer & rollback snapshots
+	m.server.Register("homescreen.get", m.handleHomeScreenGet)
+	m.server.Register("homescreen.organize", m.handleHomeScreenOrganize)
+	m.server.Register("homescreen.snapshots", m.handleHomeScreenSnapshots)
+	m.server.Register("homescreen.rollback", m.handleHomeScreenRollback)
+
+	// Step 6: AFC / HouseArrest files, direct DCIM media index/thumbnail/export & External Encrypted Backups
+	m.server.Register("files.list", m.handleFilesList)
+	m.server.Register("media.index", m.handleMediaIndex)
+	m.server.Register("media.thumbnail", m.handleMediaThumbnail)
+	m.server.Register("media.export", m.handleMediaExport)
+	m.server.Register("backup.config.get", m.handleBackupConfigGet)
+	m.server.Register("backup.config.set", m.handleBackupConfigSet)
+	m.server.Register("backup.list", m.handleBackupList)
+	m.server.Register("backup.run", m.handleBackupRun)
+
+	// Lifecycle Stage 3: Long-term device health history & resumable interrupted queue
+	m.server.Register("history.summary", m.handleHistorySummary)
+	m.server.Register("history.record", m.handleHistoryRecord)
+	m.server.Register("history.devices", m.handleRememberedDevices)
+	m.server.Register("queue.pending", m.handleQueuePending)
+	m.server.Register("queue.save", m.handleQueueSave)
+	m.server.Register("queue.clear", m.handleQueueClear)
+}
+
+// StartHotPlugMonitor uses Apple's native event-driven usbmuxd Listen stream (0% idle CPU)
+// with automatic exponential-backoff reconnection after macOS sleep/wake.
+func (m *Manager) StartHotPlugMonitor(ctx context.Context, _ time.Duration) {
+	go func() {
+		backoff := time.Second
+		for {
+			if ctx.Err() != nil {
+				return
+			}
+			// Sync current snapshot immediately on (re)connect.
+			m.publishIfChanged(ctx)
+
+			err := m.mux.Listen(ctx, func(_ usbmux.ListenEvent) {
+				backoff = time.Second
+				m.publishIfChanged(ctx)
+			})
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(backoff):
+					if backoff < 5*time.Second {
+						backoff *= 2
+					}
+				}
+			}
+		}
+	}()
+}
+
+func (m *Manager) publishIfChanged(ctx context.Context) {
+	attached, err := m.mux.ListDevices(ctx)
+	if err != nil {
+		return
+	}
+	udids := make([]string, 0, len(attached))
+	for _, d := range attached {
+		udids = append(udids, d.UDID)
+	}
+	m.mu.Lock()
+	changed := !reflect.DeepEqual(m.lastUDIDs, udids)
+	if changed {
+		m.lastUDIDs = udids
+	}
+	m.mu.Unlock()
+
+	if changed {
+		res, _ := m.listCurrent(ctx)
+		m.server.Publish("event.device.changed", res)
+	}
+}
+
+func (m *Manager) resolveActiveDevice(ctx context.Context, udid string) (*usbmux.AttachedDevice, bool) {
+	attached, err := m.mux.ListDevices(ctx)
+	if err == nil && len(attached) > 0 {
+		for i := range attached {
+			if udid == "" || attached[i].UDID == udid {
+				return &attached[i], true
+			}
+		}
+	}
+	return nil, false
+}
+
+func (m *Manager) effectiveUDID(ctx context.Context, udid string) string {
+	if udid != "" {
+		return udid
+	}
+	if dev, ok := m.resolveActiveDevice(ctx, ""); ok {
+		return dev.UDID
+	}
+	return "DEMO-00008140-NESTCLEAN"
+}
+
+func (m *Manager) listCurrent(ctx context.Context) (DeviceListResult, error) {
+	m.mu.RLock()
+	demo := m.demoMode
+	m.mu.RUnlock()
+
+	attached, err := m.mux.ListDevices(ctx)
+	devices := make([]services.DeviceSummary, 0, len(attached)+1)
+	if err == nil {
+		for _, dev := range attached {
+			summary := services.DeviceSummary{
+				UDID:           dev.UDID,
+				Name:           "iPhone",
+				ConnectionType: dev.ConnectionType,
+			}
+			if ov, ovErr := services.FetchOverview(ctx, m.mux, dev); ovErr == nil && ov != nil {
+				summary = ov.Device
+			}
+			devices = append(devices, summary)
+		}
+	}
+
+	if demo && len(devices) == 0 {
+		devices = append(devices, services.BuildDemoOverview().Device)
+	}
+
+	return DeviceListResult{
+		Devices:  devices,
+		DemoMode: demo,
+	}, nil
+}
+
+func (m *Manager) handleList(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	res, err := m.listCurrent(ctx)
+	if err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return res, nil
+}
+
+func (m *Manager) handleOverview(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p OverviewParams
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "invalid overview params", Data: err.Error()}
+		}
+	}
+
+	m.mu.RLock()
+	demo := m.demoMode
+	m.mu.RUnlock()
+
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		ov, err := services.FetchOverview(ctx, m.mux, *dev)
+		if err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: fmt.Sprintf("read device overview: %v", err)}
+		}
+		return ov, nil
+	}
+
+	if demo || p.UDID == "DEMO-00008140-NESTCLEAN" {
+		return services.BuildDemoOverview(), nil
+	}
+
+	return nil, &ipc.RPCError{
+		Code:    -32010,
+		Message: "No iPhone connected over USB/Wi-Fi. Connect an iPhone or enable Demo Mode.",
+	}
+}
+
+func (m *Manager) handleSetDemoMode(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p SetDemoModeParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "invalid demo mode params", Data: err.Error()}
+	}
+	m.mu.Lock()
+	m.demoMode = p.Enabled
+	m.mu.Unlock()
+
+	res, _ := m.listCurrent(ctx)
+	m.server.Publish("event.device.changed", res)
+
+	return SetDemoModeResult{DemoMode: p.Enabled}, nil
+}
+
+func (m *Manager) handleAppsList(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p OverviewParams
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		// 1. Return full cached sizes immediately when fresh (< 5 min).
+		m.mu.RLock()
+		cached, hasCache := m.appsCache[dev.UDID]
+		scanning := m.appsScanning[dev.UDID]
+		m.mu.RUnlock()
+		if hasCache && time.Since(cached.fetchedAt) < 5*time.Minute {
+			return AppsListResult{Apps: cached.apps}, nil
+		}
+
+		// 2. Kick off non-blocking background Browse for exact per-app Static/DynamicDiskUsage (~25s on iOS)
+		// and notify the Mac client once sizes arrive, while returning all real apps in ~20ms right now!
+		if !scanning {
+			m.mu.Lock()
+			if !m.appsScanning[dev.UDID] {
+				m.appsScanning[dev.UDID] = true
+				attachedCopy := *dev
+				go m.warmAppSizesAsync(attachedCopy)
+			}
+			m.mu.Unlock()
+		}
+
+		apps, err := services.ListInstalledAppsFast(ctx, m.mux, *dev)
+		if err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+		}
+		return AppsListResult{Apps: apps}, nil
+	}
+	m.mu.RLock()
+	apps := append([]services.InstalledApp(nil), m.demoApps...)
+	m.mu.RUnlock()
+	return AppsListResult{Apps: apps}, nil
+}
+
+func (m *Manager) warmAppSizesAsync(dev usbmux.AttachedDevice) {
+	defer func() {
+		m.mu.Lock()
+		delete(m.appsScanning, dev.UDID)
+		m.mu.Unlock()
+	}()
+	bgCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	apps, err := services.ListInstalledApps(bgCtx, m.mux, dev)
+	if err != nil || len(apps) == 0 {
+		return
+	}
+	m.mu.Lock()
+	m.appsCache[dev.UDID] = cachedAppsEntry{
+		apps:      apps,
+		fetchedAt: time.Now(),
+	}
+	m.mu.Unlock()
+	// Notify connected clients so the UI refreshes with exact per-app GB sizes!
+	res, _ := m.listCurrent(bgCtx)
+	m.server.Publish("event.device.changed", res)
+}
+
+func (m *Manager) handleAppIcon(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p AppIconParams
+	if err := json.Unmarshal(params, &p); err != nil || p.BundleID == "" {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "bundle_id is required"}
+	}
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		res, err := m.iconFetcher.FetchIcon(ctx, m.mux, *dev, p.BundleID)
+		if err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+		}
+		return res, nil
+	}
+	return services.AppIconResult{BundleID: p.BundleID, IconPath: "", Cached: false}, nil
+}
+
+func (m *Manager) handleMediaIndex(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p OverviewParams
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		m.mu.RLock()
+		cached, hasCache := m.mediaCache[dev.UDID]
+		m.mu.RUnlock()
+		if hasCache && time.Since(cached.fetchedAt) < 3*time.Minute {
+			return cached.index, nil
+		}
+		res, err := services.IndexDCIMMedia(ctx, m.mux, *dev)
+		if err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+		}
+		m.mu.Lock()
+		m.mediaCache[dev.UDID] = cachedMediaEntry{index: res, fetchedAt: time.Now()}
+		m.mu.Unlock()
+		return res, nil
+	}
+	return services.BuildDemoMediaIndex(m.effectiveUDID(ctx, p.UDID)), nil
+}
+
+func (m *Manager) handleMediaThumbnail(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p MediaThumbnailParams
+	if err := json.Unmarshal(params, &p); err != nil || p.RemotePath == "" {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "remote_path is required"}
+	}
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		cacheRoot := m.cacheRoot
+		if cacheRoot == "" {
+			if home, err := os.UserHomeDir(); err == nil {
+				cacheRoot = filepath.Join(home, "Library", "Caches", "com.nestclean.app")
+			} else {
+				cacheRoot = os.TempDir()
+			}
+		}
+		res, err := services.FetchAFCMediaToCache(ctx, m.mux, *dev, p.RemotePath, cacheRoot)
+		if err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+		}
+		return res, nil
+	}
+	return services.MediaThumbnailResult{RemotePath: p.RemotePath, LocalPath: "", Cached: false}, nil
+}
+
+func (m *Manager) handleMediaExport(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p MediaExportParams
+	if err := json.Unmarshal(params, &p); err != nil || len(p.RemotePaths) == 0 {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "remote_paths is required"}
+	}
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		res, err := services.ExportAFCMediaFiles(ctx, m.mux, *dev, p.RemotePaths, p.DestDir)
+		if err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+		}
+		return res, nil
+	}
+	return services.MediaExportResult{Exported: []services.MediaExportReceipt{}, DestinationDir: p.DestDir}, nil
+}
+
+func (m *Manager) handleAppsUninstall(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p UninstallAppParams
+	if err := json.Unmarshal(params, &p); err != nil || p.BundleID == "" {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "bundle_id is required"}
+	}
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		if err := services.UninstallApp(ctx, m.mux, *dev, p.BundleID); err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+		}
+		return UninstallAppResult{BundleID: p.BundleID, Removed: true}, nil
+	}
+	m.mu.Lock()
+	filtered := make([]services.InstalledApp, 0, len(m.demoApps))
+	removed := false
+	for _, a := range m.demoApps {
+		if a.BundleID == p.BundleID {
+			removed = true
+			continue
+		}
+		filtered = append(filtered, a)
+	}
+	m.demoApps = filtered
+	m.mu.Unlock()
+	return UninstallAppResult{BundleID: p.BundleID, Removed: removed}, nil
+}
+
+func (m *Manager) handleHomeScreenGet(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p OverviewParams
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	udid := m.effectiveUDID(ctx, p.UDID)
+	return m.homeScreens.GetLayout(udid), nil
+}
+
+func (m *Manager) handleHomeScreenOrganize(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p HomeScreenOrganizeParams
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	udid := m.effectiveUDID(ctx, p.UDID)
+	current := m.homeScreens.GetLayout(udid)
+	organized := services.OrganizeByCategory(current)
+	snap, err := m.homeScreens.SaveSnapshotAndApply(udid, "按分类整理前自动快照", organized)
+	if err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return HomeScreenOrganizeResult{Layout: organized, Snapshot: snap}, nil
+}
+
+func (m *Manager) handleHomeScreenSnapshots(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p OverviewParams
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	udid := m.effectiveUDID(ctx, p.UDID)
+	return HomeScreenSnapshotsResult{Snapshots: m.homeScreens.ListSnapshots(udid)}, nil
+}
+
+func (m *Manager) handleHomeScreenRollback(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p HomeScreenRollbackParams
+	if err := json.Unmarshal(params, &p); err != nil || p.SnapshotID == "" {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "snapshot_id is required"}
+	}
+	udid := m.effectiveUDID(ctx, p.UDID)
+	restored, err := m.homeScreens.Rollback(udid, p.SnapshotID)
+	if err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return restored, nil
+}
+
+func (m *Manager) handleFilesList(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p FilesListParams
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	dir := p.Path
+	if dir == "" {
+		dir = "/"
+	}
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		if entries, err := services.ListAFCFiles(ctx, m.mux, *dev, dir); err == nil {
+			return FilesListResult{
+				Path:    dir,
+				Entries: entries,
+			}, nil
+		}
+	}
+	return FilesListResult{
+		Path:    dir,
+		Entries: services.ListDemoFiles(dir),
+	}, nil
+}
+
+func (m *Manager) handleBackupConfigGet(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	return m.backups.GetConfig(), nil
+}
+
+func (m *Manager) handleBackupConfigSet(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var cfg services.BackupConfig
+	if err := json.Unmarshal(params, &cfg); err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "invalid backup config", Data: err.Error()}
+	}
+	if err := m.backups.SaveConfig(cfg); err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return cfg, nil
+}
+
+func (m *Manager) handleBackupList(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	return BackupListResult{
+		Config:  m.backups.GetConfig(),
+		Backups: m.backups.ListBackups(),
+	}, nil
+}
+
+func (m *Manager) handleBackupRun(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p BackupRunParams
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	udid := m.effectiveUDID(ctx, p.UDID)
+	name := p.DeviceName
+	if name == "" {
+		name = "iPhone"
+	}
+	cfg := m.backups.GetConfig()
+	rec, err := m.backups.CreateBackupRecord(udid, name, cfg)
+	if err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return rec, nil
+}
+
+func (m *Manager) handleHistorySummary(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p OverviewParams
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	udid := m.effectiveUDID(ctx, p.UDID)
+	return m.history.GetSummary(udid), nil
+}
+
+func (m *Manager) handleHistoryRecord(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p HistoryRecordParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "invalid history record params", Data: err.Error()}
+	}
+	udid := m.effectiveUDID(ctx, p.UDID)
+	name := p.Name
+	if name == "" {
+		name = "iPhone"
+	}
+	model := p.ModelName
+	if model == "" {
+		model = "iPhone"
+	}
+	summary, err := m.history.RecordSnapshot(udid, name, model, p.IsDemo, p.Snapshot)
+	if err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return summary, nil
+}
+
+func (m *Manager) handleRememberedDevices(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	return RememberedDevicesResult{Devices: m.history.ListRememberedDevices()}, nil
+}
+
+func (m *Manager) handleQueuePending(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p OverviewParams
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	return PendingQueueResult{Tasks: m.resumeQueue.ListPending(p.UDID)}, nil
+}
+
+func (m *Manager) handleQueueSave(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var task services.PendingResumeTask
+	if err := json.Unmarshal(params, &task); err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "invalid queue task", Data: err.Error()}
+	}
+	if task.UDID == "" {
+		task.UDID = m.effectiveUDID(ctx, "")
+	}
+	saved, err := m.resumeQueue.SavePending(task)
+	if err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return saved, nil
+}
+
+func (m *Manager) handleQueueClear(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p ClearQueueParams
+	if err := json.Unmarshal(params, &p); err != nil || p.TaskID == "" {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "task_id is required"}
+	}
+	cleared, err := m.resumeQueue.ClearTask(p.TaskID)
+	if err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return ClearQueueResult{TaskID: p.TaskID, Cleared: cleared}, nil
+}

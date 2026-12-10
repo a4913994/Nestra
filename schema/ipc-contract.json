@@ -1,0 +1,37 @@
+{
+  "schema_version": "1.0.0",
+  "requests": [
+    "system.ping",
+    "system.shutdown",
+    "system.demo_job",
+    "job.cancel",
+    "device.list",
+    "device.overview",
+    "device.set_demo_mode",
+    "apps.list",
+    "apps.icon",
+    "apps.uninstall",
+    "homescreen.get",
+    "homescreen.organize",
+    "homescreen.snapshots",
+    "homescreen.rollback",
+    "files.list",
+    "media.index",
+    "media.thumbnail",
+    "media.export",
+    "backup.config.get",
+    "backup.config.set",
+    "backup.list",
+    "backup.run",
+    "history.summary",
+    "history.record",
+    "history.devices",
+    "queue.pending",
+    "queue.save",
+    "queue.clear"
+  ],
+  "events": [
+    "event.job.progress",
+    "event.device.changed"
+  ]
+}

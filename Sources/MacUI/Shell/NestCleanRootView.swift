@@ -1,0 +1,453 @@
+import AppKit
+import DesignTokens
+import DeviceModels
+import SwiftUI
+
+public struct FocusedWorkspaceTabKey: FocusedValueKey {
+    public typealias Value = Binding<WorkspaceTab>
+}
+
+public extension FocusedValues {
+    var activeWorkspaceTab: Binding<WorkspaceTab>? {
+        get { self[FocusedWorkspaceTabKey.self] }
+        set { self[FocusedWorkspaceTabKey.self] = newValue }
+    }
+}
+
+/// Pure, unified native macOS glass window ("Obsidian Ink & Celadon"):
+/// - Original left-aligned top text tab strip (`概览 · 清理 · 照片 · 应用 · 备份`) with crisp 2pt Celadon underline
+/// - 100% full-width 1120pt canvas (no bulky sidebar stealing viewport space, no CleanMyMac overhang clone, no Yado centered pill clone)
+/// - Native ‹ / › (⌘[ / ⌘]) navigation history, Safari-style task progress Popover, and centered Hardware Diagnostics modal sheet
+public struct NestCleanRootView: View {
+    @Environment(\.colorScheme) private var systemScheme
+    @State private var store: NestCleanAppStore
+    @State private var hoveredTab: WorkspaceTab?
+
+    public init(store: NestCleanAppStore) {
+        self._store = State(initialValue: store)
+    }
+
+    private var activeTab: WorkspaceTab {
+        store.router.current.workspaceTab
+    }
+
+    private var tabBinding: Binding<WorkspaceTab> {
+        Binding(
+            get: { store.router.current.workspaceTab },
+            set: { store.router.switchTab($0) }
+        )
+    }
+
+    private var effectiveColorScheme: ColorScheme? {
+        switch store.appearanceMode {
+        case .system: return nil
+        case .darkGlass: return .dark
+        case .lightGlass: return .light
+        }
+    }
+
+    private var resolvedScheme: ColorScheme {
+        effectiveColorScheme ?? systemScheme
+    }
+
+    public var body: some View {
+        ZStack {
+            NestWindowGlassCanvas()
+                .ignoresSafeArea()
+            AmbientBackdropView()
+                .ignoresSafeArea()
+            FramelessWindowConfigurator(appearanceMode: store.appearanceMode)
+                .frame(width: 0, height: 0)
+
+            if store.handshakePhase != .ready {
+                VStack(spacing: 0) {
+                    onboardingTopStrip
+                    OnboardingFlowView(store: store)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    topNavigationBar
+                    NestHairlineDivider()
+                    activeRouteView
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+
+            // Centered Hardware Diagnostics Medical-Grade Report Sheet
+            if store.showHardwareReport {
+                Color.black.opacity(resolvedScheme == .dark ? 0.48 : 0.22)
+                    .ignoresSafeArea()
+                    .onTapGesture { store.showHardwareReport = false }
+                HardwareDiagnosticsModalView(store: store) {
+                    store.showHardwareReport = false
+                }
+            }
+
+            // Instant 0ms ⌘K Command Palette
+            if store.showCommandPalette {
+                Color.black.opacity(resolvedScheme == .dark ? 0.42 : 0.20)
+                    .ignoresSafeArea()
+                    .onTapGesture { store.showCommandPalette = false }
+                VStack {
+                    CommandPaletteView(
+                        store: store,
+                        onSelectTab: { tab in store.router.switchTab(tab) },
+                        onClose: { store.showCommandPalette = false }
+                    )
+                    .padding(.top, 84)
+                    Spacer()
+                }
+            }
+
+            if store.showCinemaReview {
+                CinemaReviewOverlayView(store: store) {
+                    store.showCinemaReview = false
+                }
+            }
+        }
+        .preferredColorScheme(effectiveColorScheme)
+        .focusedSceneValue(\.activeWorkspaceTab, tabBinding)
+        .onKeyPress(.escape) {
+            if store.showCommandPalette {
+                store.showCommandPalette = false
+                return .handled
+            }
+            if store.showHardwareReport {
+                store.showHardwareReport = false
+                return .handled
+            }
+            if store.showCinemaReview {
+                store.showCinemaReview = false
+                return .handled
+            }
+            if store.showProgressPopover {
+                store.showProgressPopover = false
+                return .handled
+            }
+            return .ignored
+        }
+        .onOpenURL { url in
+            store.handleIncomingURL(url)
+        }
+        .task {
+            await applyLaunchOverridesIfPresent()
+        }
+    }
+
+    @ViewBuilder
+    private var activeRouteView: some View {
+        switch store.router.current {
+        case .overview:
+            SpaceTriageHomeView(store: store) { tab in
+                store.router.switchTab(tab)
+            }
+        case .cleanup:
+            SmartCleanupView(store: store)
+        case .photos(let filter):
+            PhotoLibraryView(store: store, initialFilter: filter)
+        case .apps(let filter):
+            AppManagerView(store: store, initialFilter: filter)
+        case .homeScreen:
+            HomeScreenWorkspaceView(store: store)
+        case .vault:
+            VaultWorkspaceView(store: store)
+        }
+    }
+
+    private var onboardingTopStrip: some View {
+        ZStack {
+            WindowDragRegion()
+            HStack {
+                Spacer()
+                if !store.isDaemonConnected {
+                    Button("重新连接服务") {
+                        Task { await store.restartDaemon() }
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                }
+                appearanceToggleButton
+            }
+            .padding(.horizontal, 20)
+        }
+        .frame(height: 46)
+    }
+
+    // MARK: - Original Left-Aligned Top Tab Strip (Distinct from CleanMyMac sidebar & Yado centered pill)
+
+    private var topNavigationBar: some View {
+        ZStack {
+            WindowDragRegion()
+
+            HStack(spacing: 0) {
+                // Leave clean room for native macOS traffic lights
+                Spacer().frame(width: 78)
+
+                // Subtle ‹ › Back/Forward History
+                HStack(spacing: 2) {
+                    Button {
+                        store.router.goBack()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(store.router.canGoBack ? NestColors.textPrimary : NestColors.textTertiary.opacity(0.4))
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!store.router.canGoBack)
+                    .keyboardShortcut("[", modifiers: .command)
+                    .help("后退（⌘[）")
+
+                    Button {
+                        store.router.goForward()
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(store.router.canGoForward ? NestColors.textPrimary : NestColors.textTertiary.opacity(0.4))
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!store.router.canGoForward)
+                    .keyboardShortcut("]", modifiers: .command)
+                    .help("前进（⌘]）")
+                }
+                .padding(.trailing, 18)
+
+                // Clean Left-Aligned Text Tab Strip with 2pt Celadon Underline
+                HStack(spacing: 22) {
+                    ForEach(WorkspaceTab.allCases) { tab in
+                        let isSelected = activeTab == tab
+                        Button {
+                            store.router.switchTab(tab)
+                        } label: {
+                            VStack(spacing: 0) {
+                                Spacer(minLength: 0)
+                                Text(tab.title)
+                                    .font(isSelected ? NestFont.rowTitle : NestFont.body)
+                                    .foregroundStyle(
+                                        isSelected
+                                            ? NestColors.textPrimary
+                                            : (hoveredTab == tab ? NestColors.textPrimary.opacity(0.82) : NestColors.textSecondary)
+                                    )
+                                Spacer(minLength: 0)
+                                Rectangle()
+                                    .fill(isSelected ? NestColors.celadon : Color.clear)
+                                    .frame(height: 2)
+                                    .clipShape(Capsule())
+                            }
+                            .frame(height: 48)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { h in hoveredTab = h ? tab : (hoveredTab == tab ? nil : hoveredTab) }
+                        .keyboardShortcut(KeyEquivalent(tab.shortcutDigit), modifiers: .command)
+                    }
+                }
+
+                Spacer(minLength: 16)
+
+                // Ephemeral inline notice + Safari-style task progress popover
+                HeaderStatusObserverView(
+                    notice: store.notice,
+                    transaction: store.transaction,
+                    showPopover: Binding(
+                        get: { store.showProgressPopover },
+                        set: { store.showProgressPopover = $0 }
+                    ),
+                    archiveDirectory: store.archiveDirectory,
+                    onCancel: { store.cancelActiveTransaction() }
+                )
+
+                // Quiet right-side device menu + ⌘K + appearance toggle
+                HStack(spacing: 12) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(store.isSandboxPreview ? NestColors.amber : NestColors.celadon)
+                            .frame(width: 6, height: 6)
+
+                        Menu {
+                            Button("硬件检测报告…") {
+                                store.showHardwareReport = true
+                            }
+                            Button("重新检测连接") {
+                                Task { await store.evaluateConnectionState() }
+                            }
+                            if !store.rememberedDevices.isEmpty {
+                                Divider()
+                                Section("历史设备") {
+                                    ForEach(store.rememberedDevices.prefix(4)) { dev in
+                                        Text("\(dev.name)（已清理 \(ByteFormat.gbString(dev.totalReclaimedBytes))）")
+                                    }
+                                }
+                            }
+                            Divider()
+                            if store.isSandboxPreview {
+                                Button("退出体验模式") {
+                                    Task { await store.exitSandboxPreview() }
+                                }
+                            } else {
+                                Button("进入体验模式") {
+                                    Task { await store.enterSandboxPreview() }
+                                }
+                            }
+                        } label: {
+                            Text(store.overview?.device.name ?? "未连接")
+                                .font(NestFont.captionMedium)
+                                .foregroundStyle(NestColors.textSecondary)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                    }
+
+                    Button {
+                        store.showCommandPalette.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11.5))
+                            Text("⌘K")
+                                .font(NestFont.mono)
+                        }
+                        .foregroundStyle(NestColors.textTertiary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(NestColors.elevatedSurface(for: resolvedScheme), in: Capsule())
+                        .overlay(Capsule().strokeBorder(NestColors.hairline(for: resolvedScheme), lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("k", modifiers: .command)
+
+                    appearanceToggleButton
+                }
+                .padding(.trailing, 20)
+            }
+        }
+        .frame(height: 48)
+    }
+
+    private var appearanceToggleButton: some View {
+        Button {
+            store.appearanceMode = (resolvedScheme == .dark) ? .lightGlass : .darkGlass
+        } label: {
+            Image(systemName: resolvedScheme == .dark ? "sun.max" : "moon")
+                .font(.system(size: 13))
+                .foregroundStyle(NestColors.textSecondary)
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("切换深色 / 浅色外观")
+    }
+
+    private func applyLaunchOverridesIfPresent() async {
+        let env = ProcessInfo.processInfo.environment
+        if let theme = env["NESTCLEAN_THEME"] {
+            if theme == "light" { store.appearanceMode = .lightGlass }
+            if theme == "dark" { store.appearanceMode = .darkGlass }
+            if theme == "system" { store.appearanceMode = .system }
+        }
+        if let stage = env["NESTCLEAN_STAGE"] {
+            if stage != "welcome" && stage != "handshake" {
+                for _ in 0..<40 where !store.isDaemonConnected {
+                    try? await Task.sleep(for: .milliseconds(75))
+                }
+            }
+            switch stage {
+            case "welcome":
+                store.resetOnboardingForDemo()
+            case "triage":
+                if store.overview == nil { await store.enterSandboxPreview() }
+                store.router.navigate(to: .overview)
+            case "cleanup":
+                if store.overview == nil { await store.enterSandboxPreview() }
+                store.router.navigate(to: .cleanup)
+            case "apps":
+                if store.overview == nil { await store.enterSandboxPreview() }
+                store.router.navigate(to: .apps(.all))
+            case "photos":
+                if store.overview == nil { await store.enterSandboxPreview() }
+                store.router.navigate(to: .photos(.all))
+            case "hardware":
+                if store.overview == nil { await store.enterSandboxPreview() }
+                store.showHardwareReport = true
+            default:
+                break
+            }
+        }
+    }
+}
+
+private struct HeaderStatusObserverView: View {
+    let notice: StatusNoticeState
+    let transaction: TransactionProgressState
+    @Binding var showPopover: Bool
+    let archiveDirectory: URL
+    let onCancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let current = notice.current {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(dotColor(for: current.level))
+                        .frame(width: 5.5, height: 5.5)
+                    Text(current.text)
+                        .font(NestFont.caption)
+                        .foregroundStyle(NestColors.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+
+            if transaction.stage != .idle {
+                Button {
+                    showPopover.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        if transaction.stage == .completed {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(NestColors.celadon)
+                            Text("整理完成")
+                                .font(NestFont.captionMedium)
+                                .foregroundStyle(NestColors.textPrimary)
+                        } else if transaction.stage == .failed {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(NestColors.coral)
+                            Text("已中止")
+                                .font(NestFont.captionMedium)
+                                .foregroundStyle(NestColors.textPrimary)
+                        } else {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("整理中 \(Int(transaction.progress * 100))%")
+                                .font(NestFont.captionMedium)
+                                .foregroundStyle(NestColors.textPrimary)
+                        }
+                    }
+                }
+                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                .popover(isPresented: $showPopover, arrowEdge: .bottom) {
+                    TaskProgressPopoverView(
+                        transaction: transaction,
+                        archiveDirectory: archiveDirectory,
+                        onCancel: onCancel,
+                        onClose: { showPopover = false }
+                    )
+                }
+            }
+        }
+        .padding(.trailing, 12)
+    }
+
+    private func dotColor(for level: ToastMessage.Level) -> Color {
+        switch level {
+        case .info: return NestColors.celadon
+        case .success: return NestColors.celadon
+        case .warning: return NestColors.amber
+        case .error: return NestColors.coral
+        }
+    }
+}

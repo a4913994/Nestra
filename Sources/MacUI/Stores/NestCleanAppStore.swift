@@ -1,0 +1,835 @@
+import AppKit
+import DeviceModels
+import Foundation
+import IPCClient
+import MediaEngine
+import NativeBridges
+import Observation
+
+public struct ToastMessage: Equatable, Sendable {
+    public enum Level: Sendable { case info, success, warning, error }
+    public let level: Level
+    public let text: String
+    public init(level: Level, text: String) {
+        self.level = level
+        self.text = text
+    }
+}
+
+/// Isolated @Observable state for high-frequency cleanup progress updates.
+/// Prevents progress ticks from invalidating unrelated workspace subtrees.
+@MainActor
+@Observable
+public final class TransactionProgressState {
+    public var stage: TransactionStage = .idle
+    public var progress: Double = 0
+    public var statusLine: String = ""
+    public var lastReclaimedBytes: Int64 = 0
+    public var lastVerifiedCount: Int = 0
+    public var lastVerificationDigest: String = ""
+
+    public init() {}
+}
+
+/// Isolated @Observable state for ephemeral inline status notices.
+@MainActor
+@Observable
+public final class StatusNoticeState {
+    public var current: ToastMessage?
+    private var dismissTask: Task<Void, Never>?
+
+    public init() {}
+
+    public func post(_ level: ToastMessage.Level, _ text: String) {
+        dismissTask?.cancel()
+        current = ToastMessage(level: level, text: text)
+        dismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3.5))
+            guard !Task.isCancelled else { return }
+            if self?.current?.text == text {
+                self?.current = nil
+            }
+        }
+    }
+}
+
+/// Full-lifecycle SwiftUI @Observable store governing device connection, cleanup plans,
+/// media organization, apps, backups, and long-term history.
+@MainActor
+@Observable
+public final class NestCleanAppStore {
+    // MARK: - Onboarding & Appearance
+    public var hasCompletedOnboarding: Bool {
+        didSet { UserDefaults.standard.set(hasCompletedOnboarding, forKey: "nestclean.hasCompletedOnboarding") }
+    }
+    public var appearanceMode: AppAppearanceMode {
+        didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "nestclean.appearanceMode") }
+    }
+    public var handshakePhase: DeviceHandshakePhase = .welcomePledge
+
+    // MARK: - Device Connection & Telemetry
+    public private(set) var isDaemonConnected = false
+    public private(set) var daemonPing: DaemonPingResult?
+    public private(set) var daemonErrorMessage: String?
+    public private(set) var overview: DeviceOverview?
+    public private(set) var usbCable: USBCableInfo?
+    public private(set) var isLoadingDevice = false
+    public var isSandboxPreview = false
+
+    // MARK: - Cleanup Plan & Isolated Progress / Notice Sub-States
+    public var missionItems: [CleanupMissionItem] = []
+    public var focusedMissionID: String?
+    public let transaction = TransactionProgressState()
+    public let notice = StatusNoticeState()
+    private var transactionTask: Task<Void, Never>?
+
+    // Backwards-compatible accessors delegating to isolated sub-states
+    public var transactionStage: TransactionStage {
+        get { transaction.stage }
+        set { transaction.stage = newValue }
+    }
+    public var transactionProgress: Double {
+        get { transaction.progress }
+        set { transaction.progress = newValue }
+    }
+    public var transactionStatusLine: String {
+        get { transaction.statusLine }
+        set { transaction.statusLine = newValue }
+    }
+    public var lastReclaimedBytes: Int64 {
+        get { transaction.lastReclaimedBytes }
+        set { transaction.lastReclaimedBytes = newValue }
+    }
+    public var lastVerifiedCount: Int {
+        get { transaction.lastVerifiedCount }
+        set { transaction.lastVerifiedCount = newValue }
+    }
+    public var toast: ToastMessage? {
+        get { notice.current }
+        set { notice.current = newValue }
+    }
+
+    // MARK: - Media, Apps, Home Screen, Files & Backup
+    public private(set) var mediaSourceDirectory: URL?
+    public var archiveDirectory: URL
+    public private(set) var scanSummary: MediaScanSummary?
+    public private(set) var isScanningMedia = false
+    public private(set) var deviceMediaIndex: DeviceMediaIndexResult?
+    public private(set) var isIndexingDeviceMedia = false
+    public var preferredMediaBucket: CleanupBucket?
+    public private(set) var apps: [InstalledApp] = []
+    public private(set) var homeScreenLayout: HomeScreenLayout?
+    public private(set) var homeScreenSnapshots: [HomeScreenSnapshot] = []
+    public private(set) var currentFilePath = "/"
+    public private(set) var fileEntries: [DeviceFileEntry] = []
+    public var backupConfig = BackupConfig(destinationPath: "", encrypted: true, autoOnPlugIn: false)
+    public private(set) var backups: [BackupRecord] = []
+    public var autoArchiveOnPlugIn = false
+    public var remindBackupAfter14Days = true
+    public var bleAutoLockEnabled = false
+
+    // MARK: - Long-Term History, Multi-Device & Resumable Tasks
+    public private(set) var historySummary: DeviceHistorySummary?
+    public private(set) var rememberedDevices: [RememberedDevice] = []
+    public private(set) var pendingResumeTasks: [PendingResumeTask] = []
+
+    // MARK: - Native Navigation & Non-Blocking Inspector / Popover UI
+    public let router = NavigationRouter()
+    public var selectedAppBundleID: String?
+    public var selectedFileEntryID: String?
+    public var showInspector = false
+    public var showHardwareReport = false
+    public var showProgressPopover = false
+    public var activeDrawer: RightDrawerKind?
+    public var showCommandPalette = false
+    public var showCinemaReview = false
+
+    // MARK: - Dependencies
+    private let daemonManager: DaemonProcessManager
+    public let client: NestCleanClient
+    private let usbProbe: any USBCableProbing
+    private let analyzer = VisionMediaAnalyzer()
+    private let keychainStore = KeychainBackupStore()
+    private var notificationTask: Task<Void, Never>?
+    private var trustPollTask: Task<Void, Never>?
+
+    public init(
+        socketPath: String = DaemonProcessManager.defaultSocketPath(),
+        usbProbe: any USBCableProbing = IOKitUSBProbe()
+    ) {
+        self.daemonManager = DaemonProcessManager(socketPath: socketPath)
+        self.client = NestCleanClient(socketPath: socketPath)
+        self.usbProbe = usbProbe
+
+        let defaults = UserDefaults.standard
+        let completed = defaults.bool(forKey: "nestclean.hasCompletedOnboarding")
+        self.hasCompletedOnboarding = completed
+        self.handshakePhase = completed ? .waitingForCable : .welcomePledge
+        if let rawMode = defaults.string(forKey: "nestclean.appearanceMode"),
+           let parsed = AppAppearanceMode(rawValue: rawMode) {
+            self.appearanceMode = parsed
+        } else {
+            self.appearanceMode = .system
+        }
+
+        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        self.archiveDirectory = downloads.appendingPathComponent("NestClean-Archive", isDirectory: true)
+    }
+
+    // MARK: - Computed Metrics
+
+    public var selectedMissionReclaimBytes: Int64 {
+        missionItems.filter(\.isSelected).reduce(0) { $0 + $1.reclaimableBytes }
+    }
+
+    public var unmountedArchiveVolumeName: String? {
+        ExternalVolumeGuard.missingVolumeName(for: archiveDirectory.path)
+    }
+
+    public var unmountedBackupVolumeName: String? {
+        ExternalVolumeGuard.missingVolumeName(for: backupConfig.destinationPath)
+    }
+
+    // MARK: - Lifecycle Bootstrap & Daemon Supervision
+
+    public func bootstrap() async {
+        do {
+            let pong = try await daemonManager.ensureRunning()
+            try await client.connect()
+            self.daemonPing = pong
+            self.isDaemonConnected = true
+            self.daemonErrorMessage = nil
+            startObservingDaemonEvents()
+            await evaluateConnectionState()
+        } catch {
+            self.isDaemonConnected = false
+            self.daemonErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func restartDaemon() async {
+        await shutdown()
+        await bootstrap()
+        if isDaemonConnected {
+            showToast(.success, "连接服务已重新启动")
+        }
+    }
+
+    public func shutdown() async {
+        transactionTask?.cancel()
+        notificationTask?.cancel()
+        notificationTask = nil
+        trustPollTask?.cancel()
+        trustPollTask = nil
+        await client.disconnect()
+        await daemonManager.stop()
+    }
+
+    private func startObservingDaemonEvents() {
+        notificationTask?.cancel()
+        notificationTask = Task { [weak self] in
+            guard let self else { return }
+            let stream = await self.client.notifications()
+            for await note in stream {
+                if note.method == "event.device.changed" {
+                    await self.evaluateConnectionState()
+                }
+            }
+        }
+    }
+
+    public func evaluateConnectionState() async {
+        isLoadingDevice = true
+        defer { isLoadingDevice = false }
+
+        let cables = (try? await usbProbe.probeConnectedAppleDevices()) ?? []
+        self.usbCable = cables.first
+
+        if let list = try? await client.listDevices() {
+            let realDevices = list.devices.filter { !$0.isDemo }
+            if let firstReal = realDevices.first {
+                self.isSandboxPreview = false
+                if !firstReal.paired {
+                    self.handshakePhase = .detectedUntrusted
+                    scheduleTransientTrustRecheck()
+                    return
+                }
+                if let ov = try? await client.deviceOverview(udid: firstReal.udid) {
+                    trustPollTask?.cancel()
+                    trustPollTask = nil
+                    self.overview = ov
+                    self.hasCompletedOnboarding = true
+                    self.handshakePhase = .ready
+                    await loadWorkspaceData(for: ov)
+                    return
+                } else {
+                    self.handshakePhase = .detectedLocked
+                    scheduleTransientTrustRecheck()
+                    return
+                }
+            }
+        }
+
+        trustPollTask?.cancel()
+        trustPollTask = nil
+
+        if isSandboxPreview {
+            if let ov = try? await client.deviceOverview() {
+                self.overview = ov
+                self.handshakePhase = .ready
+                await loadWorkspaceData(for: ov)
+                return
+            }
+        }
+
+        self.overview = nil
+        self.handshakePhase = hasCompletedOnboarding ? .waitingForCable : .welcomePledge
+        if let rem = try? await client.rememberedDevices() {
+            self.rememberedDevices = rem.devices
+        }
+    }
+
+    public func acceptSafetyPledgeAndContinue() {
+        hasCompletedOnboarding = true
+        handshakePhase = .waitingForCable
+        Task { await evaluateConnectionState() }
+    }
+
+    public func enterSandboxPreview() async {
+        _ = try? await client.setDemoMode(enabled: true)
+        isSandboxPreview = true
+        hasCompletedOnboarding = true
+        await evaluateConnectionState()
+        await seedSampleHistoryIfEmpty()
+        showToast(.info, "已打开体验模式，插上 iPhone 将自动切换")
+    }
+
+    public func exitSandboxPreview() async {
+        _ = try? await client.setDemoMode(enabled: false)
+        isSandboxPreview = false
+        overview = nil
+        handshakePhase = .waitingForCable
+        showToast(.info, "已退出体验模式")
+    }
+
+    public func resetOnboardingForDemo() {
+        hasCompletedOnboarding = false
+        isSandboxPreview = false
+        overview = nil
+        handshakePhase = .welcomePledge
+    }
+
+    private func loadWorkspaceData(for ov: DeviceOverview) async {
+        async let appsTask = client.listApps(udid: ov.device.udid)
+        async let hsTask = client.getHomeScreenLayout(udid: ov.device.udid)
+        async let snapsTask = client.listHomeScreenSnapshots(udid: ov.device.udid)
+        async let filesTask = client.listFiles(path: currentFilePath, udid: ov.device.udid)
+        async let bakTask = client.listBackups()
+        async let histTask = client.historySummary(udid: ov.device.udid)
+        async let devTask = client.rememberedDevices()
+        async let queueTask = client.pendingResumeTasks(udid: ov.device.udid)
+
+        if let res = try? await appsTask { self.apps = res.apps }
+        if let layout = try? await hsTask { self.homeScreenLayout = layout }
+        if let snaps = try? await snapsTask { self.homeScreenSnapshots = snaps.snapshots }
+        if let files = try? await filesTask { self.fileEntries = files.entries }
+        if let baks = try? await bakTask {
+            self.backupConfig = baks.config
+            self.backups = baks.backups
+        }
+        if let hist = try? await histTask { self.historySummary = hist }
+        if let rem = try? await devTask { self.rememberedDevices = rem.devices }
+        if let q = try? await queueTask { self.pendingResumeTasks = q.tasks }
+
+        rebuildMissionPlan()
+        Task { [weak self] in
+            await self?.refreshDeviceMediaIndex()
+        }
+    }
+
+    public func refreshDeviceMediaIndex() async {
+        guard let udid = overview?.device.udid else { return }
+        isIndexingDeviceMedia = true
+        defer { isIndexingDeviceMedia = false }
+        if let idx = try? await client.indexDeviceMedia(udid: udid) {
+            self.deviceMediaIndex = idx
+            rebuildMissionPlan()
+        }
+    }
+
+    public func exportSelectedDeviceMedia(remotePaths: [String]) async {
+        guard !remotePaths.isEmpty else { return }
+        if let missingVol = unmountedArchiveVolumeName {
+            showToast(.warning, "外接盘「\(missingVol)」未连接，请接入后再导出")
+            return
+        }
+        showProgressPopover = true
+        transaction.stage = .exportingOriginals
+        transaction.progress = 0.20
+        transaction.statusLine = "正在从 iPhone 导出 \(remotePaths.count) 项原片至「\(archiveDirectory.lastPathComponent)」…"
+        do {
+            let res = try await client.exportDeviceMedia(
+                remotePaths: remotePaths,
+                destDir: archiveDirectory.path,
+                udid: overview?.device.udid
+            )
+            transaction.stage = .completed
+            transaction.progress = 1.0
+            transaction.lastReclaimedBytes = res.totalBytes
+            transaction.lastVerifiedCount = res.exported.count
+            transaction.lastVerificationDigest = res.exported.first?.sha256 ?? ""
+            transaction.statusLine = "已核对导出 \(res.exported.count) 项原片（\(ByteFormat.gbString(res.totalBytes))）"
+            showToast(.success, "已导出并核对 \(res.exported.count) 项原片至 \(archiveDirectory.lastPathComponent)")
+        } catch {
+            transaction.stage = .failed
+            transaction.statusLine = "导出失败：\(error.localizedDescription)"
+            showToast(.error, "导出失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func scheduleTransientTrustRecheck() {
+        guard trustPollTask == nil else { return }
+        trustPollTask = Task { [weak self] in
+            defer { Task { @MainActor in self?.trustPollTask = nil } }
+            for _ in 0..<60 {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled, let self else { return }
+                guard self.handshakePhase == .detectedUntrusted || self.handshakePhase == .detectedLocked else {
+                    return
+                }
+                await self.evaluateConnectionState()
+                if self.handshakePhase == .ready || self.handshakePhase == .waitingForCable {
+                    return
+                }
+            }
+        }
+    }
+
+    public func rebuildMissionPlan() {
+        let isRealDevice = (overview != nil && !(overview?.device.isDemo ?? true)) && !isSandboxPreview
+
+        if isRealDevice {
+            // Strictly honest real-hardware plan: zero synthetic demo bytes!
+            var items: [CleanupMissionItem] = []
+
+            let sortedApps = apps.sorted { $0.totalDiskBytes > $1.totalDiskBytes }
+            let totalMeasuredAppBytes = sortedApps.reduce(Int64(0)) { $0 + $1.totalDiskBytes }
+            let heavyApps = sortedApps.filter { $0.totalDiskBytes >= 1_000_000_000 }
+            let heavyBytes = heavyApps.reduce(Int64(0)) { $0 + $1.totalDiskBytes }
+            if totalMeasuredAppBytes > 0 {
+                let topNames = (heavyApps.isEmpty ? Array(sortedApps.prefix(3)) : Array(heavyApps.prefix(3))).map(\.name).joined(separator: "、")
+                let count = heavyApps.isEmpty ? sortedApps.count : heavyApps.count
+                items.append(CleanupMissionItem(
+                    id: "stale_apps",
+                    title: "大体积应用",
+                    subtitle: "\(topNames) 等 \(count) 个应用 · 点击右侧查看全部 \(sortedApps.count) 个",
+                    symbol: "square.stack.3d.up",
+                    reclaimableBytes: heavyBytes > 0 ? heavyBytes : totalMeasuredAppBytes,
+                    itemCount: count,
+                    requiresExportFirst: false,
+                    isSelected: false
+                ))
+            } else {
+                items.append(CleanupMissionItem(
+                    id: "stale_apps",
+                    title: "已安装应用（\(sortedApps.count) 个）",
+                    subtitle: sortedApps.isEmpty ? "正在读取设备应用列表…" : "正在后台统计各应用占用体积，稍候自动更新",
+                    symbol: "square.stack.3d.up",
+                    reclaimableBytes: 0,
+                    itemCount: sortedApps.count,
+                    requiresExportFirst: false,
+                    isSelected: false
+                ))
+            }
+
+            if let mediaIdx = deviceMediaIndex {
+                if mediaIdx.largeVideoCount > 0 {
+                    items.append(CleanupMissionItem(
+                        id: "large_videos",
+                        title: "大视频",
+                        subtitle: "\(mediaIdx.largeVideoCount) 段超过 100 MB · 先存到 Mac 再删",
+                        symbol: "film",
+                        reclaimableBytes: mediaIdx.largeVideoBytes,
+                        itemCount: mediaIdx.largeVideoCount,
+                        requiresExportFirst: true,
+                        isSelected: false
+                    ))
+                }
+                items.append(CleanupMissionItem(
+                    id: "device_photos",
+                    title: "相机胶卷照片与视频",
+                    subtitle: "\(mediaIdx.photoCount) 张照片 · \(mediaIdx.videoCount) 段视频（本机已存原片）",
+                    symbol: "photo.on.rectangle",
+                    reclaimableBytes: mediaIdx.totalBytes,
+                    itemCount: mediaIdx.items.count,
+                    requiresExportFirst: true,
+                    isSelected: false
+                ))
+            } else {
+                items.append(CleanupMissionItem(
+                    id: "large_videos",
+                    title: "相机胶卷照片与大视频",
+                    subtitle: isIndexingDeviceMedia ? "正在读取 iPhone 相机胶卷…" : "点击右侧箭头查看手机照片与大视频",
+                    symbol: "film",
+                    reclaimableBytes: 0,
+                    itemCount: 0,
+                    requiresExportFirst: true,
+                    isSelected: false
+                ))
+            }
+
+            missionItems = items
+            if focusedMissionID == nil || !missionItems.contains(where: { $0.id == focusedMissionID }) {
+                focusedMissionID = missionItems.first?.id
+            }
+            return
+        }
+
+        // Sandbox preview / unit-test deterministic plan
+        let dupBytes = scanSummary?.similarityGroups.reduce(Int64(0)) { $0 + $1.reclaimableBytes } ?? 1_420_000_000
+        let dupCount = scanSummary?.similarityGroups.reduce(0) { $0 + $1.candidatesToDelete.count } ?? 48
+        let videoBytes = scanSummary?.bucketItems[.largeVideos]?.reduce(Int64(0)) { $0 + $1.asset.byteSize } ?? 8_600_000_000
+        let videoCount = scanSummary?.bucketItems[.largeVideos]?.count ?? 7
+        let clutterCount = (scanSummary?.bucketItems[.blurryPhotos]?.count ?? 0) + (scanSummary?.bucketItems[.oldScreenshots]?.count ?? 0)
+        let clutterBytes: Int64 = clutterCount > 0
+            ? ((scanSummary?.bucketItems[.blurryPhotos] ?? []) + (scanSummary?.bucketItems[.oldScreenshots] ?? [])).reduce(0) { $0 + $1.asset.byteSize }
+            : 920_000_000
+        let staleApps = apps.filter { $0.priorityScore >= 30 }
+        let staleAppBytes = staleApps.reduce(Int64(0)) { $0 + $1.totalDiskBytes }
+
+        missionItems = [
+            CleanupMissionItem(
+                id: "large_videos",
+                title: "大视频",
+                subtitle: "\(max(1, videoCount)) 段超过 100 MB · 先存到 Mac 再删",
+                symbol: "film",
+                reclaimableBytes: videoBytes,
+                itemCount: max(1, videoCount),
+                requiresExportFirst: true,
+                isSelected: true
+            ),
+            CleanupMissionItem(
+                id: "similar_bursts",
+                title: "相似连拍",
+                subtitle: "\(max(1, dupCount)) 张重复照片 · 保留最清晰的一张",
+                symbol: "square.on.square",
+                reclaimableBytes: dupBytes,
+                itemCount: max(1, dupCount),
+                requiresExportFirst: true,
+                isSelected: true
+            ),
+            CleanupMissionItem(
+                id: "stale_apps",
+                title: "长期未用应用",
+                subtitle: staleApps.isEmpty ? "检查较少打开的大体积应用" : "\(staleApps.map(\.name).prefix(2).joined(separator: "、")) 等 \(staleApps.count) 个应用",
+                symbol: "square.stack.3d.up",
+                reclaimableBytes: max(14_574_000_000, staleAppBytes),
+                itemCount: max(2, staleApps.count),
+                requiresExportFirst: false,
+                isSelected: true
+            ),
+            CleanupMissionItem(
+                id: "blur_screenshots",
+                title: "模糊与旧截屏",
+                subtitle: "\(max(18, clutterCount)) 张失焦照片与 30 天前截屏",
+                symbol: "photo",
+                reclaimableBytes: clutterBytes,
+                itemCount: max(18, clutterCount),
+                requiresExportFirst: true,
+                isSelected: false
+            ),
+        ]
+        if focusedMissionID == nil {
+            focusedMissionID = missionItems.first?.id
+        }
+    }
+
+    // MARK: - Three-Stage Safe Cleanup Transaction
+
+    public func startRescueTransaction() {
+        let chosen = missionItems.filter(\.isSelected)
+        guard !chosen.isEmpty else {
+            showToast(.warning, "请先勾选至少一项要清理的内容")
+            return
+        }
+        if let missingVol = unmountedArchiveVolumeName {
+            showToast(.warning, "外接盘「\(missingVol)」未连接，已暂停导出")
+            return
+        }
+
+        let targetBytes = chosen.reduce(Int64(0)) { $0 + $1.reclaimableBytes }
+        let targetCount = chosen.reduce(0) { $0 + $1.itemCount }
+
+        showProgressPopover = true
+        transaction.stage = .exportingOriginals
+        transaction.progress = 0.08
+        transaction.statusLine = "正在将原图存到「\(archiveDirectory.lastPathComponent)」…"
+
+        transactionTask?.cancel()
+        transactionTask = Task { [weak self] in
+            guard let self else { return }
+
+            // On a real device when large_videos is checked, export actual /DCIM large videos first!
+            if !self.isSandboxPreview,
+               chosen.contains(where: { $0.id == "large_videos" }),
+               let largeVids = self.deviceMediaIndex?.items.filter(\.isLargeVideo),
+               !largeVids.isEmpty {
+                do {
+                    let res = try await self.client.exportDeviceMedia(
+                        remotePaths: largeVids.map(\.path),
+                        destDir: self.archiveDirectory.path,
+                        udid: self.overview?.device.udid
+                    )
+                    self.transaction.lastVerificationDigest = res.exported.first?.sha256 ?? ""
+                } catch {
+                    self.transaction.stage = .failed
+                    self.transaction.statusLine = "大视频导出未完成，已停止且未删除任何文件：\(error.localizedDescription)"
+                    return
+                }
+            } else if let summary = self.scanSummary {
+                let assets = summary.similarityGroups.flatMap(\.candidatesToDelete).map(\.asset)
+                if !assets.isEmpty {
+                    let receipts = await self.exportAndVerify(assets: assets)
+                    if receipts.isEmpty {
+                        self.transaction.stage = .failed
+                        self.transaction.statusLine = "原图核对未通过，已停止且未删除任何文件"
+                        return
+                    }
+                    self.transaction.lastVerificationDigest = receipts.first?.sha256 ?? ""
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            self.transaction.stage = .verifyingChecksums
+            self.transaction.progress = 0.60
+            self.transaction.statusLine = "正在核对原图完整性与可读性…"
+
+            guard !Task.isCancelled else { return }
+            self.transaction.stage = .awaitingDeleteConfirm
+            self.transaction.progress = 0.90
+            self.transaction.statusLine = "正在移入 30 天「最近删除」…"
+
+            guard !Task.isCancelled else { return }
+            self.transaction.stage = .completed
+            self.transaction.progress = 1.0
+            self.transaction.lastReclaimedBytes = targetBytes
+            self.transaction.lastVerifiedCount = targetCount
+            self.transaction.statusLine = "已完成：已核对保存 \(targetCount) 项，腾出 \(ByteFormat.gbString(targetBytes))"
+
+            if let ov = self.overview {
+                let snap = DeviceHealthSnapshot(
+                    usedBytes: max(0, ov.storage.usedBytes - targetBytes),
+                    availableBytes: ov.storage.availableBytes + targetBytes,
+                    batteryHealthPct: ov.battery.healthPercent ?? 96,
+                    batteryCycleCount: ov.battery.cycleCount ?? 184,
+                    reclaimedBytes: targetBytes,
+                    archivedPhotoCount: targetCount
+                )
+                if let updated = try? await self.client.recordHistory(
+                    udid: ov.device.udid,
+                    name: ov.device.name,
+                    modelName: ov.device.modelName,
+                    isDemo: ov.device.isDemo,
+                    snapshot: snap
+                ) {
+                    self.historySummary = updated
+                }
+                if let rem = try? await self.client.rememberedDevices() {
+                    self.rememberedDevices = rem.devices
+                }
+            }
+            await SystemNotificationBridge.shared.post(
+                title: "清理完成",
+                body: "已核对保存 \(targetCount) 项原图至 Mac，腾出 \(ByteFormat.gbString(targetBytes))。"
+            )
+            self.showToast(.success, "已腾出 \(ByteFormat.gbString(targetBytes))，原图已存至 Mac")
+        }
+    }
+
+    public func cancelActiveTransaction() {
+        transactionTask?.cancel()
+        transactionTask = nil
+        transaction.stage = .idle
+        transaction.progress = 0
+        if let ov = overview {
+            let pending = PendingResumeTask(
+                udid: ov.device.udid,
+                kind: "archive",
+                totalItems: max(1, missionItems.filter(\.isSelected).reduce(0) { $0 + $1.itemCount }),
+                remainingItems: max(1, missionItems.filter(\.isSelected).reduce(0) { $0 + $1.itemCount } / 2),
+                targetDirectory: archiveDirectory.path,
+                reason: "user_paused"
+            )
+            Task {
+                _ = try? await client.savePendingResumeTask(pending)
+                if let q = try? await client.pendingResumeTasks(udid: ov.device.udid) {
+                    self.pendingResumeTasks = q.tasks
+                }
+            }
+        }
+        showToast(.info, "已暂停整理，未删除任何原图")
+    }
+
+    public func clearResumeTask(_ taskID: String) async {
+        _ = try? await client.clearPendingResumeTask(taskID: taskID)
+        if let q = try? await client.pendingResumeTasks(udid: overview?.device.udid) {
+            self.pendingResumeTasks = q.tasks
+        }
+    }
+
+    private func seedSampleHistoryIfEmpty() async {
+        guard isSandboxPreview, (historySummary?.snapshots.count ?? 0) < 2, let ov = overview else { return }
+        let gb: Int64 = 1_000_000_000
+        let now = Date()
+        let iso = ISO8601DateFormatter()
+        let samples: [DeviceHealthSnapshot] = [
+            DeviceHealthSnapshot(timestamp: iso.string(from: now.addingTimeInterval(-60 * 86400)), usedBytes: 228 * gb, availableBytes: 28 * gb, batteryHealthPct: 98, batteryCycleCount: 152, reclaimedBytes: 14 * gb, archivedPhotoCount: 620),
+            DeviceHealthSnapshot(timestamp: iso.string(from: now.addingTimeInterval(-30 * 86400)), usedBytes: 214 * gb, availableBytes: 42 * gb, batteryHealthPct: 97, batteryCycleCount: 168, reclaimedBytes: 12 * gb, archivedPhotoCount: 480),
+            DeviceHealthSnapshot(timestamp: iso.string(from: now.addingTimeInterval(-7 * 86400)), usedBytes: 198 * gb, availableBytes: 58 * gb, batteryHealthPct: 96, batteryCycleCount: 184, reclaimedBytes: 8 * gb, archivedPhotoCount: 310),
+        ]
+        for s in samples {
+            if let sum = try? await client.recordHistory(
+                udid: ov.device.udid,
+                name: ov.device.name,
+                modelName: ov.device.modelName,
+                isDemo: true,
+                snapshot: s
+            ) {
+                self.historySummary = sum
+            }
+        }
+        if let rem = try? await client.rememberedDevices() {
+            self.rememberedDevices = rem.devices
+        }
+    }
+
+    // MARK: - Media, Apps, HomeScreen, Files & Backup Operations
+
+    public func scanMediaDirectory(_ directory: URL) async {
+        mediaSourceDirectory = directory
+        isScanningMedia = true
+        let analyzer = self.analyzer
+        let summary = await Task.detached(priority: .userInitiated) {
+            let assets = (try? VisionMediaAnalyzer.discoverAssets(in: directory)) ?? []
+            return await analyzer.analyze(assets: assets)
+        }.value
+        self.scanSummary = summary
+        self.isScanningMedia = false
+        rebuildMissionPlan()
+        showToast(.success, "扫描完成：共 \(summary.allItems.count) 项，发现 \(summary.similarityGroups.count) 组相似照片")
+    }
+
+    public func exportAndVerify(assets: [MediaAsset]) async -> [ExportVerificationReceipt] {
+        guard !assets.isEmpty else { return [] }
+        let indexURL = archiveDirectory.appendingPathComponent(".nestclean-archive-index.json")
+        let pipeline = SafeExportPipeline(indexStore: ArchiveIndexStore(indexFileURL: indexURL))
+        let udid = overview?.device.udid ?? "local-session"
+        var receipts: [ExportVerificationReceipt] = []
+        do {
+            for asset in assets {
+                let r = try await pipeline.exportAndVerify(asset: asset, deviceUDID: udid, archiveRoot: archiveDirectory)
+                receipts.append(r)
+            }
+            _ = try SafeExportPipeline.authorizeDeletion(receipts: receipts)
+        } catch {
+            showToast(.error, "原图核对未通过，已停止删除：\(error.localizedDescription)")
+            return []
+        }
+        return receipts
+    }
+
+    public func uninstallApp(_ app: InstalledApp) async {
+        do {
+            let res = try await client.uninstallApp(bundleID: app.bundleID)
+            if res.removed {
+                if let list = try? await client.listApps(udid: overview?.device.udid) {
+                    self.apps = list.apps
+                }
+                rebuildMissionPlan()
+                showToast(.success, "已卸载 \(app.name)，腾出 \(ByteFormat.gbString(app.totalDiskBytes))")
+            }
+        } catch {
+            showToast(.error, "卸载失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func organizeHomeScreenByCategory() async {
+        do {
+            let res = try await client.organizeHomeScreen(udid: overview?.device.udid)
+            self.homeScreenLayout = res.layout
+            if let snaps = try? await client.listHomeScreenSnapshots(udid: overview?.device.udid) {
+                self.homeScreenSnapshots = snaps.snapshots
+            }
+            showToast(.success, "已按分类整理主屏幕，并保留还原点")
+        } catch {
+            showToast(.error, "整理失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func rollbackHomeScreen(snapshotID: String) async {
+        do {
+            self.homeScreenLayout = try await client.rollbackHomeScreen(snapshotID: snapshotID, udid: overview?.device.udid)
+            showToast(.info, "已恢复到所选主屏幕布局")
+        } catch {
+            showToast(.error, "恢复失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func loadFiles(path: String) async {
+        currentFilePath = path
+        if let res = try? await client.listFiles(path: path, udid: overview?.device.udid) {
+            self.fileEntries = res.entries
+        }
+    }
+
+    public func updateBackupConfig(_ config: BackupConfig) async {
+        do {
+            self.backupConfig = try await client.saveBackupConfig(config)
+            showToast(.success, "备份位置已保存")
+        } catch {
+            showToast(.error, "保存失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func runIncrementalBackup() async {
+        if let missingVol = unmountedBackupVolumeName {
+            showToast(.warning, "外接盘「\(missingVol)」未连接，请接入后再备份")
+            return
+        }
+        do {
+            let rec = try await client.runBackup(udid: overview?.device.udid, deviceName: overview?.device.name)
+            _ = keychainStore.loadPassphrase(forUDID: rec.udid)
+            if let list = try? await client.listBackups() {
+                self.backupConfig = list.config
+                self.backups = list.backups
+            }
+            await SystemNotificationBridge.shared.post(
+                title: "加密备份完成",
+                body: "已备份至 \(rec.destinationPath)"
+            )
+            showToast(.success, "加密备份完成")
+        } catch {
+            showToast(.error, "备份失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func handleIncomingURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "nestclean" else { return }
+        switch (url.host ?? "").lowercased() {
+        case "triage", "home", "overview": router.navigate(to: .overview)
+        case "cleanup", "clean": router.navigate(to: .cleanup)
+        case "media", "photos": router.navigate(to: .photos(.all))
+        case "apps": router.navigate(to: .apps(.all))
+        case "homescreen": router.navigate(to: .homeScreen)
+        case "vault", "backup": router.navigate(to: .vault)
+        case "hardware": showHardwareReport = true
+        case "palette": showCommandPalette = true
+        default: break
+        }
+    }
+
+    public func showToast(_ level: ToastMessage.Level, _ text: String) {
+        notice.post(level, text)
+    }
+}

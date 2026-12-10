@@ -1,0 +1,19 @@
+# SwiftPM / Xcode build artifacts
+.build/
+.swiftpm/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+DerivedData/
+
+# Packaged app, daemon binary & release installers
+build/
+*.app/
+*.dmg
+
+# macOS Finder & temp files
+.DS_Store
+*.swp
+*.tmp
+
+# Local runtime state & caches
+.impeccable/
