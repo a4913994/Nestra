@@ -29,7 +29,8 @@ mkdir -p "$APP_BUNDLE/Contents/Resources"
 
 cp "$SWIFT_BIN" "$APP_BUNDLE/Contents/MacOS/NestClean"
 cp "$BUILD_DIR/nestclean-daemon" "$APP_BUNDLE/Contents/Helpers/nestclean-daemon"
-chmod +x "$APP_BUNDLE/Contents/MacOS/NestClean" "$APP_BUNDLE/Contents/Helpers/nestclean-daemon"
+cp "$BUILD_DIR/nestclean-daemon" "$BUILD_DIR/nestclean"
+chmod +x "$APP_BUNDLE/Contents/MacOS/NestClean" "$APP_BUNDLE/Contents/Helpers/nestclean-daemon" "$BUILD_DIR/nestclean"
 
 ICONSET_DIR="$BUILD_DIR/AppIcon.iconset"
 rm -rf "$ICONSET_DIR"

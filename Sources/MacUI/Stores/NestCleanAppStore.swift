@@ -502,29 +502,59 @@ public final class NestCleanAppStore {
         var remoteByLowerName: [String: String] = [:]
         var specs: [VerifiedPhotoMatchSpec] = []
 
+        transaction.stage = .awaitingDeleteConfirm
+        transaction.progress = 0.25
+        transaction.statusLine = "正在分析 \(remotePaths.count) 项元数据并匹配本机照片库…"
+        NestCleanLogger.log(event: "media.delete.direct.begin", message: "Direct delete requested for \(remotePaths.count) items", meta: ["channel": preferredDeleteChannel.rawValue])
+
+        defer {
+            if transaction.stage != .completed && transaction.stage != .failed {
+                transaction.stage = .idle
+            }
+        }
+
         for rp in remotePaths {
             let fname = (rp as NSString).lastPathComponent
             filenames.insert(fname)
             remoteByLowerName[fname.lowercased()] = rp
             let item = indexByPath[rp]
             let pkMeta = item.flatMap { photoKitMetadata(for: $0) }
-            // Read local cached thumbnail EXIF + pixel dimensions in <0.2ms for ~98% PhotoKit match accuracy!
-            let cachedEXIF = cachedThumbnailFileURL(udid: udid, remotePath: rp).map { MacPhotoLibraryBridge.extractEXIFMetadata(from: $0) }
-            let createdDate = pkMeta?.creationDate ?? cachedEXIF?.captureDate ?? item.flatMap { Self.sharedISOFormatter.date(from: $0.modifiedAt) }
+
+            var pxW = pkMeta?.pixelWidth
+            var pxH = pkMeta?.pixelHeight
+            var durSec: Double?
+            var createdDate = pkMeta?.creationDate ?? item.flatMap { Self.sharedISOFormatter.date(from: $0.modifiedAt) }
+
+            if let cachedURL = cachedThumbnailFileURL(udid: udid, remotePath: rp) {
+                if item?.kind == "video" {
+                    let vMeta = await MacPhotoLibraryBridge.extractVideoMetadata(from: cachedURL)
+                    pxW = pxW ?? vMeta.pixelWidth
+                    pxH = pxH ?? vMeta.pixelHeight
+                    durSec = vMeta.durationSeconds
+                } else {
+                    let cachedEXIF = MacPhotoLibraryBridge.extractEXIFMetadata(from: cachedURL)
+                    pxW = pxW ?? cachedEXIF.pixelWidth
+                    pxH = pxH ?? cachedEXIF.pixelHeight
+                    if pkMeta?.creationDate == nil, let cd = cachedEXIF.captureDate {
+                        createdDate = cd
+                    }
+                }
+            }
+
             specs.append(VerifiedPhotoMatchSpec(
                 remotePath: rp,
                 filename: fname,
                 byteSize: item?.byteSize ?? 0,
                 sha256: "",
                 createdAt: createdDate,
-                pixelWidth: pkMeta?.pixelWidth ?? cachedEXIF?.pixelWidth,
-                pixelHeight: pkMeta?.pixelHeight ?? cachedEXIF?.pixelHeight
+                pixelWidth: pxW,
+                pixelHeight: pxH,
+                durationSeconds: durSec
             ))
         }
 
-        transaction.stage = .awaitingDeleteConfirm
-        transaction.progress = 0.45
-        transaction.statusLine = "正在将 \(remotePaths.count) 项直接移入 30 天「最近删除」（不占 Mac 备份空间）…"
+        transaction.progress = 0.55
+        transaction.statusLine = "正在将 \(remotePaths.count) 项移入 30 天「最近删除」…"
 
         var actuallyDeletedRemotePaths = Set<String>()
         var outcome: SafeCameraDeleteOutcome
@@ -597,7 +627,14 @@ public final class NestCleanAppStore {
         transaction.stage = .completed
         transaction.progress = 1.0
         transaction.statusLine = outcome.message
+        NestCleanLogger.log(
+            level: toastLevel == .warning ? "warn" : "info",
+            event: "media.delete.direct.end",
+            message: outcome.message,
+            meta: ["requested": "\(outcome.requestedCount)", "deleted": "\(outcome.deletedCount)"]
+        )
         showToast(toastLevel, outcome.message)
+        scheduleAutoResetCompletedTransaction()
 
         if !actuallyDeletedRemotePaths.isEmpty {
             await refreshDeviceMediaIndex(forceRefresh: true)
@@ -2050,6 +2087,14 @@ public final class NestCleanAppStore {
             router.navigate(to: .photos(.duplicates))
         case "palette": showCommandPalette = true
         default: break
+        }
+    }
+
+    private func scheduleAutoResetCompletedTransaction() {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard let self, self.transaction.stage == .completed else { return }
+            self.transaction.stage = .idle
         }
     }
 

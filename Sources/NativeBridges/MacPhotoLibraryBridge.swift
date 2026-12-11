@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import ImageIO
 import Photos
@@ -95,6 +96,7 @@ public struct VerifiedPhotoMatchSpec: Codable, Sendable, Equatable, Identifiable
     public let createdAt: Date?
     public let pixelWidth: Int?
     public let pixelHeight: Int?
+    public let durationSeconds: Double?
 
     public init(
         remotePath: String,
@@ -103,7 +105,8 @@ public struct VerifiedPhotoMatchSpec: Codable, Sendable, Equatable, Identifiable
         sha256: String,
         createdAt: Date? = nil,
         pixelWidth: Int? = nil,
-        pixelHeight: Int? = nil
+        pixelHeight: Int? = nil,
+        durationSeconds: Double? = nil
     ) {
         self.remotePath = remotePath
         self.filename = filename
@@ -112,6 +115,7 @@ public struct VerifiedPhotoMatchSpec: Codable, Sendable, Equatable, Identifiable
         self.createdAt = createdAt
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
+        self.durationSeconds = durationSeconds
     }
 }
 
@@ -254,6 +258,28 @@ public enum MacPhotoLibraryBridge {
             latitude: lat,
             longitude: lon
         )
+    }
+
+    /// Fast AVURLAsset metadata reader for .MOV/.MP4 videos (real pixel dimensions + exact duration)
+    /// so renamed WeChat/Douyin videos match accurately in Mac iCloud Photos!
+    public static func extractVideoMetadata(from url: URL) async -> (pixelWidth: Int?, pixelHeight: Int?, durationSeconds: Double?) {
+        let asset = AVURLAsset(url: url)
+        var dur: Double?
+        if let cm = try? await asset.load(.duration), cm.isNumeric && !cm.isIndefinite {
+            let sec = CMTimeGetSeconds(cm)
+            if sec > 0 { dur = sec }
+        }
+        var width: Int?
+        var height: Int?
+        if let tracks = try? await asset.loadTracks(withMediaType: .video), let first = tracks.first {
+            if let natural = try? await first.load(.naturalSize),
+               let transform = try? await first.load(.preferredTransform) {
+                let rect = CGRect(origin: .zero, size: natural).applying(transform)
+                width = Int(abs(rect.width).rounded())
+                height = Int(abs(rect.height).rounded())
+            }
+        }
+        return (width, height, dur)
     }
 
     /// 3-tier anti-false-delete matcher (supports both photos and .MOV/.MP4 videos):
@@ -416,18 +442,26 @@ public enum MacPhotoLibraryBridge {
         }
 
         let byLowerFilename = Dictionary(grouping: validSpecs) { $0.filename.lowercased() }
+        let byExactByteSize = Dictionary(grouping: validSpecs.filter { $0.byteSize > 0 }) { $0.byteSize }
         let byPixelKey = Dictionary(grouping: validSpecs.filter { ($0.pixelWidth ?? 0) > 0 && ($0.pixelHeight ?? 0) > 0 }) { s in
             let a = min(s.pixelWidth ?? 0, s.pixelHeight ?? 0)
             let b = max(s.pixelWidth ?? 0, s.pixelHeight ?? 0)
             return "\(a)x\(b)"
         }
+        let videoExts: Set<String> = ["mov", "mp4", "m4v"]
+        let videoSpecs = validSpecs.filter { videoExts.contains(($0.filename as NSString).pathExtension.lowercased()) }
+
+        NestCleanLogger.log(
+            event: "photokit.delete.start",
+            message: "Matching \(validSpecs.count) items in Mac Photo Library (videos=\(videoSpecs.count))",
+            meta: ["require_sha": "\(requireArchiveSHA256)"]
+        )
 
         let matchedPairs: [(asset: PHAsset, filename: String)] = await Task.detached(priority: .userInitiated) {
             let fetchOpts = PHFetchOptions()
             fetchOpts.includeHiddenAssets = false
             let allAssets = PHAsset.fetchAssets(with: fetchOpts)
 
-            // First quick pass: count filename occurrences among candidate filenames so unique names (especially .MOV/.MP4 videos) match safely!
             var filenameCounts: [String: Int] = [:]
             var candidateAssets: [(asset: PHAsset, resources: [PHAssetResource], pxKey: String)] = []
 
@@ -437,10 +471,17 @@ public enum MacPhotoLibraryBridge {
                 let pxKey = "\(min(aw, ah))x\(max(aw, ah))"
                 let resources = PHAssetResource.assetResources(for: asset)
                 var interesting = byPixelKey[pxKey] != nil
+                if asset.mediaType == .video && !videoSpecs.isEmpty {
+                    // Always inspect video assets when deleting videos (handles renamed WeChat/Douyin MP4s!).
+                    interesting = true
+                }
                 for res in resources {
                     let lower = res.originalFilename.lowercased()
                     if byLowerFilename[lower] != nil {
                         filenameCounts[lower, default: 0] += 1
+                        interesting = true
+                    }
+                    if let sz = (res.value(forKey: "fileSize") as? NSNumber)?.int64Value, byExactByteSize[sz] != nil {
                         interesting = true
                     }
                 }
@@ -449,7 +490,6 @@ public enum MacPhotoLibraryBridge {
                 }
             }
 
-            let videoExts: Set<String> = ["mov", "mp4", "m4v"]
             var found: [(PHAsset, String)] = []
             var matchedRemoteIDs = Set<String>()
 
@@ -457,15 +497,22 @@ public enum MacPhotoLibraryBridge {
                 let asset = entry.asset
                 let aw = asset.pixelWidth
                 let ah = asset.pixelHeight
+                let assetIsVideo = (asset.mediaType == .video)
 
                 var candidateSpecs: [VerifiedPhotoMatchSpec] = []
                 for res in entry.resources {
                     if let byName = byLowerFilename[res.originalFilename.lowercased()] {
                         candidateSpecs.append(contentsOf: byName)
                     }
+                    if let sz = (res.value(forKey: "fileSize") as? NSNumber)?.int64Value, let bySz = byExactByteSize[sz] {
+                        candidateSpecs.append(contentsOf: bySz)
+                    }
                 }
                 if let byPx = byPixelKey[entry.pxKey] {
                     candidateSpecs.append(contentsOf: byPx)
+                }
+                if assetIsVideo && !videoSpecs.isEmpty {
+                    candidateSpecs.append(contentsOf: videoSpecs)
                 }
                 guard !candidateSpecs.isEmpty else { continue }
 
@@ -475,12 +522,30 @@ public enum MacPhotoLibraryBridge {
                     let isUniqueName = (filenameCounts[lower] ?? 0) == 1
                     let resSize = (res.value(forKey: "fileSize") as? NSNumber)?.int64Value
                     for spec in candidateSpecs where !matchedRemoteIDs.contains(spec.remotePath) {
-                        // Guard: never match a photo spec against a video asset or vice versa!
                         let specIsVideo = videoExts.contains((spec.filename as NSString).pathExtension.lowercased())
-                        let assetIsVideo = (asset.mediaType == .video)
                         if specIsVideo != assetIsVideo { continue }
 
-                        if matchesSpec(
+                        // Video-specific exact byte-size OR exact duration (±0.35s) + resolution match (handles renamed WeChat/Douyin videos!)
+                        var videoContentMatched = false
+                        if assetIsVideo {
+                            if let rSz = resSize, rSz > 0, spec.byteSize > 0, rSz == spec.byteSize {
+                                videoContentMatched = true
+                            } else if let sDur = spec.durationSeconds, sDur > 0, asset.duration > 0,
+                                      abs(asset.duration - sDur) <= 0.35 {
+                                if let sw = spec.pixelWidth, let sh = spec.pixelHeight, sw > 0, sh > 0 {
+                                    if (aw == sw && ah == sh) || (aw == sh && ah == sw) {
+                                        videoContentMatched = true
+                                    }
+                                } else if let rSz = resSize, rSz > 0, spec.byteSize > 0 {
+                                    let ratio = Double(min(rSz, spec.byteSize)) / Double(max(rSz, spec.byteSize))
+                                    if ratio >= 0.85 {
+                                        videoContentMatched = true
+                                    }
+                                }
+                            }
+                        }
+
+                        if videoContentMatched || matchesSpec(
                             resourceFilename: res.originalFilename,
                             resourceByteSize: resSize,
                             assetPixelWidth: aw,
@@ -505,6 +570,12 @@ public enum MacPhotoLibraryBridge {
 
         let matchedFilenames = Set(matchedPairs.map(\.filename))
         let unmatched = validSpecs.map(\.filename).filter { !matchedFilenames.contains($0) }
+        NestCleanLogger.log(
+            level: unmatched.isEmpty ? "info" : "warn",
+            event: "photokit.delete.matched",
+            message: "Matched \(matchedPairs.count)/\(validSpecs.count) items in Mac Photo Library",
+            meta: ["unmatched": unmatched.prefix(8).joined(separator: ",")]
+        )
 
         guard !matchedPairs.isEmpty else {
             return MacPhotoDeleteOutcome(
