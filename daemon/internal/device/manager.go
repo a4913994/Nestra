@@ -641,16 +641,21 @@ func (m *Manager) handleAppIcon(ctx context.Context, params json.RawMessage) (an
 }
 
 func (m *Manager) handleMediaIndex(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
-	var p OverviewParams
+	var p struct {
+		UDID         string `json:"udid,omitempty"`
+		ForceRefresh bool   `json:"force_refresh,omitempty"`
+	}
 	if len(params) > 0 {
 		_ = json.Unmarshal(params, &p)
 	}
 	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
-		m.mu.RLock()
-		cached, hasCache := m.mediaCache[dev.UDID]
-		m.mu.RUnlock()
-		if hasCache && time.Since(cached.fetchedAt) < 3*time.Minute {
-			return cached.index, nil
+		if !p.ForceRefresh {
+			m.mu.RLock()
+			cached, hasCache := m.mediaCache[dev.UDID]
+			m.mu.RUnlock()
+			if hasCache && time.Since(cached.fetchedAt) < 3*time.Minute {
+				return cached.index, nil
+			}
 		}
 		res, err := services.IndexDCIMMedia(ctx, m.mux, *dev)
 		if err != nil {

@@ -47,6 +47,16 @@ private struct AppIconParams: Encodable, Sendable {
     }
 }
 
+private struct MediaIndexParams: Encodable, Sendable {
+    let udid: String?
+    let forceRefresh: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case forceRefresh = "force_refresh"
+    }
+}
+
 private struct MediaThumbnailParams: Encodable, Sendable {
     let udid: String?
     let remotePath: String
@@ -240,10 +250,10 @@ public actor NestCleanClient {
         )
     }
 
-    public func indexDeviceMedia(udid: String? = nil) async throws -> DeviceMediaIndexResult {
+    public func indexDeviceMedia(udid: String? = nil, forceRefresh: Bool = false) async throws -> DeviceMediaIndexResult {
         try await connection.call(
             method: "media.index",
-            params: OverviewParams(udid: udid),
+            params: MediaIndexParams(udid: udid, forceRefresh: forceRefresh),
             timeoutSeconds: 30.0,
             as: DeviceMediaIndexResult.self
         )

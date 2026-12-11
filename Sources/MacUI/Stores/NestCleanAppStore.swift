@@ -160,6 +160,9 @@ public final class NestCleanAppStore {
     public private(set) var isRunningDeviceVisionTriage = false
     public private(set) var deviceVisionProgress: (done: Int, total: Int)?
     public private(set) var visionLocalToRemotePath: [String: String] = [:]
+    public private(set) var triagedMediaPaths: Set<String> = []
+    public private(set) var handledMediaPaths: Set<String> = []
+    public private(set) var lastMediaDeleteOutcome: SafeCameraDeleteOutcome?
     public var activeHomeScreenMode = "original"
 
     // MARK: - Dependencies
@@ -171,6 +174,7 @@ public final class NestCleanAppStore {
     private let imageCaptureBridge = ImageCaptureBridge()
     private var notificationTask: Task<Void, Never>?
     private var trustPollTask: Task<Void, Never>?
+    private var visionTriageTask: Task<Void, Never>?
     private var lifecycleObservers: [NSObjectProtocol] = []
 
     public init(
@@ -270,14 +274,16 @@ public final class NestCleanAppStore {
         }
     }
 
-    public func exportStagedMediaVerified(remotePaths: [String], releaseFromPhone: Bool) async {
-        guard !remotePaths.isEmpty else { return }
+    @discardableResult
+    public func exportStagedMediaVerified(remotePaths: [String], releaseFromPhone: Bool) async -> SafeCameraDeleteOutcome? {
+        guard !remotePaths.isEmpty else { return nil }
         if let missingVol = unmountedArchiveVolumeName {
             showToast(.warning, "外接盘「\(missingVol)」未连接，请先接入后再导出")
-            return
+            return nil
         }
+        lastMediaDeleteOutcome = nil
         transaction.stage = .exportingOriginals
-        transaction.progress = 0.25
+        transaction.progress = 0.22
         transaction.statusLine = "正在无损归档 \(remotePaths.count) 项原件至 \(archiveDirectory.lastPathComponent)…"
 
         do {
@@ -287,17 +293,22 @@ public final class NestCleanAppStore {
                 udid: overview?.device.udid
             )
             transaction.stage = .verifyingChecksums
-            transaction.progress = 0.72
+            transaction.progress = 0.65
             transaction.statusLine = "正在逐文件核对字节大小与 SHA-256 完整性…"
 
             // Verify every exported file exists on disk with exact byte count & non-empty SHA-256.
             var verifiedFilenames = Set<String>()
+            var verifiedRemotePaths = Set<String>()
+            var remoteByLowerName: [String: String] = [:]
             for receipt in res.exported {
                 let attrs = try? FileManager.default.attributesOfItem(atPath: receipt.localPath)
                 let sizeNum = attrs?[.size] as? NSNumber
                 let diskSize: Int64 = sizeNum?.int64Value ?? Int64(-1)
                 if diskSize == receipt.byteSize && !receipt.sha256.isEmpty {
-                    verifiedFilenames.insert((receipt.remotePath as NSString).lastPathComponent)
+                    let fname = (receipt.remotePath as NSString).lastPathComponent
+                    verifiedFilenames.insert(fname)
+                    verifiedRemotePaths.insert(receipt.remotePath)
+                    remoteByLowerName[fname.lowercased()] = receipt.remotePath
                 }
             }
 
@@ -305,32 +316,58 @@ public final class NestCleanAppStore {
                 transaction.stage = .failed
                 transaction.statusLine = "部分文件完整性核对未通过，已中止手机端删除"
                 showToast(.error, "原图校验未全部通过，已停止任何删除操作")
-                return
+                return nil
             }
 
+            var deleteOutcome: SafeCameraDeleteOutcome?
+            var actuallyDeletedRemotePaths = Set<String>()
             var finalSummary = "已无损归档并校验 \(res.exported.count) 项（\(ByteFormat.gbString(res.totalBytes))）"
+            var toastLevel: ToastMessage.Level = .success
+
             if releaseFromPhone {
                 transaction.stage = .awaitingDeleteConfirm
-                transaction.progress = 0.88
-                transaction.statusLine = "校验全部通过，正在通过系统相册接口安全释放原件…"
+                transaction.progress = 0.82
+                transaction.statusLine = "校验全部通过，正在同步手机相册目录并安全删除原件…"
                 let outcome = await imageCaptureBridge.deleteVerifiedMediaFiles(filenames: verifiedFilenames)
+                deleteOutcome = outcome
+                self.lastMediaDeleteOutcome = outcome
                 finalSummary = outcome.message
+                for delName in outcome.deletedFilenames {
+                    if let rp = remoteByLowerName[delName.lowercased()] {
+                        actuallyDeletedRemotePaths.insert(rp)
+                    }
+                }
+                if outcome.deletedCount == 0 {
+                    toastLevel = .warning
+                } else if outcome.deletedCount < verifiedFilenames.count {
+                    toastLevel = .warning
+                }
             }
+
+            // Closed-loop state reconciliation:
+            // 1) Mark all verified archived/deleted remotePaths as handled so Darkroom NEVER shows them again!
+            // 2) Prune scanSummary immediately (dropping emptied groups & handled clutter items).
+            // 3) Remove staged paths & force-refresh real /DCIM index + overview from device!
+            pruneHandledMedia(archivedOrHandled: verifiedRemotePaths, deletedFromPhone: actuallyDeletedRemotePaths)
+
+            let deletedBytes: Int64 = res.exported
+                .filter { actuallyDeletedRemotePaths.contains($0.remotePath) }
+                .reduce(0) { $0 + $1.byteSize }
 
             transaction.stage = .completed
             transaction.progress = 1.0
-            transaction.lastReclaimedBytes = res.totalBytes
+            transaction.lastReclaimedBytes = deletedBytes
             transaction.lastVerifiedCount = res.exported.count
             transaction.statusLine = finalSummary
-            showToast(.success, finalSummary)
+            showToast(toastLevel, finalSummary)
 
             if let ov = overview {
                 let snap = DeviceHealthSnapshot(
-                    usedBytes: ov.storage.usedBytes,
-                    availableBytes: ov.storage.availableBytes,
+                    usedBytes: max(0, ov.storage.usedBytes - deletedBytes),
+                    availableBytes: ov.storage.availableBytes + deletedBytes,
                     batteryHealthPct: ov.battery.healthPercent ?? 0,
                     batteryCycleCount: ov.battery.cycleCount ?? 0,
-                    reclaimedBytes: releaseFromPhone ? res.totalBytes : 0,
+                    reclaimedBytes: deletedBytes,
                     archivedPhotoCount: res.exported.count
                 )
                 if let updated = try? await client.recordHistory(
@@ -343,112 +380,275 @@ public final class NestCleanAppStore {
                     self.historySummary = updated
                 }
             }
+
+            // Force-refresh live /DCIM catalog (bypassing 3-min daemon cache) & storage overview.
+            if !actuallyDeletedRemotePaths.isEmpty {
+                await refreshDeviceMediaIndex(forceRefresh: true)
+                if let udid = overview?.device.udid, let freshOv = try? await client.deviceOverview(udid: udid) {
+                    self.overview = freshOv
+                }
+            }
+            return deleteOutcome
         } catch {
             transaction.stage = .failed
             transaction.statusLine = "归档中断：\(error.localizedDescription)"
             showToast(.error, "导出失败：\(error.localizedDescription)")
+            return nil
         }
     }
 
-    /// Two-phase smart photo triage across the ENTIRE real iPhone /DCIM catalog:
-    /// Phase A (0s USB): pre-filters all 765+ items to find time-adjacent burst clusters (<= 15s) & exact byte-size duplicate candidates.
-    /// Phase B: pulls those high-probability candidates + newest shots (up to 72 total) and runs local Apple Silicon Vision FeaturePrint + Blur + Screenshot analysis.
-    public func runDevicePhotoVisionTriage() async {
+    /// Immediately removes archived/deleted photos from Darkroom scanSummary, staging tray, and (if deleted) deviceMediaIndex.
+    public func pruneHandledMedia(archivedOrHandled: Set<String>, deletedFromPhone: Set<String>) {
+        guard !archivedOrHandled.isEmpty || !deletedFromPhone.isEmpty else { return }
+        let allHandled = archivedOrHandled.union(deletedFromPhone)
+        handledMediaPaths.formUnion(allHandled)
+        stagedMediaPaths.subtract(allHandled)
+
+        // 1. Prune scanSummary so reopening Darkroom immediately reflects remaining unhandled photos only!
+        if let current = scanSummary {
+            let isHandled: (AnalyzedMediaItem) -> Bool = { [weak self] item in
+                let rp = self?.remotePath(forLocalURL: item.asset.localURL) ?? item.asset.id
+                return allHandled.contains(rp) || allHandled.contains(item.asset.id)
+            }
+
+            let remainingItems = current.allItems.filter { !isHandled($0) }
+            var remainingGroups: [SimilarityGroup] = []
+            for group in current.similarityGroups {
+                let members = ([group.recommendedKeep] + group.candidatesToDelete).filter { !isHandled($0) }
+                if members.count >= 2 {
+                    let best = members[0]
+                    let rest = Array(members.dropFirst())
+                    remainingGroups.append(SimilarityGroup(
+                        id: group.id,
+                        recommendedKeep: best,
+                        candidatesToDelete: rest,
+                        minDistance: group.minDistance,
+                        evidence: group.evidence
+                    ))
+                }
+            }
+
+            var remainingBuckets: [CleanupBucket: [AnalyzedMediaItem]] = [:]
+            for (bucket, list) in current.bucketItems {
+                let kept = list.filter { !isHandled($0) }
+                if !kept.isEmpty {
+                    remainingBuckets[bucket] = kept
+                }
+            }
+
+            self.scanSummary = MediaScanSummary(
+                allItems: remainingItems,
+                similarityGroups: remainingGroups,
+                bucketItems: remainingBuckets,
+                placeGroups: current.placeGroups,
+                elapsedSeconds: current.elapsedSeconds
+            )
+        }
+
+        // 2. Optimistically prune actually-deleted items from deviceMediaIndex immediately before force-refresh lands.
+        if !deletedFromPhone.isEmpty, let idx = deviceMediaIndex {
+            let kept = idx.items.filter { !deletedFromPhone.contains($0.path) }
+            let photos = kept.filter { $0.kind == "photo" }
+            let videos = kept.filter { $0.kind == "video" }
+            let largeVideos = videos.filter(\.isLargeVideo)
+            self.deviceMediaIndex = DeviceMediaIndexResult(
+                udid: idx.udid,
+                items: kept,
+                totalBytes: kept.reduce(0) { $0 + $1.byteSize },
+                photoCount: photos.count,
+                photoBytes: photos.reduce(0) { $0 + $1.byteSize },
+                videoCount: videos.count,
+                videoBytes: videos.reduce(0) { $0 + $1.byteSize },
+                largeVideoCount: largeVideos.count,
+                largeVideoBytes: largeVideos.reduce(0) { $0 + $1.byteSize },
+                indexedAt: idx.indexedAt
+            )
+        }
+        rebuildMissionPlan()
+    }
+
+    public var untriagedPhotoCount: Int {
+        let photos = (deviceMediaIndex?.items ?? []).filter {
+            $0.kind == "photo" && $0.byteSize > 0 && $0.byteSize < 25_000_000 && !handledMediaPaths.contains($0.path)
+        }
+        return photos.filter { !triagedMediaPaths.contains($0.path) }.count
+    }
+
+    public func cancelDevicePhotoVisionTriage() {
+        visionTriageTask?.cancel()
+        visionTriageTask = nil
+        isRunningDeviceVisionTriage = false
+        deviceVisionProgress = nil
+        showToast(.info, "已停止继续扫描，已检出的批次结果已保留")
+    }
+
+    public func resetDevicePhotoVisionTriage() {
+        visionTriageTask?.cancel()
+        visionTriageTask = nil
+        triagedMediaPaths.removeAll()
+        scanSummary = nil
+        deviceVisionProgress = nil
+        showToast(.info, "已重置体检进度，可重新从全库扫描")
+    }
+
+    /// Multi-batch cursor-based smart photo triage across the ENTIRE real iPhone /DCIM catalog:
+    /// - Skips already-triaged and already-handled photos so every batch discovers NEW duplicates/bursts/blur!
+    /// - Incrementally merges new findings into `scanSummary` so users can review & clean multiple batches at once.
+    public func runDevicePhotoVisionTriage(batchSize: Int = 80, scanAllRemaining: Bool = false) async {
         guard !isRunningDeviceVisionTriage else { return }
         guard let udid = overview?.device.udid, let items = deviceMediaIndex?.items, !items.isEmpty else {
             showToast(.info, "暂无可体检的本机照片")
             return
         }
+
+        let eligiblePhotos = items.filter {
+            $0.kind == "photo"
+                && $0.byteSize > 0
+                && $0.byteSize < 25_000_000
+                && !handledMediaPaths.contains($0.path)
+                && !triagedMediaPaths.contains($0.path)
+        }
+        guard !eligiblePhotos.isEmpty else {
+            showToast(.info, "本机全部可体检照片都已扫描完毕，可在暗房查看结果或点击「重置体检记录」重扫")
+            return
+        }
+
         isRunningDeviceVisionTriage = true
-        defer {
-            isRunningDeviceVisionTriage = false
-            deviceVisionProgress = nil
-        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isRunningDeviceVisionTriage = false
+                self.deviceVisionProgress = nil
+                self.visionTriageTask = nil
+            }
 
-        let photos = items.filter { $0.kind == "photo" && $0.byteSize > 0 && $0.byteSize < 25_000_000 }
-        guard !photos.isEmpty else {
-            showToast(.info, "未找到符合条件的照片文件")
+            // Phase A: Full-remaining-library metadata pre-filter (burst timestamps <= 15s + exact byte-size duplicates).
+            let iso = ISO8601DateFormatter()
+            let parsed: [(item: DeviceMediaItem, date: Date?)] = eligiblePhotos.map { ($0, iso.date(from: $0.modifiedAt)) }
+            var prioritized: [DeviceMediaItem] = []
+            var seen = Set<String>()
+
+            let bySize = Dictionary(grouping: eligiblePhotos, by: \.byteSize)
+            for (_, group) in bySize where group.count >= 2 {
+                for item in group where seen.insert(item.path).inserted {
+                    prioritized.append(item)
+                }
+            }
+
+            let timeSorted = parsed.compactMap { p -> (DeviceMediaItem, Date)? in
+                guard let d = p.date else { return nil }
+                return (p.item, d)
+            }.sorted { $0.1 > $1.1 }
+
+            for i in 0..<max(0, timeSorted.count - 1) {
+                let gap = abs(timeSorted[i].1.timeIntervalSince(timeSorted[i + 1].1))
+                if gap <= 15.0 {
+                    if seen.insert(timeSorted[i].0.path).inserted { prioritized.append(timeSorted[i].0) }
+                    if seen.insert(timeSorted[i + 1].0.path).inserted { prioritized.append(timeSorted[i + 1].0) }
+                }
+            }
+
+            let targetLimit = scanAllRemaining ? eligiblePhotos.count : min(eligiblePhotos.count, max(24, batchSize))
+            for item in eligiblePhotos where prioritized.count < targetLimit {
+                if seen.insert(item.path).inserted {
+                    prioritized.append(item)
+                }
+            }
+            let batch = Array(prioritized.prefix(targetLimit))
+
+            var fetchedEntries: [(url: URL, remotePath: String, byteSize: Int64, date: Date)] = []
+            var localToRemote = self.visionLocalToRemotePath
+            self.deviceVisionProgress = (0, batch.count)
+
+            for (idx, item) in batch.enumerated() {
+                if Task.isCancelled { break }
+                if let res = try? await self.client.fetchMediaThumbnail(remotePath: item.path, udid: udid), !res.localPath.isEmpty {
+                    let url = URL(fileURLWithPath: res.localPath)
+                    localToRemote[url.path] = item.path
+                    fetchedEntries.append((url, item.path, item.byteSize, iso.date(from: item.modifiedAt) ?? Date()))
+                }
+                self.triagedMediaPaths.insert(item.path)
+                self.deviceVisionProgress = (idx + 1, batch.count)
+            }
+
+            guard !fetchedEntries.isEmpty else {
+                if !Task.isCancelled {
+                    self.showToast(.warning, "暂时未能拉取到用于体检的照片样本")
+                }
+                return
+            }
+
+            self.visionLocalToRemotePath = localToRemote
+            let analyzer = self.analyzer
+            let newSummary = await Task.detached(priority: .userInitiated) {
+                let assets = fetchedEntries.map { e -> MediaAsset in
+                    let ext = e.url.pathExtension.lowercased()
+                    let isPNG = ext == "png"
+                    return MediaAsset(
+                        id: e.remotePath,
+                        filename: (e.remotePath as NSString).lastPathComponent,
+                        localURL: e.url,
+                        kind: isPNG ? .screenshot : .photo,
+                        byteSize: e.byteSize,
+                        createdAt: e.date
+                    )
+                }
+                return await analyzer.analyze(assets: assets)
+            }.value
+
+            // Merge incrementally into existing scanSummary so multiple batches accumulate cleanly!
+            self.mergeScanSummary(newSummary)
+
+            let totalGroups = self.scanSummary?.similarityGroups.count ?? 0
+            let blurryCount = self.scanSummary?.bucketItems[.blurryPhotos]?.count ?? 0
+            let shotCount = self.scanSummary?.bucketItems[.oldScreenshots]?.count ?? 0
+            self.showToast(
+                .success,
+                "本批体检 \(fetchedEntries.count) 张完成（累计已检 \(self.triagedMediaPaths.count) 张）：共发现 \(totalGroups) 组相似连拍、\(blurryCount) 张模糊、\(shotCount) 张截屏"
+            )
+        }
+        visionTriageTask = task
+        await task.value
+    }
+
+    private func mergeScanSummary(_ incoming: MediaScanSummary) {
+        guard let existing = self.scanSummary else {
+            self.scanSummary = incoming
             return
         }
+        var seenItemIDs = Set(existing.allItems.map(\.id))
+        var mergedItems = existing.allItems
+        for item in incoming.allItems where seenItemIDs.insert(item.id).inserted {
+            mergedItems.append(item)
+        }
 
-        // Phase A: Full-library metadata pre-filter (burst timestamps <= 15s + exact byte-size duplicates).
-        let iso = ISO8601DateFormatter()
-        let parsed: [(item: DeviceMediaItem, date: Date?)] = photos.map { ($0, iso.date(from: $0.modifiedAt)) }
-        var prioritized: [DeviceMediaItem] = []
-        var seen = Set<String>()
-
-        // 1. Exact byte-size duplicate candidates across the entire library.
-        let bySize = Dictionary(grouping: photos, by: \.byteSize)
-        for (_, group) in bySize where group.count >= 2 {
-            for item in group where seen.insert(item.path).inserted {
-                prioritized.append(item)
+        var seenGroupMemberSets = Set(existing.similarityGroups.map { g in
+            Set(([g.recommendedKeep] + g.candidatesToDelete).map(\.id))
+        })
+        var mergedGroups = existing.similarityGroups
+        for g in incoming.similarityGroups {
+            let memberSet = Set(([g.recommendedKeep] + g.candidatesToDelete).map(\.id))
+            if seenGroupMemberSets.insert(memberSet).inserted {
+                mergedGroups.append(g)
             }
         }
 
-        // 2. Time-adjacent burst clusters (<= 15s apart) across the entire library.
-        let timeSorted = parsed.compactMap { p -> (DeviceMediaItem, Date)? in
-            guard let d = p.date else { return nil }
-            return (p.item, d)
-        }.sorted { $0.1 > $1.1 }
-
-        for i in 0..<max(0, timeSorted.count - 1) {
-            let gap = abs(timeSorted[i].1.timeIntervalSince(timeSorted[i + 1].1))
-            if gap <= 15.0 {
-                if seen.insert(timeSorted[i].0.path).inserted { prioritized.append(timeSorted[i].0) }
-                if seen.insert(timeSorted[i + 1].0.path).inserted { prioritized.append(timeSorted[i + 1].0) }
+        var mergedBuckets = existing.bucketItems
+        for (bucket, list) in incoming.bucketItems {
+            var existingList = mergedBuckets[bucket] ?? []
+            var seenB = Set(existingList.map(\.id))
+            for item in list where seenB.insert(item.id).inserted {
+                existingList.append(item)
             }
+            mergedBuckets[bucket] = existingList
         }
 
-        // 3. Top up with newest photos up to 72 total so recent shots & screenshots are always included.
-        for item in photos where prioritized.count < 72 {
-            if seen.insert(item.path).inserted {
-                prioritized.append(item)
-            }
-        }
-        let batch = Array(prioritized.prefix(72))
-
-        var fetchedEntries: [(url: URL, remotePath: String, byteSize: Int64, date: Date)] = []
-        var localToRemote: [String: String] = [:]
-        deviceVisionProgress = (0, batch.count)
-
-        for (idx, item) in batch.enumerated() {
-            if let res = try? await client.fetchMediaThumbnail(remotePath: item.path, udid: udid), !res.localPath.isEmpty {
-                let url = URL(fileURLWithPath: res.localPath)
-                localToRemote[url.path] = item.path
-                fetchedEntries.append((url, item.path, item.byteSize, iso.date(from: item.modifiedAt) ?? Date()))
-            }
-            deviceVisionProgress = (idx + 1, batch.count)
-        }
-
-        guard !fetchedEntries.isEmpty else {
-            showToast(.warning, "暂时未能拉取到用于体检的照片样本")
-            return
-        }
-
-        self.visionLocalToRemotePath = localToRemote
-        let analyzer = self.analyzer
-        let summary = await Task.detached(priority: .userInitiated) {
-            let assets = fetchedEntries.map { e -> MediaAsset in
-                let ext = e.url.pathExtension.lowercased()
-                let isPNG = ext == "png"
-                return MediaAsset(
-                    id: e.remotePath,
-                    filename: (e.remotePath as NSString).lastPathComponent,
-                    localURL: e.url,
-                    kind: isPNG ? .screenshot : .photo,
-                    byteSize: e.byteSize,
-                    createdAt: e.date
-                )
-            }
-            return await analyzer.analyze(assets: assets)
-        }.value
-
-        self.scanSummary = summary
-        let blurryCount = summary.bucketItems[.blurryPhotos]?.count ?? 0
-        let shotCount = summary.bucketItems[.oldScreenshots]?.count ?? 0
-        showToast(
-            .success,
-            "全库预筛 + 视觉体检完成（重点分析 \(summary.allItems.count) 张）：发现 \(summary.similarityGroups.count) 组相似连拍、\(blurryCount) 张模糊、\(shotCount) 张截屏"
+        self.scanSummary = MediaScanSummary(
+            allItems: mergedItems,
+            similarityGroups: mergedGroups,
+            bucketItems: mergedBuckets,
+            placeGroups: existing.placeGroups + incoming.placeGroups,
+            elapsedSeconds: existing.elapsedSeconds + incoming.elapsedSeconds
         )
     }
 
@@ -749,11 +949,11 @@ public final class NestCleanAppStore {
         }
     }
 
-    public func refreshDeviceMediaIndex() async {
+    public func refreshDeviceMediaIndex(forceRefresh: Bool = false) async {
         guard let udid = overview?.device.udid else { return }
         isIndexingDeviceMedia = true
         defer { isIndexingDeviceMedia = false }
-        if let idx = try? await client.indexDeviceMedia(udid: udid) {
+        if let idx = try? await client.indexDeviceMedia(udid: udid, forceRefresh: forceRefresh) {
             self.deviceMediaIndex = idx
             rebuildMissionPlan()
         }

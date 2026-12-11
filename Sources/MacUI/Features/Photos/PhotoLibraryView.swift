@@ -79,25 +79,55 @@ public struct PhotoLibraryView: View {
                         .disabled(isExporting)
                     }
 
-                    Button {
-                        Task { await store.runDevicePhotoVisionTriage() }
-                    } label: {
-                        HStack(spacing: 5) {
-                            if store.isRunningDeviceVisionTriage {
+                    if store.isRunningDeviceVisionTriage {
+                        Button {
+                            store.cancelDevicePhotoVisionTriage()
+                        } label: {
+                            HStack(spacing: 5) {
                                 ProgressView().controlSize(.mini)
-                            } else {
-                                Image(systemName: "sparkles").font(.system(size: 11))
-                            }
-                            if let prog = store.deviceVisionProgress {
-                                Text("体检 \(prog.done)/\(prog.total)…")
-                                    .monospacedDigit()
-                            } else {
-                                Text(store.isRunningDeviceVisionTriage ? "体检中…" : "智能体检")
+                                if let prog = store.deviceVisionProgress {
+                                    Text("体检 \(prog.done)/\(prog.total) · 停止")
+                                        .monospacedDigit()
+                                } else {
+                                    Text("体检中 · 停止")
+                                }
                             }
                         }
+                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                    } else {
+                        Menu {
+                            Button("体检下一批（+80 张，剩余 \(store.untriagedPhotoCount) 张）") {
+                                Task { await store.runDevicePhotoVisionTriage(batchSize: 80, scanAllRemaining: false) }
+                            }
+                            .disabled(store.untriagedPhotoCount == 0)
+
+                            Button("扫描全部剩余照片（\(store.untriagedPhotoCount) 张）") {
+                                Task { await store.runDevicePhotoVisionTriage(scanAllRemaining: true) }
+                            }
+                            .disabled(store.untriagedPhotoCount == 0)
+
+                            if !store.triagedMediaPaths.isEmpty {
+                                Divider()
+                                Button("重置体检进度（重新全库扫描）") {
+                                    store.resetDevicePhotoVisionTriage()
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "sparkles").font(.system(size: 11))
+                                Text(store.triagedMediaPaths.isEmpty ? "智能体检" : "继续体检（已检 \(store.triagedMediaPaths.count)）")
+                                    .monospacedDigit()
+                                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                            }
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5.5)
+                        .background(NestColors.elevatedSurface(for: scheme), in: Capsule())
+                        .overlay(Capsule().strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.75))
+                        .fixedSize()
                     }
-                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                    .disabled(store.isRunningDeviceVisionTriage)
 
                     Button("暗房对比") {
                         store.showCinemaReview = true
@@ -105,7 +135,7 @@ public struct PhotoLibraryView: View {
                     .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
 
                     Button("刷新") {
-                        Task { await store.refreshDeviceMediaIndex() }
+                        Task { await store.refreshDeviceMediaIndex(forceRefresh: true) }
                     }
                     .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                 }

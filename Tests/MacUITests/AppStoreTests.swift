@@ -119,6 +119,13 @@ final class AppStoreTests: XCTestCase {
         store.toggleStagedMedia("/DCIM/104APPLE/IMG_0001.HEIC")
         XCTAssertTrue(store.stagedMediaPaths.contains("/DCIM/104APPLE/IMG_0001.HEIC"))
 
+        store.pruneHandledMedia(
+            archivedOrHandled: ["/DCIM/104APPLE/IMG_0001.HEIC"],
+            deletedFromPhone: ["/DCIM/104APPLE/IMG_0001.HEIC"]
+        )
+        XCTAssertTrue(store.handledMediaPaths.contains("/DCIM/104APPLE/IMG_0001.HEIC"))
+        XCTAssertFalse(store.stagedMediaPaths.contains("/DCIM/104APPLE/IMG_0001.HEIC"))
+
         store.clearStagingTray()
         XCTAssertTrue(store.stagedBundleIDs.isEmpty)
         XCTAssertTrue(store.stagedMediaPaths.isEmpty)

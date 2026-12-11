@@ -245,6 +245,30 @@ public struct DeviceMediaIndexResult: Codable, Sendable, Equatable {
         case largeVideoBytes = "large_video_bytes"
         case indexedAt = "indexed_at"
     }
+
+    public init(
+        udid: String,
+        items: [DeviceMediaItem],
+        totalBytes: Int64,
+        photoCount: Int,
+        photoBytes: Int64,
+        videoCount: Int,
+        videoBytes: Int64,
+        largeVideoCount: Int,
+        largeVideoBytes: Int64,
+        indexedAt: String
+    ) {
+        self.udid = udid
+        self.items = items
+        self.totalBytes = totalBytes
+        self.photoCount = photoCount
+        self.photoBytes = photoBytes
+        self.videoCount = videoCount
+        self.videoBytes = videoBytes
+        self.largeVideoCount = largeVideoCount
+        self.largeVideoBytes = largeVideoBytes
+        self.indexedAt = indexedAt
+    }
 }
 
 public struct MediaThumbnailResult: Codable, Sendable, Equatable {
