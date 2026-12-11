@@ -117,14 +117,22 @@ public struct NestCleanRootView: View {
                 )
             }
 
-            // Scheme 1 + Scheme 2 iCloud Photo Deletion Bridge Modal
+            // Scheme 1 + Scheme 2 iCloud Photo Deletion Bridge Modal (critically damped spring + scale(0.96))
             if store.showPhotoDeleteHandoffModal {
                 Color.black.opacity(resolvedScheme == .dark ? 0.48 : 0.22)
                     .ignoresSafeArea()
-                    .onTapGesture { store.showPhotoDeleteHandoffModal = false }
+                    .transition(.opacity)
+                    .onTapGesture {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 1.0)) {
+                            store.showPhotoDeleteHandoffModal = false
+                        }
+                    }
                 PhotoDeleteHandoffModalView(store: store) {
-                    store.showPhotoDeleteHandoffModal = false
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 1.0)) {
+                        store.showPhotoDeleteHandoffModal = false
+                    }
                 }
+                .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
 
             // Instant 0ms ⌘K Command Palette

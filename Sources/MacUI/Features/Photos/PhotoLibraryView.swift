@@ -486,17 +486,19 @@ public struct PhotoLibraryView: View {
 
                             if let pill = compactChannelPill {
                                 Button {
-                                    if pill.needsSetup && MacPhotoLibraryBridge.authorizationState() == .notDetermined {
-                                        Task { await store.requestMacPhotoLibraryAccessForDeletion() }
-                                    } else {
+                                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 1.0)) {
                                         store.showPhotoDeleteHandoffModal = true
                                     }
                                 } label: {
                                     HStack(spacing: 5) {
-                                        Circle()
-                                            .fill(pill.dotColor)
-                                            .frame(width: 6, height: 6)
-                                        Text(pill.label)
+                                        if store.isLoadingFullPhotoLibrary {
+                                            ProgressView().controlSize(.mini)
+                                        } else {
+                                            Circle()
+                                                .fill(pill.dotColor)
+                                                .frame(width: 6, height: 6)
+                                        }
+                                        Text(store.isLoadingFullPhotoLibrary ? "同步图库…" : pill.label)
                                             .font(NestFont.caption)
                                             .foregroundStyle(pill.needsSetup ? NestColors.textPrimary : NestColors.textSecondary)
                                     }
@@ -981,29 +983,16 @@ public struct PhotoLibraryView: View {
                 .font(NestFont.caption)
                 .monospacedDigit()
                 .foregroundStyle(NestColors.textTertiary)
-            if store.fullPhotoLibraryItems.isEmpty && store.overview?.device.isDemo == false {
-                Text("·")
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textTertiary.opacity(0.6))
-                Button("授权照片库加载全部 iCloud 照片") {
-                    Task { await store.requestMacPhotoLibraryAccessForDeletion() }
-                }
-                .buttonStyle(.plain)
+            Text("·")
                 .font(NestFont.caption)
-                .underline()
-                .foregroundStyle(NestColors.persimmon)
-            } else {
-                Text("·")
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textTertiary.opacity(0.6))
-                Button("查看本机归档目录") {
-                    NSWorkspace.shared.open(store.archiveDirectory)
-                }
-                .buttonStyle(.plain)
-                .font(NestFont.caption)
-                .underline()
-                .foregroundStyle(NestColors.textSecondary)
+                .foregroundStyle(NestColors.textTertiary.opacity(0.6))
+            Button("查看本机归档目录") {
+                NSWorkspace.shared.open(store.archiveDirectory)
             }
+            .buttonStyle(.plain)
+            .font(NestFont.caption)
+            .underline()
+            .foregroundStyle(NestColors.textSecondary)
             Spacer()
         }
         .padding(.top, 24)
@@ -1166,11 +1155,9 @@ public struct PhotoLibraryView: View {
             return ("USB 直删就绪", NestColors.celadon, false, "支持归档核对后通过 USB 直接删除手机原件")
         case .iCloudMacPhotoKitReady:
             return ("iCloud 同步删", NestColors.celadon, false, "已授权本机照片库，删除将自动同步移入 30 天「最近删除」")
-        case .iCloudNeedsSetup, .unavailable:
+        case .iCloudNeedsSetup, .unavailable, .deviceLocked:
             guard store.overview?.device.isDemo == false else { return nil }
-            return ("授权照片库", NestColors.amber, true, "手机开启了 iCloud 照片；点击一键授权本机照片库，解锁同步删除、真实多年时间轴与极速缩略图")
-        case .deviceLocked:
-            return ("解锁以检测", NestColors.amber, true, "iPhone 处于锁屏状态，请解锁屏幕或点击授权本机照片库")
+            return ("连接照片库", NestColors.amber, true, "连接本机「照片」图库，加载全部 iCloud 照片并支持安全移入「最近删除」")
         case .checking:
             return nil
         }
@@ -1329,6 +1316,11 @@ private final class SyncThumbnailMemoryStore: @unchecked Sendable {
     private init() {
         images.countLimit = 450
         durations.countLimit = 450
+        NotificationCenter.default.addObserver(forName: .nestCleanPrewarmedThumbnail, object: nil, queue: nil) { [weak self] note in
+            guard let path = note.userInfo?["path"] as? String,
+                  let img = note.userInfo?["image"] as? NSImage else { return }
+            self?.set(key: "pk::\(path)", result: MediaPreviewResult(image: img, durationSeconds: nil))
+        }
     }
 
     func get(key: String) -> MediaPreviewResult? {
@@ -1361,7 +1353,7 @@ private actor DeviceMediaThumbnailLoader {
         photoKitLocalID: String?,
         client: NestCleanClient
     ) async -> MediaPreviewResult? {
-        let key = "\(udid ?? "demo")::\(item.path)"
+        let key = MacPhotoLibraryBridge.localIdentifier(fromPath: item.path) != nil ? "pk::\(item.path)" : "\(udid ?? "demo")::\(item.path)"
         if let hit = SyncThumbnailMemoryStore.shared.get(key: key) {
             return hit
         }
@@ -1467,7 +1459,7 @@ public struct DeviceMediaThumbnailView: View {
         self.photoKitLocalID = photoKitLocalID
         self.client = client
         self.height = height
-        let key = "\(udid ?? "demo")::\(item.path)"
+        let key = MacPhotoLibraryBridge.localIdentifier(fromPath: item.path) != nil ? "pk::\(item.path)" : "\(udid ?? "demo")::\(item.path)"
         if let hit = SyncThumbnailMemoryStore.shared.get(key: key) {
             _image = State(initialValue: hit.image)
             _durationSeconds = State(initialValue: hit.durationSeconds ?? knownDuration)

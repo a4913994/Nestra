@@ -6,6 +6,10 @@ import MediaEngine
 import NativeBridges
 import Observation
 
+public extension Notification.Name {
+    static let nestCleanPrewarmedThumbnail = Notification.Name("com.nestclean.prewarmedThumbnail")
+}
+
 public enum PhotoSelectionHelper {
     /// Pure helper for macOS-native `Shift + Click` contiguous range selection across an ordered list of paths.
     public static func rangeSelection(orderedPaths: [String], anchor: String?, target: String) -> Set<String> {
@@ -435,6 +439,30 @@ public final class NestCleanAppStore {
 
         // 1. Load complete iCloud/Mac Photo Library catalog in <80ms (lightweight PHAsset properties only!).
         let catalog = await MacPhotoLibraryBridge.loadFullPhotoLibraryCatalog()
+
+        // 2. Pre-warm first 12 thumbnails BEFORE swapping gallery items so first screen reveals crisp real photos
+        //    instead of flashing 12 empty gray placeholders!
+        let first12 = Array(catalog.items.prefix(12))
+        await withTaskGroup(of: (String, NSImage?).self) { group in
+            for it in first12 {
+                if let pkID = MacPhotoLibraryBridge.localIdentifier(fromPath: it.path) {
+                    group.addTask {
+                        let img = await MacPhotoLibraryBridge.requestFastLocalThumbnail(localIdentifier: pkID, maxPixelSize: 380, allowNetwork: false)
+                        return (it.path, img)
+                    }
+                }
+            }
+            for await (path, img) in group {
+                if let img {
+                    NotificationCenter.default.post(
+                        name: .nestCleanPrewarmedThumbnail,
+                        object: nil,
+                        userInfo: ["path": path, "image": img]
+                    )
+                }
+            }
+        }
+
         self.fullPhotoLibraryItems = catalog.items
         self.photoKitMetadataByPath = catalog.metadataByPath
         self.photoKitDurationsByPath = catalog.durationsByPath
@@ -2315,6 +2343,9 @@ public final class NestCleanAppStore {
             router.navigate(to: .photos(.videosOnly))
         case "duplicates", "cinema":
             router.navigate(to: .photos(.duplicates))
+        case "photoconnect":
+            router.navigate(to: .photos(.all))
+            showPhotoDeleteHandoffModal = true
         case "palette": showCommandPalette = true
         default: break
         }
