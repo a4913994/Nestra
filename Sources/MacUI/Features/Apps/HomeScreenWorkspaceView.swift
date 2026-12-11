@@ -39,14 +39,33 @@ public struct HomeScreenWorkspaceView: View {
                     if let layout = store.homeScreenLayout {
                         summaryMetricsBar(layout)
 
-                        // Horizontal Multi-Page Visual iPhone Page Carousel
-                        ScrollView(.horizontal, showsIndicators: true) {
-                            HStack(alignment: .top, spacing: 18) {
-                                ForEach(Array(layout.pages.enumerated()), id: \.offset) { pageIdx, nodes in
-                                    miniPhonePageCard(pageIndex: pageIdx, nodes: nodes)
+                        // Horizontal Multi-Page Visual iPhone Page Carousel (auto-scrolls to highlighted app!)
+                        ScrollViewReader { proxy in
+                            ScrollView(.horizontal, showsIndicators: true) {
+                                HStack(alignment: .top, spacing: 18) {
+                                    ForEach(Array(layout.pages.enumerated()), id: \.offset) { pageIdx, nodes in
+                                        miniPhonePageCard(pageIndex: pageIdx, nodes: nodes)
+                                            .id("hs-page-\(pageIdx)")
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                            }
+                            .onAppear {
+                                if let target = store.highlightedHomeScreenBundleID,
+                                   let pageIdx = store.homeScreenPageIndex(for: target) {
+                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
+                                        proxy.scrollTo("hs-page-\(pageIdx)", anchor: .center)
+                                    }
                                 }
                             }
-                            .padding(.vertical, 4)
+                            .onChange(of: store.highlightedHomeScreenBundleID) { _, newVal in
+                                if let target = newVal,
+                                   let pageIdx = store.homeScreenPageIndex(for: target) {
+                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
+                                        proxy.scrollTo("hs-page-\(pageIdx)", anchor: .center)
+                                    }
+                                }
+                            }
                         }
 
                         // Dedicated Persistent Dock Preview Bar
@@ -261,7 +280,8 @@ public struct HomeScreenWorkspaceView: View {
     }
 
     private func appIconTile(_ item: HomeScreenNode) -> some View {
-        VStack(spacing: 4) {
+        let isHighlighted = item.bundleID != nil && item.bundleID == store.highlightedHomeScreenBundleID
+        return VStack(spacing: 4) {
             if let bid = item.bundleID {
                 DeviceAppIconView(
                     bundleID: bid,
@@ -270,20 +290,30 @@ public struct HomeScreenWorkspaceView: View {
                     client: store.client,
                     size: 40
                 )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(NestColors.persimmon, lineWidth: isHighlighted ? 2.5 : 0)
+                        .padding(-2)
+                )
+                .shadow(color: isHighlighted ? NestColors.persimmon.opacity(0.65) : .clear, radius: 8)
+                .scaleEffect(!reduceMotion && isHighlighted ? 1.12 : 1.0)
+                .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.72), value: isHighlighted)
             } else {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(NestColors.elevatedSurface(for: scheme))
                     .frame(width: 40, height: 40)
             }
             Text(item.displayName)
-                .font(.system(size: 10))
-                .foregroundStyle(NestColors.textSecondary)
+                .font(.system(size: 10, weight: isHighlighted ? .semibold : .regular))
+                .foregroundStyle(isHighlighted ? NestColors.persimmon : NestColors.textSecondary)
                 .lineLimit(1)
         }
     }
 
     private func folderTile(_ folder: HomeScreenNode) -> some View {
         let children = Array((folder.children ?? []).prefix(4))
+        let containsHighlighted = store.highlightedHomeScreenBundleID != nil &&
+            (folder.children?.contains(where: { $0.bundleID == store.highlightedHomeScreenBundleID }) == true)
         return VStack(spacing: 4) {
             LazyVGrid(columns: [GridItem(.fixed(15), spacing: 3), GridItem(.fixed(15), spacing: 3)], spacing: 3) {
                 ForEach(Array(children.enumerated()), id: \.offset) { _, ch in
@@ -306,12 +336,15 @@ public struct HomeScreenWorkspaceView: View {
             .background(NestColors.elevatedSurface(for: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.6)
+                    .strokeBorder(containsHighlighted ? NestColors.persimmon : NestColors.hairline(for: scheme), lineWidth: containsHighlighted ? 2.2 : 0.6)
             )
+            .shadow(color: containsHighlighted ? NestColors.persimmon.opacity(0.55) : .clear, radius: 8)
+            .scaleEffect(!reduceMotion && containsHighlighted ? 1.10 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.72), value: containsHighlighted)
 
             Text("\(folder.displayName)(\(folder.children?.count ?? 0))")
-                .font(.system(size: 9.5))
-                .foregroundStyle(NestColors.textSecondary)
+                .font(.system(size: 9.5, weight: containsHighlighted ? .semibold : .regular))
+                .foregroundStyle(containsHighlighted ? NestColors.persimmon : NestColors.textSecondary)
                 .lineLimit(1)
         }
     }

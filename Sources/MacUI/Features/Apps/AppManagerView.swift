@@ -1,17 +1,24 @@
 import AppKit
+import CloudClient
 import DesignTokens
 import DeviceModels
 import SwiftUI
 
-/// Flagship Master-Detail App Manager (aligned with Photos' 40pt/28pt Liquid Glass & spring-gliding design system):
-/// - Top bar: spring-gliding filter pills (全部 · 大户 · 缓存偏重 · 可管文档) + Category + Sort + Search + Refresh
-/// - Compact Binary vs Documents & Data proportional breakdown ribbon
-/// - Master-Detail Split: Left crisp scannable app list (click row inspects; click checkbox or Space stages for batch uninstall!) + Right 340pt AppDetailInspectorView
-/// - Unified Bottom 44pt Liquid Glass Batch Uninstall Floating Bar with full confirmation list
+/// Flagship Master-Detail App Manager strictly adhering to Duoasa/Liquid-Glass-Design-Spec & Apple Design:
+/// - Compact 2-row Liquid Glass header (reclaiming ~36pt vertical canvas):
+///   Row 1: Title + inline Binary vs Data proportional micro-bar + grouped Liquid Glass controls (`NestGlassGroup`)
+///   Row 2: Spring-gliding filter pills + Select-All + Liquid Glass Category & Sort menus
+/// - Master-Detail Split:
+///   Left: Scannable app list with 2-segment Binary (`systemSlate`) vs Data (`sand`) micro-bars,
+///         inset rounded `10pt` selection + `2.5pt` Persimmon indicator, idle-receded checkboxes,
+///         `NestGlassMicroBadge` high-signal tags, `ScrollViewReader` ↑/↓ keyboard tracking, `Shift+Click` range selection
+///   Right: `360pt` `AppDetailInspectorView` (single-layer `14pt` `NestInsetCard`, soft scroll edge fade, no glass-on-glass)
+/// - Unified `44pt` Liquid Glass Batch Uninstall Bar (`separatesTint` dark split-composition + `NestGlassGroup`)
 public struct AppManagerView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var appFilterNS
+    @FocusState private var isSearchFocused: Bool
     let store: NestCleanAppStore
     let initialFilter: AppRouteFilter
 
@@ -36,6 +43,7 @@ public struct AppManagerView: View {
     @State private var query = ""
     @State private var showSearch = false
     @State private var hoveredID: String?
+    @State private var lastAnchorBundleID: String?
     @State private var showConfirmBatchUninstall = false
     @State private var pendingSingleUninstallApp: InstalledApp?
     @State private var isUninstalling = false
@@ -113,57 +121,70 @@ public struct AppManagerView: View {
         stagedAppsList.reduce(0) { $0 + $1.totalDiskBytes }
     }
 
+    private var isAllFilteredSelected: Bool {
+        !filteredApps.isEmpty && filteredApps.allSatisfy { store.stagedBundleIDs.contains($0.bundleID) }
+    }
+
     public var body: some View {
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                topToolbarAndRibbon
+                compactTwoRowHeader
                 NestHairlineDivider()
 
                 // Master-Detail Split View
                 HStack(spacing: 0) {
-                    // Left: Clean Scannable App List
+                    // Left: Scannable App List with ScrollViewReader keyboard sync
                     if filteredApps.isEmpty {
-                        VStack(spacing: 10) {
-                            Image(systemName: "square.stack.3d.up")
-                                .font(.system(size: 28, weight: .light))
-                                .foregroundStyle(NestColors.textTertiary)
-                            Text("当前筛选下没有匹配的应用")
-                                .font(NestFont.rowTitle)
-                                .foregroundStyle(NestColors.textPrimary)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        emptyFilterView
                     } else {
-                        ScrollView {
-                            LazyVStack(spacing: 0) {
-                                ForEach(filteredApps) { app in
-                                    appRow(app)
-                                    NestHairlineDivider()
-                                        .padding(.leading, 40)
-                                        .padding(.trailing, 20)
+                        ScrollViewReader { scrollProxy in
+                            ScrollView {
+                                LazyVStack(spacing: 2) {
+                                    ForEach(filteredApps) { app in
+                                        appRow(app)
+                                            .id(app.bundleID)
+                                    }
+                                }
+                                .padding(.horizontal, 28)
+                                .padding(.top, 8)
+                                .padding(.bottom, 96)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .onChange(of: store.selectedAppBundleID) { _, newID in
+                                guard let id = newID else { return }
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                    scrollProxy.scrollTo(id, anchor: .center)
                                 }
                             }
-                            .padding(.bottom, 88)
                         }
-                        .frame(maxWidth: .infinity)
                     }
 
-                    // Right: 340pt Deep App Inspector
+                    // Right: 360pt Liquid-Glass-Spec Inset Inspector
                     if let current = inspectedApp {
                         NestHairlineDivider(vertical: true)
                         AppDetailInspectorView(app: current, store: store) { target in
                             pendingSingleUninstallApp = target
                         }
-                        .frame(width: 348)
+                        .frame(width: 360)
                     }
                 }
             }
 
-            // Unified Bottom 44pt Liquid Glass Batch Uninstall Bar
+            // Unified Bottom 44pt Liquid Glass Batch Uninstall Bar (`separatesTint` + `GlassEffectContainer`)
             if !stagedAppsList.isEmpty {
                 bottomBatchUninstallBar
                     .padding(.bottom, 20)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+
+            // Hidden ⌘F Shortcut Button for instant search focus
+            Button("") {
+                showSearch = true
+                DispatchQueue.main.async { isSearchFocused = true }
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .opacity(0)
+            .frame(width: 0, height: 0)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: stagedAppsList.isEmpty)
         .onAppear {
@@ -181,16 +202,33 @@ public struct AppManagerView: View {
             case .heavyData: subFilter = .heavyData
             }
         }
-        .onKeyPress(.upArrow) { moveInspector(delta: -1); return .handled }
-        .onKeyPress(.downArrow) { moveInspector(delta: 1); return .handled }
+        .onKeyPress(.upArrow) {
+            guard !isSearchFocused else { return .ignored }
+            moveInspector(delta: -1)
+            return .handled
+        }
+        .onKeyPress(.downArrow) {
+            guard !isSearchFocused else { return .ignored }
+            moveInspector(delta: 1)
+            return .handled
+        }
         .onKeyPress(.space) {
+            // Never intercept Space while typing in the search field!
+            guard !isSearchFocused else { return .ignored }
             if let cur = inspectedApp {
                 store.toggleStagedApp(cur.bundleID)
+                lastAnchorBundleID = cur.bundleID
                 return .handled
             }
             return .ignored
         }
         .onKeyPress(.escape) {
+            if isSearchFocused || !query.isEmpty || showSearch {
+                query = ""
+                showSearch = false
+                isSearchFocused = false
+                return .handled
+            }
             if !store.stagedBundleIDs.isEmpty {
                 store.stagedBundleIDs.removeAll()
                 return .handled
@@ -207,9 +245,7 @@ public struct AppManagerView: View {
                 }
             }
         } message: {
-            let names = stagedAppsList.prefix(8).map(\.name).joined(separator: "、")
-            let tail = stagedAppsList.count > 8 ? " 等 \(stagedAppsList.count) 个应用" : ""
-            Text("将从 iPhone 永久卸载：\(names)\(tail)（同时清除其本地文稿与缓存，共释放约 \(ByteFormat.gbString(stagedAppsBytes))）。请确认重要数据已备份或同步云端。")
+            Text(batchUninstallWarningMessage)
         }
         .alert("确认从 iPhone 卸载此应用？", isPresented: Binding(
             get: { pendingSingleUninstallApp != nil },
@@ -224,65 +260,101 @@ public struct AppManagerView: View {
             }
         } message: {
             if let target = pendingSingleUninstallApp {
-                Text("将从 iPhone 卸载「\(target.name)」，连带清除其 \(ByteFormat.gbString(target.dynamicDiskBytes)) 文稿与缓存（共释放 \(ByteFormat.gbString(target.totalDiskBytes))）。")
+                Text(singleUninstallWarningMessage(for: target))
             }
         }
     }
 
-    // MARK: - Top Toolbar + Binary vs Data Storage Breakdown Ribbon
+    // MARK: - Compact 2-Row Liquid Glass Header
 
-    private var topToolbarAndRibbon: some View {
-        VStack(spacing: 11) {
-            // Row 1: Title + Live Streaming Status + Search & Refresh
-            HStack(spacing: 10) {
+    private var compactTwoRowHeader: some View {
+        VStack(spacing: 10) {
+            // Row 1: Title + Inline Binary/Data Proportion Summary + Grouped Liquid Glass Controls
+            HStack(spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("应用")
                         .font(NestFont.pageTitle)
                         .foregroundStyle(NestColors.textPrimary)
-                    Text(totalAllAppsBytes > 0 ? "\(store.apps.count) 个 · 共 \(ByteFormat.gbString(totalAllAppsBytes))" : "\(store.apps.count) 个 · 正在统计体积…")
+                    Text(totalAllAppsBytes > 0 ? "\(store.apps.count) 个 · \(ByteFormat.gbString(totalAllAppsBytes))" : "\(store.apps.count) 个 · 统计中…")
                         .font(NestFont.caption)
                         .monospacedDigit()
                         .foregroundStyle(NestColors.textTertiary)
+                }
 
-                    if let prog = store.appsScanProgress {
-                        HStack(spacing: 5) {
-                            ProgressView().controlSize(.mini)
-                            Text("实时核对 \(prog.scanned)/\(prog.total)")
-                                .font(NestFont.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(NestColors.persimmon)
+                // Inline compact Binary vs Documents breakdown (replaces awkward 3rd orphan row!)
+                if totalAllAppsBytes > 0 {
+                    let staticFrac = Double(totalStaticBytes) / Double(max(1, totalAllAppsBytes))
+                    let dynFrac = Double(totalDynamicBytes) / Double(max(1, totalAllAppsBytes))
+                    let dynPct = Int((dynFrac * 100.0).rounded())
+
+                    HStack(spacing: 8) {
+                        GeometryReader { geo in
+                            let w = geo.size.width
+                            HStack(spacing: 1.5) {
+                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                    .fill(NestColors.systemSlate.opacity(0.72))
+                                    .frame(width: max(3, w * CGFloat(staticFrac)))
+                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                    .fill(NestColors.sand)
+                                    .frame(width: max(3, w * CGFloat(dynFrac)))
+                            }
                         }
+                        .frame(width: 64, height: 5)
+                        .clipShape(Capsule())
+
+                        Text("本体 \(ByteFormat.gbString(totalStaticBytes)) · 文稿 \(ByteFormat.gbString(totalDynamicBytes)) (\(dynPct)%)")
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .foregroundStyle(NestColors.textTertiary)
+                            .lineLimit(1)
+                    }
+                    .padding(.leading, 4)
+                }
+
+                if let prog = store.appsScanProgress {
+                    HStack(spacing: 4) {
+                        ProgressView().controlSize(.mini)
+                        Text("\(prog.scanned)/\(prog.total)")
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(NestColors.persimmon)
                     }
                 }
 
-                Spacer()
+                Spacer(minLength: 8)
 
-                NestGlassGroup(spacing: 8) {
-                    HStack(spacing: 8) {
+                // Optical Glass Group (`GlassEffectContainer(spacing: 10)`)
+                NestGlassGroup(spacing: 10) {
+                    HStack(spacing: 10) {
                         if showSearch || !query.isEmpty {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 6) {
                                 Image(systemName: "magnifyingglass")
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(NestColors.textTertiary)
-                                TextField("搜索应用 / 分类…", text: $query)
+                                TextField("搜索应用 / 分类 (⌘F)", text: $query)
                                     .textFieldStyle(.plain)
+                                    .focused($isSearchFocused)
                                     .font(NestFont.caption)
-                                    .frame(width: 120)
+                                    .frame(width: 136)
                                 Button {
                                     query = ""
                                     showSearch = false
+                                    isSearchFocused = false
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 10.5))
+                                        .font(.system(size: 11))
                                         .foregroundStyle(NestColors.textTertiary)
                                 }
                                 .buttonStyle(.plain)
                             }
                             .padding(.horizontal, 10)
                             .frame(height: NestControlHeight.sm)
-                            .nestLiquidGlassCapsule()
+                            .nestLiquidGlassCapsule(darkOverlay: scheme == .dark)
                         } else {
-                            Button { showSearch = true } label: {
+                            Button {
+                                showSearch = true
+                                DispatchQueue.main.async { isSearchFocused = true }
+                            } label: {
                                 Image(systemName: "magnifyingglass")
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(NestColors.textSecondary)
@@ -290,19 +362,23 @@ public struct AppManagerView: View {
                                     .nestLiquidGlassCircle(interactive: true)
                             }
                             .buttonStyle(.plain)
-                            .help("搜索应用")
+                            .help("搜索应用（⌘F）")
                         }
 
+                        // Status Pill with `components.md §2` glowing 6×6 dot
                         Button {
                             store.showLicenseModal = true
                         } label: {
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(store.isProLicenseActive ? NestColors.celadon : (store.cloudServerURL.isEmpty ? NestColors.textTertiary.opacity(0.5) : NestColors.cobalt))
-                                    .frame(width: 6, height: 6)
+                            HStack(spacing: 6) {
+                                NestStatusGlowDot(
+                                    store.isProLicenseActive
+                                        ? NestColors.celadon
+                                        : (store.cloudServerURL.isEmpty ? NestColors.textTertiary.opacity(0.6) : NestColors.cobalt)
+                                )
                                 Text(store.isProLicenseActive ? "Pro" : "云端攻略")
-                                    .font(NestFont.caption)
+                                    .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(NestColors.textSecondary)
+                                    .lineLimit(1)
                             }
                             .padding(.horizontal, 10)
                             .frame(height: NestControlHeight.sm)
@@ -326,7 +402,7 @@ public struct AppManagerView: View {
                 }
             }
 
-            // Row 2: Spring-Gliding Filter Pills + Category & Sort Menus
+            // Row 2: Spring-Gliding Filter Pills + Grouped Liquid Glass Category / Sort / Select-All Controls
             HStack(spacing: 4) {
                 ForEach(AppSubFilter.allCases) { f in
                     let active = subFilter == f
@@ -342,7 +418,7 @@ public struct AppManagerView: View {
                             if cnt > 0 {
                                 Text("\(cnt)")
                                     .font(.system(size: 10.5).monospacedDigit())
-                                    .foregroundStyle(NestColors.textTertiary)
+                                    .foregroundStyle(active ? NestColors.textSecondary : NestColors.textTertiary)
                             }
                         }
                         .foregroundStyle(active ? NestColors.textPrimary : NestColors.textTertiary)
@@ -362,116 +438,138 @@ public struct AppManagerView: View {
 
                 Spacer()
 
-                Menu {
-                    ForEach(availableCategories, id: \.self) { cat in
-                        Button {
-                            selectedCategory = cat
-                        } label: {
-                            HStack {
-                                Text(cat)
-                                if selectedCategory == cat { Image(systemName: "checkmark") }
+                // All right-hand pills unified in native Liquid Glass `NestGlassGroup(spacing: 10)`!
+                NestGlassGroup(spacing: 10) {
+                    HStack(spacing: 8) {
+                        if !filteredApps.isEmpty {
+                            Button {
+                                if isAllFilteredSelected {
+                                    for a in filteredApps { store.stagedBundleIDs.remove(a.bundleID) }
+                                } else {
+                                    for a in filteredApps { store.stagedBundleIDs.insert(a.bundleID) }
+                                }
+                            } label: {
+                                Text(isAllFilteredSelected ? "取消全选" : "全选本页")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .foregroundStyle(isAllFilteredSelected ? NestColors.persimmon : NestColors.textSecondary)
+                                    .padding(.horizontal, 10)
+                                    .frame(height: NestControlHeight.sm)
+                                    .nestLiquidGlassCapsule(interactive: true)
                             }
+                            .buttonStyle(.plain)
+                            .fixedSize()
                         }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(selectedCategory).font(NestFont.caption)
-                        Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
-                    }
-                    .foregroundStyle(selectedCategory == "全部分类" ? NestColors.textSecondary : NestColors.persimmon)
-                    .padding(.horizontal, 10)
-                    .frame(height: NestControlHeight.sm)
-                    .background(NestColors.bentoTileFill(for: scheme), in: Capsule(style: .continuous))
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
 
-                Menu {
-                    ForEach(SortKey.allCases) { key in
-                        Button {
-                            sortKey = key
-                        } label: {
-                            HStack {
-                                Text("按\(key.rawValue)")
-                                if sortKey == key { Image(systemName: "checkmark") }
+                        Menu {
+                            ForEach(availableCategories, id: \.self) { cat in
+                                Button {
+                                    selectedCategory = cat
+                                } label: {
+                                    HStack {
+                                        Text(cat)
+                                        if selectedCategory == cat { Image(systemName: "checkmark") }
+                                    }
+                                }
                             }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(selectedCategory).font(.system(size: 11, weight: .medium))
+                                Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
+                            }
+                            .foregroundStyle(selectedCategory == "全部分类" ? NestColors.textSecondary : NestColors.persimmon)
                         }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.up.arrow.down").font(.system(size: 9.5))
-                        Text(sortKey.rawValue).font(NestFont.caption)
-                    }
-                    .foregroundStyle(NestColors.textSecondary)
-                    .padding(.horizontal, 10)
-                    .frame(height: NestControlHeight.sm)
-                    .background(NestColors.bentoTileFill(for: scheme), in: Capsule(style: .continuous))
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-            }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .padding(.horizontal, 10)
+                        .frame(height: NestControlHeight.sm)
+                        .nestLiquidGlassCapsule(interactive: true)
 
-            // Row 3: Compact Binary vs Documents & Data Storage Breakdown Micro-Ribbon
-            if totalAllAppsBytes > 0 {
-                let staticFrac = Double(totalStaticBytes) / Double(max(1, totalAllAppsBytes))
-                let dynFrac = Double(totalDynamicBytes) / Double(max(1, totalAllAppsBytes))
-                let dynPct = Int((dynFrac * 100.0).rounded())
-
-                HStack(spacing: 14) {
-                    GeometryReader { geo in
-                        let w = geo.size.width
-                        HStack(spacing: 2) {
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(NestColors.systemSlate.opacity(0.7))
-                                .frame(width: max(4, w * CGFloat(staticFrac)))
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(NestColors.sand)
-                                .frame(width: max(4, w * CGFloat(dynFrac)))
+                        Menu {
+                            ForEach(SortKey.allCases) { key in
+                                Button {
+                                    sortKey = key
+                                } label: {
+                                    HStack {
+                                        Text("按\(key.rawValue)")
+                                        if sortKey == key { Image(systemName: "checkmark") }
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.up.arrow.down").font(.system(size: 9.5))
+                                Text(sortKey.rawValue).font(.system(size: 11, weight: .medium))
+                            }
+                            .foregroundStyle(NestColors.textSecondary)
                         }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .padding(.horizontal, 10)
+                        .frame(height: NestControlHeight.sm)
+                        .nestLiquidGlassCapsule(interactive: true)
                     }
-                    .frame(width: 180, height: 6)
-                    .clipShape(Capsule())
-
-                    HStack(spacing: 14) {
-                        miniLegendDot(NestColors.systemSlate.opacity(0.7), "程序本体 \(ByteFormat.gbString(totalStaticBytes))")
-                        miniLegendDot(NestColors.sand, "文稿与缓存 \(ByteFormat.gbString(totalDynamicBytes))（占 \(dynPct)%）")
-                    }
-                    Spacer()
                 }
             }
         }
         .padding(.horizontal, 40)
         .padding(.top, 14)
-        .padding(.bottom, 12)
+        .padding(.bottom, 11)
     }
 
-    private func miniLegendDot(_ color: Color, _ text: String) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(text)
-                .font(NestFont.caption)
-                .monospacedDigit()
+    // MARK: - Empty Filter State with Reset Action
+
+    private var emptyFilterView: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "square.stack.3d.up")
+                .font(.system(size: 28, weight: .light))
                 .foregroundStyle(NestColors.textTertiary)
+            Text("当前筛选下没有匹配的应用")
+                .font(NestFont.rowTitle)
+                .foregroundStyle(NestColors.textPrimary)
+            if subFilter != .all || selectedCategory != "全部分类" || !query.isEmpty {
+                Button("清空筛选条件") {
+                    subFilter = .all
+                    selectedCategory = "全部分类"
+                    query = ""
+                    showSearch = false
+                }
+                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - App List Row (Click row inspects; Click checkbox stages for uninstall!)
+    // MARK: - App List Row (2-Segment Binary/Data Bar + Inset 10pt Selection + High-Signal Micro-Badges)
 
     private func appRow(_ app: InstalledApp) -> some View {
         let isChecked = store.stagedBundleIDs.contains(app.bundleID)
         let isInspected = inspectedApp?.bundleID == app.bundleID
         let isHovered = hoveredID == app.bundleID
-        let frac = CGFloat(Double(app.totalDiskBytes) / maxFilteredAppBytes)
+        let showCheckboxProminent = isChecked || isHovered || !store.stagedBundleIDs.isEmpty
+        let totalFrac = CGFloat(Double(app.totalDiskBytes) / maxFilteredAppBytes)
+        let staticFrac = CGFloat(Double(app.staticDiskBytes) / maxFilteredAppBytes)
+        let dynFrac = CGFloat(Double(app.dynamicDiskBytes) / maxFilteredAppBytes)
+        let storeMeta = store.cloudAppMetadata[app.bundleID]?.store
+        let isDelisted = storeMeta?.delisted == true || app.appStoreDelisted
+        let isStale = storeMeta?.staleOverYear == true
 
         return HStack(spacing: 12) {
-            // Left: Explicit uninstall checkbox (never triggered accidentally by inspecting!)
+            // Leading 2.5pt Signal Persimmon active indicator
+            Capsule(style: .continuous)
+                .fill(isInspected ? NestColors.persimmon : Color.clear)
+                .frame(width: 2.5, height: 24)
+
+            // Explicit uninstall checkbox (receded when idle, illuminated on hover/checked/batch mode; supports Shift+Click!)
             Button {
-                store.toggleStagedApp(app.bundleID)
+                handleCheckboxClick(for: app)
             } label: {
                 NestCheckCircle(isSelected: isChecked)
                     .frame(width: 22, height: 22)
+                    .opacity(showCheckboxProminent ? 1.0 : 0.32)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -491,49 +589,47 @@ public struct AppManagerView: View {
                         .foregroundStyle(NestColors.textPrimary)
                         .lineLimit(1)
                     if app.fileSharingEnabled {
-                        Text("共享文档")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(NestColors.cobalt)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(NestColors.cobalt.opacity(0.11), in: Capsule())
+                        NestGlassMicroBadge("共享文档", tint: NestColors.cobalt)
                     }
-                    if store.cloudAppMetadata[app.bundleID]?.store?.delisted == true || app.appStoreDelisted {
-                        Text("已下架")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(NestColors.amber)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(NestColors.amber.opacity(0.15), in: Capsule())
-                    } else if let latest = store.cloudAppMetadata[app.bundleID]?.store?.latestVersion,
-                              !latest.isEmpty, !app.version.isEmpty, latest != app.version {
-                        Text("可升级")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(NestColors.celadon)
+                    if isDelisted {
+                        NestGlassMicroBadge("已下架", tint: NestColors.amber)
+                    } else if isStale {
+                        NestGlassMicroBadge("超1年未更", tint: NestColors.amber)
                     }
                     if app.isDemotedApp {
-                        Text("云端空壳")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(NestColors.amber)
+                        NestGlassMicroBadge("云端空壳", tint: NestColors.amber)
                     }
                 }
+
                 Text(subtitleLine(for: app))
                     .font(NestFont.caption)
                     .monospacedDigit()
                     .foregroundStyle(NestColors.textTertiary)
                     .lineLimit(1)
 
+                // 2-Segment Proportional Bar: Binary (`systemSlate`) + Documents & Cache (`sand`)
                 if app.totalDiskBytes > 0 {
                     GeometryReader { geo in
+                        let w = geo.size.width
                         ZStack(alignment: .leading) {
-                            Capsule().fill(NestColors.barTrack.opacity(0.55))
-                            Capsule()
-                                .fill(NestColors.sand.opacity(0.78))
-                                .frame(width: max(3, geo.size.width * frac))
+                            Capsule().fill(NestColors.barTrack.opacity(0.45))
+                            HStack(spacing: 1) {
+                                if app.staticDiskBytes > 0 {
+                                    Capsule()
+                                        .fill(NestColors.systemSlate.opacity(0.75))
+                                        .frame(width: max(2.5, w * staticFrac))
+                                }
+                                if app.dynamicDiskBytes > 0 {
+                                    Capsule()
+                                        .fill(NestColors.sand.opacity(0.88))
+                                        .frame(width: max(2.5, w * dynFrac))
+                                }
+                            }
+                            .frame(maxWidth: max(4, w * totalFrac), alignment: .leading)
                         }
                     }
-                    .frame(maxWidth: 190)
-                    .frame(height: 2.5)
+                    .frame(maxWidth: 196)
+                    .frame(height: 3)
                     .padding(.top, 1)
                 }
             }
@@ -544,16 +640,22 @@ public struct AppManagerView: View {
                 .font(NestFont.rowMetric)
                 .foregroundStyle(NestColors.textPrimary)
         }
-        .padding(.leading, 40)
-        .padding(.trailing, 20)
+        .padding(.leading, 8)
+        .padding(.trailing, 14)
         .frame(height: 60)
         .background(
-            isInspected
-                ? NestColors.selectionFill(for: scheme)
-                : (isHovered ? NestColors.hoverFill(for: scheme) : Color.clear)
+            RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                .fill(
+                    isInspected
+                        ? NestColors.selectionFill(for: scheme)
+                        : (isHovered ? NestColors.hoverFill(for: scheme) : Color.clear)
+                )
         )
-        .contentShape(Rectangle())
+        .contentShape(RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous))
         .onTapGesture {
+            if NSEvent.modifierFlags.contains(.shift) {
+                handleCheckboxClick(for: app)
+            }
             store.selectedAppBundleID = app.bundleID
         }
         .onHover { hovering in
@@ -565,11 +667,18 @@ public struct AppManagerView: View {
             }
             Button(isChecked ? "取消勾选卸载" : "勾选加入批量卸载") {
                 store.toggleStagedApp(app.bundleID)
+                lastAnchorBundleID = app.bundleID
+            }
+            if store.isAppVisibleOnHomeScreen(app.bundleID) {
+                Button("在主屏高亮定位") {
+                    store.focusAppOnHomeScreen(app.bundleID)
+                }
             }
             Divider()
             Button("拷贝 Bundle ID") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(app.bundleID, forType: .string)
+                store.showToast(.info, "已拷贝 \(app.bundleID)")
             }
             Divider()
             Button("卸载「\(app.name)」", role: .destructive) {
@@ -578,59 +687,109 @@ public struct AppManagerView: View {
         }
     }
 
-    // MARK: - Unified Bottom 44pt Liquid Glass Batch Uninstall Bar
+    // MARK: - Unified Bottom 44pt Liquid Glass Batch Uninstall Bar (`separatesTint` + `NestGlassGroup`)
 
     private var bottomBatchUninstallBar: some View {
         NestGlassGroup(spacing: 10) {
             HStack(spacing: 14) {
                 HStack(spacing: 8) {
-                    Text("已勾选 \(stagedAppsList.count) 个应用")
-                        .font(NestFont.bodyMedium)
-                        .monospacedDigit()
-                        .foregroundStyle(NestColors.textPrimary)
-                    Text("预计释放 \(ByteFormat.gbString(stagedAppsBytes))")
+                    if let progressText = store.batchUninstallProgressText {
+                        ProgressView().controlSize(.mini)
+                        Text(progressText)
+                            .font(NestFont.captionMedium)
+                            .foregroundStyle(NestColors.textPrimary)
+                    } else {
+                        Text("已勾选 \(stagedAppsList.count) 个应用")
+                            .font(NestFont.bodyMedium)
+                            .monospacedDigit()
+                            .foregroundStyle(NestColors.textPrimary)
+                        Text("预计释放 \(ByteFormat.gbString(stagedAppsBytes))")
+                            .font(NestFont.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(NestColors.textTertiary)
+                        Button("取消") {
+                            store.stagedBundleIDs.removeAll()
+                        }
+                        .buttonStyle(.plain)
                         .font(NestFont.caption)
-                        .monospacedDigit()
                         .foregroundStyle(NestColors.textTertiary)
-                    Button("取消") {
-                        store.stagedBundleIDs.removeAll()
                     }
-                    .buttonStyle(.plain)
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textTertiary)
                 }
 
                 Rectangle()
                     .fill(NestColors.hairline(for: scheme))
                     .frame(width: 0.5, height: 18)
 
-                if isUninstalling {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini)
-                        Text("正在卸载…").font(NestFont.captionMedium).foregroundStyle(NestColors.textSecondary)
+                Button {
+                    showConfirmBatchUninstall = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "trash").font(.system(size: 11))
+                        Text("批量卸载所选")
                     }
-                } else {
-                    Button {
-                        showConfirmBatchUninstall = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "trash").font(.system(size: 11))
-                            Text("批量卸载所选")
-                        }
-                        .font(NestFont.captionMedium)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .frame(height: NestControlHeight.sm)
-                        .background(NestColors.coral, in: Capsule(style: .continuous))
-                    }
-                    .buttonStyle(.plain)
+                    .font(NestFont.captionMedium)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: NestControlHeight.sm)
+                    .background(NestColors.coral, in: Capsule(style: .continuous))
                 }
+                .buttonStyle(.plain)
+                .disabled(isUninstalling)
             }
             .padding(.horizontal, 18)
             .frame(height: NestControlHeight.lg)
-            .nestLiquidGlassCapsule()
-            .shadow(color: .black.opacity(scheme == .dark ? 0.42 : 0.14), radius: 22, y: 10)
+            .nestLiquidGlassCapsule(darkOverlay: scheme == .dark)
+            .shadow(color: .black.opacity(scheme == .dark ? 0.44 : 0.14), radius: 22, y: 10)
         }
+    }
+
+    // MARK: - Selection, Warnings & Helpers
+
+    private func handleCheckboxClick(for app: InstalledApp) {
+        if NSEvent.modifierFlags.contains(.shift),
+           let anchorID = lastAnchorBundleID,
+           let i1 = filteredApps.firstIndex(where: { $0.bundleID == anchorID }),
+           let i2 = filteredApps.firstIndex(where: { $0.bundleID == app.bundleID }) {
+            let lo = min(i1, i2)
+            let hi = max(i1, i2)
+            let shouldSelect = !store.stagedBundleIDs.contains(app.bundleID)
+            for idx in lo...hi {
+                if shouldSelect {
+                    store.stagedBundleIDs.insert(filteredApps[idx].bundleID)
+                } else {
+                    store.stagedBundleIDs.remove(filteredApps[idx].bundleID)
+                }
+            }
+        } else {
+            store.toggleStagedApp(app.bundleID)
+            lastAnchorBundleID = app.bundleID
+        }
+    }
+
+    private func singleUninstallWarningMessage(for target: InstalledApp) -> String {
+        var warnings: [String] = []
+        let cloud = store.cloudAppMetadata[target.bundleID]
+        if cloud?.store?.delisted == true || target.appStoreDelisted {
+            warnings.append("⚠️ 高危提醒：此应用已从当前区 App Store 下架，卸载后可能无法重新下载！")
+        }
+        if cloud?.playbook?.dataSafety == "local_only" || (!target.hasICloudSync && target.dynamicDiskBytes >= 1_000_000_000) {
+            warnings.append("⚠️ 本地数据提醒：此应用数据主要保存在本机沙盒（未检测到 iCloud 容器同步），卸载将永久清除 \(ByteFormat.gbString(target.dynamicDiskBytes)) 本地文稿与记录。")
+        }
+        let base = "将从 iPhone 卸载「\(target.name)」，连带清除其 \(ByteFormat.gbString(target.dynamicDiskBytes)) 文稿与缓存（共释放 \(ByteFormat.gbString(target.totalDiskBytes))）。"
+        return warnings.isEmpty ? base : (warnings.joined(separator: "\n") + "\n\n" + base)
+    }
+
+    private var batchUninstallWarningMessage: String {
+        let names = stagedAppsList.prefix(8).map(\.name).joined(separator: "、")
+        let tail = stagedAppsList.count > 8 ? " 等 \(stagedAppsList.count) 个应用" : ""
+        let riskyNames = stagedAppsList.filter { app in
+            let c = store.cloudAppMetadata[app.bundleID]
+            return c?.store?.delisted == true || app.appStoreDelisted || c?.playbook?.dataSafety == "local_only"
+        }.map(\.name)
+        let riskPrefix = riskyNames.isEmpty
+            ? ""
+            : "⚠️ 注意：包含高风险/本地数据应用（\(riskyNames.joined(separator: "、"))），请务必确认已备份！\n\n"
+        return "\(riskPrefix)将从 iPhone 永久卸载：\(names)\(tail)（同时清除其本地文稿与缓存，共释放约 \(ByteFormat.gbString(stagedAppsBytes))）。"
     }
 
     private func subtitleLine(for app: InstalledApp) -> String {

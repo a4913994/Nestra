@@ -196,6 +196,9 @@ public final class NestCleanAppStore {
     public var stagedBundleIDs: Set<String> = []
     public var stagedMediaPaths: Set<String> = []
     public var selectedAppBundleID: String?
+    public var highlightedHomeScreenBundleID: String?
+    public private(set) var uninstallingBundleID: String?
+    public private(set) var batchUninstallProgressText: String?
     public var selectedFileEntryID: String?
     public var showInspector = false
     public var showHardwareReport = false
@@ -2224,15 +2227,25 @@ public final class NestCleanAppStore {
         return receipts
     }
 
-    public func uninstallApp(_ app: InstalledApp) async {
+    public func uninstallApp(_ app: InstalledApp, refreshAfter: Bool = true) async {
+        guard uninstallingBundleID == nil else { return }
+        uninstallingBundleID = app.bundleID
+        defer { uninstallingBundleID = nil }
         do {
             let res = try await client.uninstallApp(bundleID: app.bundleID)
             if res.removed {
-                if let list = try? await client.listApps(udid: overview?.device.udid) {
-                    self.apps = list.apps
+                stagedBundleIDs.remove(app.bundleID)
+                apps.removeAll { $0.bundleID == app.bundleID }
+                if selectedAppBundleID == app.bundleID {
+                    selectedAppBundleID = apps.first?.bundleID
                 }
-                rebuildMissionPlan()
-                showToast(.success, "已卸载 \(app.name)，腾出 \(ByteFormat.gbString(app.totalDiskBytes))")
+                if refreshAfter {
+                    if let list = try? await client.listApps(udid: overview?.device.udid) {
+                        self.apps = list.apps
+                    }
+                    rebuildMissionPlan()
+                    showToast(.success, "已卸载 \(app.name)，腾出 \(ByteFormat.gbString(app.totalDiskBytes))")
+                }
             }
         } catch {
             showToast(.error, "卸载失败：\(error.localizedDescription)")
@@ -2457,15 +2470,64 @@ public final class NestCleanAppStore {
         return "仅在 App 资源库（桌面已隐藏）"
     }
 
+    public func isAppVisibleOnHomeScreen(_ bundleID: String) -> Bool {
+        guard let layout = homeScreenLayout else { return false }
+        if layout.dock.contains(where: { $0.bundleID == bundleID }) { return true }
+        for nodes in layout.pages {
+            for node in nodes {
+                if node.bundleID == bundleID { return true }
+                if let children = node.children, children.contains(where: { $0.bundleID == bundleID }) { return true }
+            }
+        }
+        return false
+    }
+
+    public func homeScreenPageIndex(for bundleID: String) -> Int? {
+        guard let layout = homeScreenLayout else { return nil }
+        for (idx, nodes) in layout.pages.enumerated() {
+            for node in nodes {
+                if node.bundleID == bundleID { return idx }
+                if let children = node.children, children.contains(where: { $0.bundleID == bundleID }) { return idx }
+            }
+        }
+        return nil
+    }
+
+    /// Navigates directly to the Home Screen tab and highlights the exact app/folder/Dock icon for 2.6 seconds.
+    public func focusAppOnHomeScreen(_ bundleID: String) {
+        highlightedHomeScreenBundleID = bundleID
+        router.navigate(to: .homeScreen)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.6))
+            guard let self, self.highlightedHomeScreenBundleID == bundleID else { return }
+            self.highlightedHomeScreenBundleID = nil
+        }
+    }
+
     public func batchUninstallStagedApps() async {
         let targets = stagedApps
         guard !targets.isEmpty else { return }
-        for app in targets {
-            await uninstallApp(app)
+        defer { batchUninstallProgressText = nil }
+        var removedCount = 0
+        var reclaimedBytes: Int64 = 0
+        for (idx, app) in targets.enumerated() {
+            batchUninstallProgressText = "正在卸载 (\(idx + 1)/\(targets.count))：\(app.name)…"
+            await uninstallApp(app, refreshAfter: false)
+            if !apps.contains(where: { $0.bundleID == app.bundleID }) {
+                removedCount += 1
+                reclaimedBytes += app.totalDiskBytes
+            }
         }
         stagedBundleIDs.removeAll()
+        if let list = try? await client.listApps(udid: overview?.device.udid) {
+            self.apps = list.apps
+        }
+        rebuildMissionPlan()
         if let udid = overview?.device.udid, let freshOv = try? await client.deviceOverview(udid: udid) {
             self.overview = freshOv
+        }
+        if removedCount > 0 {
+            showToast(.success, "已完成批量卸载 \(removedCount) 个应用，共释放约 \(ByteFormat.gbString(reclaimedBytes))")
         }
     }
 

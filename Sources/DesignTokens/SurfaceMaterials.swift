@@ -1,8 +1,10 @@
 import SwiftUI
 
-/// Pure, whisper-quiet warm titanium / anodized obsidian canvas wash (0.0% idle CPU).
+/// Pure, whisper-quiet warm titanium / anodized obsidian canvas wash with subtle static top luminance
+/// so foreground macOS 26+ Liquid Glass controls have authentic optical refraction depth (0.0% idle CPU).
 public struct AmbientBackdropView: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let tone: AmbientTone
 
     public init(tone: AmbientTone = .seaGlass) {
@@ -10,8 +12,23 @@ public struct AmbientBackdropView: View {
     }
 
     public var body: some View {
-        NestColors.windowTint(for: scheme)
-            .allowsHitTesting(false)
+        ZStack {
+            NestColors.windowTint(for: scheme)
+            if !reduceTransparency {
+                RadialGradient(
+                    colors: [
+                        scheme == .dark
+                            ? Color(red: 0.24, green: 0.34, blue: 0.56).opacity(0.085)
+                            : Color(red: 0.90, green: 0.87, blue: 0.82).opacity(0.32),
+                        .clear,
+                    ],
+                    center: .top,
+                    startRadius: 20,
+                    endRadius: 460
+                )
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -85,10 +102,11 @@ public struct NestFloatingGlassModifier: ViewModifier {
     }
 }
 
-/// Solid tactile Warm Alabaster (Dark) / Charcoal Ink (Light) capsule primary CTA.
+/// Solid tactile Warm Alabaster (Dark) / Charcoal Ink (Light) capsule primary CTA (4-state reduceMotion compliant).
 public struct NestPrimaryButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let compact: Bool
 
     public init(compact: Bool = false) {
@@ -100,25 +118,28 @@ public struct NestPrimaryButtonStyle: ButtonStyle {
             .font(compact ? NestFont.captionMedium : NestFont.bodyMedium)
             .foregroundStyle(isEnabled ? NestColors.primaryActionLabel(for: scheme) : NestColors.textTertiary)
             .padding(.horizontal, compact ? 14 : 18)
-            .padding(.vertical, compact ? 6 : 8)
+            .frame(height: compact ? NestControlHeight.sm : NestControlHeight.md)
             .background {
-                Capsule()
+                Capsule(style: .continuous)
                     .fill(
                         isEnabled
                             ? NestColors.primaryActionFill(for: scheme).opacity(configuration.isPressed ? 0.85 : 1.0)
                             : NestColors.elevatedSurface(for: scheme)
                     )
             }
-            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
-            .animation(NestMotion.snappy, value: configuration.isPressed)
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.985 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.09), value: configuration.isPressed)
     }
 }
 
 public typealias NestHeroPillButtonStyle = NestPrimaryButtonStyle
 public typealias NestEmeraldButtonStyle = NestPrimaryButtonStyle
 
+/// Native macOS 26+ Liquid Glass Secondary Capsule Button (4-state fallback + reduceMotion compliant).
 public struct NestSubtleGlassButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let compact: Bool
 
     public init(compact: Bool = false) {
@@ -128,19 +149,13 @@ public struct NestSubtleGlassButtonStyle: ButtonStyle {
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(compact ? NestFont.captionMedium : NestFont.bodyMedium)
-            .foregroundStyle(NestColors.textPrimary)
+            .foregroundStyle(isEnabled ? NestColors.textPrimary : NestColors.textTertiary)
             .padding(.horizontal, compact ? 12 : 15)
-            .padding(.vertical, compact ? 5.5 : 7.5)
-            .background(
-                Capsule()
-                    .fill(configuration.isPressed ? NestColors.selectionFill(for: scheme) : NestColors.elevatedSurface(for: scheme))
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.75)
-            )
-            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
-            .animation(NestMotion.snappy, value: configuration.isPressed)
+            .frame(height: compact ? NestControlHeight.sm : NestControlHeight.md)
+            .nestLiquidGlassCapsule(interactive: isEnabled)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.88 : 1.0) : 0.55)
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.985 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.09), value: configuration.isPressed)
     }
 }
 
