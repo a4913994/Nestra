@@ -1504,11 +1504,11 @@ private actor DeviceMediaThumbnailLoader {
         // Fast path: <2ms macOS PhotoKit hardware thumbnail (0 USB bandwidth! Supports both photos & videos, including iCloud-only!)
         if let pkID = photoKitLocalID ?? MacPhotoLibraryBridge.localIdentifier(fromPath: item.path) {
             let isDirectPK = MacPhotoLibraryBridge.localIdentifier(fromPath: item.path) != nil
-            if let fastImg = await MacPhotoLibraryBridge.requestFastLocalThumbnail(
+            if let fastImg = await MacPhotoLibraryBridge.requestFastLocalThumbnailBoxed(
                 localIdentifier: pkID,
                 maxPixelSize: 380,
                 allowNetwork: isDirectPK
-            ) {
+            ).image {
                 let res = MediaPreviewResult(image: fastImg, durationSeconds: nil)
                 SyncThumbnailMemoryStore.shared.set(key: key, result: res)
                 return res

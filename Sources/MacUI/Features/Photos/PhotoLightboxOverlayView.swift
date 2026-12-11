@@ -639,12 +639,12 @@ public struct PhotoLightboxOverlayView: View {
             self.player = avPlayer
             avPlayer.play()
         } else {
-            let loadedImage = await Task.detached(priority: .userInitiated) { () -> (NSImage?, LocalMediaEXIFMetadata) in
+            let loadedImage = await Task.detached(priority: .userInitiated) { () -> (SendableImageBox, LocalMediaEXIFMetadata) in
                 let meta = MacPhotoLibraryBridge.extractEXIFMetadata(from: url)
                 let img = NSImage(contentsOf: url)
-                return (img, meta)
+                return (SendableImageBox(img), meta)
             }.value
-            self.fullImage = loadedImage.0
+            self.fullImage = loadedImage.0.image
             self.exif = loadedImage.1
         }
     }

@@ -505,17 +505,17 @@ public final class NestraAppStore {
         // 2. Pre-warm first 12 thumbnails BEFORE swapping gallery items so first screen reveals crisp real photos
         //    instead of flashing 12 empty gray placeholders!
         let first12 = Array(catalog.items.prefix(12))
-        await withTaskGroup(of: (String, NSImage?).self) { group in
+        await withTaskGroup(of: (String, SendableImageBox).self) { group in
             for it in first12 {
                 if let pkID = MacPhotoLibraryBridge.localIdentifier(fromPath: it.path) {
                     group.addTask {
-                        let img = await MacPhotoLibraryBridge.requestFastLocalThumbnail(localIdentifier: pkID, maxPixelSize: 380, allowNetwork: false)
-                        return (it.path, img)
+                        let box = await MacPhotoLibraryBridge.requestFastLocalThumbnailBoxed(localIdentifier: pkID, maxPixelSize: 380, allowNetwork: false)
+                        return (it.path, box)
                     }
                 }
             }
-            for await (path, img) in group {
-                if let img {
+            for await (path, box) in group {
+                if let img = box.image {
                     NotificationCenter.default.post(
                         name: .nestCleanPrewarmedThumbnail,
                         object: nil,
@@ -1440,7 +1440,7 @@ public final class NestraAppStore {
                 if Task.isCancelled { break }
                 if let pkID = MacPhotoLibraryBridge.localIdentifier(fromPath: item.path) {
                     // Ultra-fast local PhotoKit thumbnail (<2ms, 0 USB bytes!)
-                    if let img = await MacPhotoLibraryBridge.requestFastLocalThumbnail(localIdentifier: pkID, maxPixelSize: 512, allowNetwork: true),
+                    if let img = await MacPhotoLibraryBridge.requestFastLocalThumbnailBoxed(localIdentifier: pkID, maxPixelSize: 512, allowNetwork: true).image,
                        let tiff = img.tiffRepresentation,
                        let rep = NSBitmapImageRep(data: tiff),
                        let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) {
@@ -2733,9 +2733,10 @@ public final class NestraAppStore {
             if !res.localPath.isEmpty && FileManager.default.fileExists(atPath: res.localPath) {
                 self.homeScreenWallpaperPath = res.localPath
                 let p = res.localPath
-                if let (decoded, isLight) = await Task.detached(priority: .utility, operation: {
-                    Self.decodeDownsampledWallpaper(path: p)
-                }).value {
+                if let (decodedBox, isLight) = await Task.detached(priority: .utility, operation: { () -> (SendableImageBox, Bool)? in
+                    guard let res = Self.decodeDownsampledWallpaper(path: p) else { return nil }
+                    return (SendableImageBox(res.0), res.1)
+                }).value, let decoded = decodedBox.image {
                     self.homeScreenWallpaperImage = decoded
                     self.wallpaperIsLight = isLight
                     if !silent { self.showHomeScreenWallpaper = true }

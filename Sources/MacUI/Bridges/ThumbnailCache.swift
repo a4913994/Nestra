@@ -3,7 +3,7 @@ import AVFoundation
 import ImageIO
 import SwiftUI
 
-public struct MediaPreviewResult: Sendable {
+public struct MediaPreviewResult: @unchecked Sendable {
     public let image: NSImage
     public let durationSeconds: Double?
 
@@ -31,6 +31,7 @@ public final class ThumbnailCache: @unchecked Sendable {
         self.durationCache = d
     }
 
+    @MainActor
     public func thumbnail(for url: URL, maxPixelSize: Int = 360) async -> NSImage? {
         await preview(for: url, maxPixelSize: maxPixelSize)?.image
     }

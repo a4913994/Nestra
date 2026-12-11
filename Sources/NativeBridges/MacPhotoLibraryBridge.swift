@@ -209,6 +209,11 @@ public struct PhotoKitExportReceipt: Sendable, Equatable {
 
 /// Scheme 1 Engine: Uses Apple's official macOS PhotoKit (PHPhotoLibrary) to read the complete iCloud Photo Library,
 /// export originals, play/preview in HD Lightbox, and move verified items cleanly into 30-day "Recently Deleted".
+public struct SendableImageBox: @unchecked Sendable {
+    public let image: NSImage?
+    public init(_ image: NSImage?) { self.image = image }
+}
+
 private struct SendableBox<T>: @unchecked Sendable {
     let value: T
 }
@@ -452,6 +457,7 @@ public enum MacPhotoLibraryBridge {
     }
 
     /// Loads a full-resolution NSImage directly from PhotoKit (allows iCloud download for crisp Lightbox viewing).
+    @MainActor
     public static func requestLightboxImage(localIdentifier: String, maxPixelSize: CGFloat = 2400) async -> NSImage? {
         guard !localIdentifier.isEmpty else { return nil }
         let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
@@ -483,6 +489,7 @@ public enum MacPhotoLibraryBridge {
     }
 
     /// Loads a playable AVPlayerItem directly from PhotoKit for native Lightbox video playback (supports iCloud streaming!).
+    @MainActor
     public static func requestLightboxPlayerItem(localIdentifier: String) async -> AVPlayerItem? {
         guard !localIdentifier.isEmpty else { return nil }
         let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
@@ -745,19 +752,19 @@ public enum MacPhotoLibraryBridge {
     }
 
     /// Hardware-accelerated macOS PhotoKit thumbnail (<2ms local; optional lightweight iCloud thumbnail fetch for cloud-only assets).
-    public static func requestFastLocalThumbnail(
+    public static func requestFastLocalThumbnailBoxed(
         localIdentifier: String,
         maxPixelSize: CGFloat = 380,
         allowNetwork: Bool = false
-    ) async -> NSImage? {
-        guard !localIdentifier.isEmpty else { return nil }
+    ) async -> SendableImageBox {
+        guard !localIdentifier.isEmpty else { return SendableImageBox(nil) }
         let state = authorizationState()
-        guard state == .authorized || state == .limited else { return nil }
+        guard state == .authorized || state == .limited else { return SendableImageBox(nil) }
 
-        let boxed: SendableBox<NSImage?> = await withCheckedContinuation { cont in
+        return await withCheckedContinuation { cont in
             let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
             guard let asset = fetched.firstObject else {
-                cont.resume(returning: SendableBox(value: nil))
+                cont.resume(returning: SendableImageBox(nil))
                 return
             }
             let opts = PHImageRequestOptions()
@@ -780,10 +787,22 @@ public enum MacPhotoLibraryBridge {
                 defer { lock.unlock() }
                 guard !resumed else { return }
                 resumed = true
-                cont.resume(returning: SendableBox(value: img))
+                cont.resume(returning: SendableImageBox(img))
             }
         }
-        return boxed.value
+    }
+
+    @MainActor
+    public static func requestFastLocalThumbnail(
+        localIdentifier: String,
+        maxPixelSize: CGFloat = 380,
+        allowNetwork: Bool = false
+    ) async -> NSImage? {
+        await requestFastLocalThumbnailBoxed(
+            localIdentifier: localIdentifier,
+            maxPixelSize: maxPixelSize,
+            allowNetwork: allowNetwork
+        ).image
     }
 
     /// Moves junk/duplicate/screenshot photos directly to Apple's reversible 30-day "Recently Deleted"

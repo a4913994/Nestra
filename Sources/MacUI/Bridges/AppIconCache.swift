@@ -1,6 +1,7 @@
 import AppKit
 import DesignTokens
 import IPCClient
+import NativeBridges
 import SwiftUI
 
 /// Bounded in-memory + disk-backed cache for real iOS application PNG icons fetched via springboardservices.
@@ -9,7 +10,7 @@ public actor AppIconLoader {
     public static let shared = AppIconLoader()
 
     private let memoryCache = NSCache<NSString, NSImage>()
-    private var inFlight: [String: Task<NSImage?, Never>] = [:]
+    private var inFlight: [String: Task<SendableImageBox, Never>] = [:]
     private var activeCount = 0
     private let maxConcurrent = 3
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -18,25 +19,25 @@ public actor AppIconLoader {
         memoryCache.countLimit = 200
     }
 
-    public func icon(bundleID: String, udid: String?, client: NestraClient) async -> NSImage? {
+    public func icon(bundleID: String, udid: String?, client: NestraClient) async -> SendableImageBox {
         let key = "\(udid ?? "demo")::\(bundleID)"
         if let hit = memoryCache.object(forKey: key as NSString) {
-            return hit
+            return SendableImageBox(hit)
         }
         if let existing = inFlight[key] {
             return await existing.value
         }
 
-        let task = Task<NSImage?, Never> {
+        let task = Task<SendableImageBox, Never> {
             await self.acquireSlot()
             defer { self.releaseSlot() }
             guard let res = try? await client.fetchAppIcon(bundleID: bundleID, udid: udid),
                   !res.iconPath.isEmpty,
                   let img = NSImage(contentsOfFile: res.iconPath) else {
-                return nil
+                return SendableImageBox(nil)
             }
             self.memoryCache.setObject(img, forKey: key as NSString)
-            return img
+            return SendableImageBox(img)
         }
         inFlight[key] = task
         let result = await task.value
@@ -101,7 +102,7 @@ public struct DeviceAppIconView: View {
                 .strokeBorder(Color.white.opacity(scheme == .dark ? 0.14 : 0.22), lineWidth: 0.5)
         )
         .task(id: "\(udid ?? "")::\(bundleID)") {
-            image = await AppIconLoader.shared.icon(bundleID: bundleID, udid: udid, client: client)
+            image = await AppIconLoader.shared.icon(bundleID: bundleID, udid: udid, client: client).image
         }
     }
 
