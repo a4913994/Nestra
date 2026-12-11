@@ -66,8 +66,10 @@ type MediaExportParams struct {
 }
 
 type HomeScreenOrganizeParams struct {
-	UDID string `json:"udid,omitempty"`
-	Mode string `json:"mode,omitempty"` // "category" | "heavy_first" | "flatten" | "original"
+	UDID         string                     `json:"udid,omitempty"`
+	Mode         string                     `json:"mode,omitempty"` // "category" | "heavy_first" | "flatten" | "original" | "save_custom"
+	CustomLayout *services.HomeScreenLayout `json:"custom_layout,omitempty"`
+	Label        string                     `json:"label,omitempty"`
 }
 
 type HomeScreenOrganizeResult struct {
@@ -849,7 +851,20 @@ func (m *Manager) handleHomeScreenOrganize(ctx context.Context, params json.RawM
 		mode = "category"
 	}
 
-	// Explicit user-triggered snapshot save (e.g. "save_category" | "save_heavy_first" | "save_flatten" | "save_snapshot").
+	// Explicit user-triggered snapshot save (supports BOTH custom manually dragged layouts AND preset saves!).
+	if mode == "save_custom" && p.CustomLayout != nil {
+		label := strings.TrimSpace(p.Label)
+		if label == "" {
+			label = "自定义整理方案"
+		}
+		custom := services.HydrateHomeScreenMetadata(*p.CustomLayout, cachedApps)
+		snap, err := m.homeScreens.SaveSnapshotAndApply(udid, label, custom)
+		if err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+		}
+		return HomeScreenOrganizeResult{Layout: custom, Snapshot: snap}, nil
+	}
+
 	if strings.HasPrefix(mode, "save_") {
 		targetMode := strings.TrimPrefix(mode, "save_")
 		labelMap := map[string]string{

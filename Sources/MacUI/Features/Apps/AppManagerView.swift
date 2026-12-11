@@ -46,7 +46,6 @@ public struct AppManagerView: View {
     }
 
     @State private var surfaceMode: AppSurfaceMode = .list
-    @State private var homeScreenInspectedBundleID: String?
     @State private var subFilter: AppSubFilter = .all
     @State private var selectedCategory: String = "全部分类"
     @State private var sortKey: SortKey = .total
@@ -141,14 +140,6 @@ public struct AppManagerView: View {
         !filteredApps.isEmpty && filteredApps.allSatisfy { store.stagedBundleIDs.contains($0.bundleID) }
     }
 
-    private var activeInspectorApp: InstalledApp? {
-        if surfaceMode == .homeScreen {
-            guard let id = homeScreenInspectedBundleID else { return nil }
-            return store.apps.first { $0.bundleID == id }
-        }
-        return inspectedApp
-    }
-
     public var body: some View {
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
@@ -165,19 +156,13 @@ public struct AppManagerView: View {
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: store.appsScanFraction != nil || store.appsSyncJustFinished)
 
-                // Master-Detail Split in List mode; 100% Full-Width Canvas in Home Screen mode (Inspector slides in on demand!)
+                // Master-Detail Split in List mode; 100% Uninterrupted Full-Width Organizing Canvas in Home Screen mode!
                 HStack(spacing: 0) {
                     if surfaceMode == .homeScreen {
-                        HomeScreenWorkspaceView(
-                            store: store,
-                            inspectedBundleID: homeScreenInspectedBundleID
-                        ) { tappedBundleID in
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90)) {
-                                if homeScreenInspectedBundleID == tappedBundleID {
-                                    homeScreenInspectedBundleID = nil
-                                } else {
-                                    homeScreenInspectedBundleID = tappedBundleID
-                                }
+                        HomeScreenWorkspaceView(store: store) { bundleID in
+                            store.selectedAppBundleID = bundleID
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                                surfaceMode = .list
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -207,27 +192,20 @@ public struct AppManagerView: View {
                         }
                     }
 
-                    // Right: 360pt Liquid-Glass-Spec Inset Inspector (Permanent in List mode; On-Demand with `×` in Home Screen mode!)
-                    if let current = activeInspectorApp {
+                    // Right: 360pt Liquid-Glass-Spec Inset Inspector (ONLY in List mode — never interrupts Home Screen organizing!)
+                    if surfaceMode == .list, let current = inspectedApp {
                         NestHairlineDivider(vertical: true)
                         AppDetailInspectorView(
                             app: current,
                             store: store,
                             onRequestUninstall: { target in
                                 pendingSingleUninstallApp = target
-                            },
-                            onDismiss: surfaceMode == .homeScreen ? {
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.92)) {
-                                    homeScreenInspectedBundleID = nil
-                                }
-                            } : nil
+                            }
                         )
                         .frame(width: 360)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: surfaceMode)
-                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90), value: homeScreenInspectedBundleID)
             }
 
             // Unified Bottom 44pt Liquid Glass Batch Uninstall Bar (only in List mode)
@@ -257,10 +235,6 @@ public struct AppManagerView: View {
         }
         .onChange(of: initialSurfaceMode) { _, newMode in
             surfaceMode = newMode
-            homeScreenInspectedBundleID = nil
-        }
-        .onChange(of: surfaceMode) { _, _ in
-            homeScreenInspectedBundleID = nil
         }
         .onChange(of: store.highlightedHomeScreenBundleID) { _, newVal in
             if newVal != nil && surfaceMode != .homeScreen {
@@ -297,12 +271,6 @@ public struct AppManagerView: View {
             return .ignored
         }
         .onKeyPress(.escape) {
-            if surfaceMode == .homeScreen && homeScreenInspectedBundleID != nil {
-                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.92)) {
-                    homeScreenInspectedBundleID = nil
-                }
-                return .handled
-            }
             if isSearchFocused || !query.isEmpty || showSearch {
                 query = ""
                 showSearch = false

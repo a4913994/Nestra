@@ -184,6 +184,8 @@ public final class NestCleanAppStore {
     public private(set) var homeScreenLayout: HomeScreenLayout?
     public private(set) var homeScreenPreviewLayout: HomeScreenLayout?
     public private(set) var homeScreenPreviewMode: String?
+    public private(set) var homeScreenUndoStack: [HomeScreenLayout] = []
+    public var canUndoHomeScreenEdit: Bool { !homeScreenUndoStack.isEmpty }
     public private(set) var homeScreenSnapshots: [HomeScreenSnapshot] = []
     public private(set) var currentFilePath = "/"
     public private(set) var fileEntries: [DeviceFileEntry] = []
@@ -2283,6 +2285,9 @@ public final class NestCleanAppStore {
         }
         do {
             let res = try await client.organizeHomeScreen(udid: overview?.device.udid, mode: mode)
+            if let current = homeScreenPreviewLayout ?? homeScreenLayout {
+                pushHomeScreenUndo(current)
+            }
             self.homeScreenPreviewLayout = res.layout
             self.homeScreenPreviewMode = mode
             self.activeHomeScreenMode = mode
@@ -2291,21 +2296,66 @@ public final class NestCleanAppStore {
         }
     }
 
+    /// Applies an interactive manual layout edit (drag, create/rename/dissolve folder, move to Dock) with ⌘Z Undo support.
+    public func applyManualHomeScreenLayout(_ nextLayout: HomeScreenLayout) {
+        if let current = homeScreenPreviewLayout ?? homeScreenLayout, current != nextLayout {
+            pushHomeScreenUndo(current)
+        }
+        self.homeScreenPreviewLayout = nextLayout
+        self.homeScreenPreviewMode = "custom"
+        self.activeHomeScreenMode = "custom"
+    }
+
+    public func undoHomeScreenEdit() {
+        guard let prev = homeScreenUndoStack.popLast() else { return }
+        if let baseline = homeScreenLayout, prev == baseline && homeScreenUndoStack.isEmpty {
+            homeScreenPreviewLayout = nil
+            homeScreenPreviewMode = nil
+            activeHomeScreenMode = "original"
+        } else {
+            homeScreenPreviewLayout = prev
+            homeScreenPreviewMode = "custom"
+            activeHomeScreenMode = "custom"
+        }
+    }
+
+    private func pushHomeScreenUndo(_ layout: HomeScreenLayout) {
+        homeScreenUndoStack.append(layout)
+        if homeScreenUndoStack.count > 30 {
+            homeScreenUndoStack.removeFirst(homeScreenUndoStack.count - 30)
+        }
+    }
+
     /// Instantly returns to the pure real-device Home Screen in 0ms.
     public func exitHomeScreenPreview() {
         homeScreenPreviewLayout = nil
         homeScreenPreviewMode = nil
+        homeScreenUndoStack.removeAll()
         activeHomeScreenMode = "original"
     }
 
-    public func saveCurrentHomeScreenPreview() async {
-        guard let mode = homeScreenPreviewMode else { return }
+    public func saveCurrentHomeScreenPreview(customLabel: String? = nil) async {
+        guard let preview = homeScreenPreviewLayout else { return }
+        let label: String = {
+            if let c = customLabel, !c.trimmingCharacters(in: .whitespaces).isEmpty { return c }
+            switch homeScreenPreviewMode {
+            case "category": return "已保存方案：按分类自动收纳"
+            case "heavy_first": return "已保存方案：按占用大户靠前"
+            case "flatten": return "已保存方案：平铺展开文件夹"
+            default: return "手动整理方案（\(preview.pages.count) 页）"
+            }
+        }()
         do {
-            _ = try await client.organizeHomeScreen(udid: overview?.device.udid, mode: "save_\(mode)")
+            _ = try await client.organizeHomeScreen(
+                udid: overview?.device.udid,
+                mode: "save_custom",
+                customLayout: preview,
+                label: label
+            )
             if let snaps = try? await client.listHomeScreenSnapshots(udid: overview?.device.udid) {
                 self.homeScreenSnapshots = snaps.snapshots
             }
-            showToast(.success, "已将当前整理方案保存至还原点")
+            showToast(.success, "已保存「\(label)」至还原点")
         } catch {
             showToast(.error, "保存方案失败：\(error.localizedDescription)")
         }

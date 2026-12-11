@@ -92,6 +92,13 @@ private struct HomeScreenGetParams: Encodable, Sendable {
 private struct HomeScreenOrganizeParams: Encodable, Sendable {
     let udid: String?
     let mode: String
+    let customLayout: HomeScreenLayout?
+    let label: String?
+
+    enum CodingKeys: String, CodingKey {
+        case udid, mode, label
+        case customLayout = "custom_layout"
+    }
 }
 
 private struct HomeScreenRollbackParams: Encodable, Sendable {
@@ -309,10 +316,15 @@ public actor NestCleanClient {
         )
     }
 
-    public func organizeHomeScreen(udid: String? = nil, mode: String = "category") async throws -> HomeScreenOrganizeResult {
+    public func organizeHomeScreen(
+        udid: String? = nil,
+        mode: String = "category",
+        customLayout: HomeScreenLayout? = nil,
+        label: String? = nil
+    ) async throws -> HomeScreenOrganizeResult {
         try await connection.call(
             method: "homescreen.organize",
-            params: HomeScreenOrganizeParams(udid: udid, mode: mode),
+            params: HomeScreenOrganizeParams(udid: udid, mode: mode, customLayout: customLayout, label: label),
             as: HomeScreenOrganizeResult.self
         )
     }

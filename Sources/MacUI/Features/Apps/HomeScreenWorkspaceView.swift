@@ -1,49 +1,63 @@
+import AppKit
 import DesignTokens
 import DeviceModels
 import SwiftUI
 
-/// Pure Real-Device iPhone Home Screen View embedded inside the unified "应用" tab (`应用列表 | 主屏布局`):
-/// - Zero double-tab-bar clutter: by default ALWAYS displays the authentic real iPhone multi-page Home Screen!
-/// - Organization proposals (`按分类自动收纳` / `按占用大户靠前` / `平铺展开文件夹`) are explicit actions
-///   triggered from the `✨ 智能整理 ⌄` Liquid Glass action menu, opening a clear bottom `44pt` Liquid Glass
-///   Proposal Preview Bar (`separatesTint` + `NestGlassGroup(spacing: 10)`) with 1-click `退出预览` (`Esc`).
-/// - Interactive icons (syncs shared `360pt` `AppDetailInspectorView`), clickable Folders (Popover),
-///   unified iOS Liquid Glass Dock bar, and compact Snapshots Popover.
+/// Direct-Manipulation 100% Full-Width iPhone Home Screen Studio:
+/// - Zero intrusive side inspector pop-ins when clicking/arranging icons!
+/// - Native macOS Drag & Drop (`.draggable` / `.dropDestination`):
+///   - Drag App onto another App → merges into a brand-new Folder & opens inline rename Popover!
+///   - Drag App onto an existing Folder → moves inside that Folder!
+///   - Drag App onto any Page Card → moves across pages!
+///   - Drag App onto trailing `+ 新建一页` card → creates a new page with that App!
+///   - Drag App onto the bottom Liquid Glass Dock → pins into Dock (4-icon guard)!
+/// - `+ 新建文件夹` top-bar button + `⌘+Click` multi-select to pack scattered apps into a new Folder in 1 click!
+/// - Interactive Folder Popover: inline rename, extract app, dissolve folder, drag apps out!
+/// - Built-in `⌘Z` multi-step Undo + custom layout snapshot persistence (`save_custom`).
 public struct HomeScreenWorkspaceView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let store: NestCleanAppStore
-    let inspectedBundleID: String?
-    let onSelectApp: ((String) -> Void)?
+    let onInspectInList: ((String) -> Void)?
 
     @State private var isRefreshing = false
     @State private var showSnapshotsPopover = false
-    @State private var openedFolderKey: String?
+    @State private var openedFolderTarget: FolderIdentity?
+    @State private var editingFolderName = ""
+    @State private var selectedBundleIDs: Set<String> = []
+    @State private var showCreateFolderPopover = false
+    @State private var newFolderNameInput = ""
+
+    // Drop target visual feedback states
+    @State private var dropTargetedPage: Int?
+    @State private var dropTargetedNewPage = false
+    @State private var dropTargetedDock = false
+    @State private var dropTargetedAppBundleID: String?
+    @State private var dropTargetedFolderKey: String?
+
+    private struct FolderIdentity: Equatable {
+        let pageIndex: Int
+        let folderIndex: Int
+    }
 
     private struct OrganizeAction: Identifiable {
         let id: String
         let title: String
-        let subtitle: String
         let icon: String
     }
 
     private let organizeActions: [OrganizeAction] = [
-        OrganizeAction(id: "category", title: "按分类自动收纳", subtitle: "按中文类别折叠文件夹，保留小组件与 Dock", icon: "folder.badge.gearshape"),
-        OrganizeAction(id: "heavy_first", title: "按占用大户靠前", subtitle: "把 GB 级应用排到前页，方便日常清理", icon: "arrow.up.right.square"),
-        OrganizeAction(id: "flatten", title: "平铺展开文件夹", subtitle: "拆开零散文件夹，直观查找每个应用", icon: "square.grid.3x3"),
+        OrganizeAction(id: "category", title: "按分类自动收纳", icon: "folder.badge.gearshape"),
+        OrganizeAction(id: "heavy_first", title: "按占用大户靠前", icon: "arrow.up.right.square"),
+        OrganizeAction(id: "flatten", title: "平铺展开文件夹", icon: "square.grid.3x3"),
     ]
 
-    public init(
-        store: NestCleanAppStore,
-        inspectedBundleID: String? = nil,
-        onSelectApp: ((String) -> Void)? = nil
-    ) {
+    public init(store: NestCleanAppStore, onInspectInList: ((String) -> Void)? = nil) {
         self.store = store
-        self.inspectedBundleID = inspectedBundleID
-        self.onSelectApp = onSelectApp
+        self.onInspectInList = onInspectInList
     }
 
-    private var isPreviewingProposal: Bool {
+    private var isEditingOrPreviewing: Bool {
         store.homeScreenPreviewLayout != nil
     }
 
@@ -64,14 +78,16 @@ public struct HomeScreenWorkspaceView: View {
                 if let layout = displayedLayout {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
-                            // Horizontal Multi-Page Visual iPhone Carousel (auto-scrolls to highlighted app!)
+                            // Horizontal Multi-Page Visual iPhone Carousel + `+ 新建一页` Drop Target
                             ScrollViewReader { proxy in
                                 ScrollView(.horizontal, showsIndicators: true) {
                                     HStack(alignment: .top, spacing: 18) {
                                         ForEach(Array(layout.pages.enumerated()), id: \.offset) { pageIdx, nodes in
-                                            miniPhonePageCard(pageIndex: pageIdx, nodes: nodes)
+                                            miniPhonePageCard(pageIndex: pageIdx, nodes: nodes, fullLayout: layout)
                                                 .id("hs-page-\(pageIdx)")
                                         }
+
+                                        addNewPageDropCard(currentLayout: layout)
                                     }
                                     .padding(.horizontal, 28)
                                     .padding(.vertical, 4)
@@ -82,15 +98,21 @@ public struct HomeScreenWorkspaceView: View {
                                 }
                             }
 
-                            // Centered Unified iOS-style Liquid Glass Dock Capsule
-                            unifiedGlassDockBar(layout.dock)
+                            // Centered Unified iOS-style Liquid Glass Dock Capsule (also accepts drops!)
+                            unifiedGlassDockBar(layout.dock, fullLayout: layout)
                                 .padding(.horizontal, 28)
                                 .padding(.top, 2)
                         }
                         .padding(.top, 18)
-                        .padding(.bottom, isPreviewingProposal ? 92 : 24)
+                        .padding(.bottom, (isEditingOrPreviewing || !selectedBundleIDs.isEmpty) ? 94 : 24)
                     }
                     .nestScrollEdgeFade(top: 6, bottom: 14)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if !selectedBundleIDs.isEmpty {
+                            selectedBundleIDs.removeAll()
+                        }
+                    }
                 } else {
                     VStack(spacing: 10) {
                         ProgressView().controlSize(.small)
@@ -102,16 +124,40 @@ public struct HomeScreenWorkspaceView: View {
                 }
             }
 
-            // Explicit Floating 44pt Liquid Glass Proposal Preview Bar (ONLY shown when previewing an organize action!)
-            if isPreviewingProposal {
-                bottomProposalPreviewBar
+            // Unified Bottom 44pt Liquid Glass Action Bar (Multi-Select Pack OR Edit/Undo/Save Bar)
+            if !selectedBundleIDs.isEmpty {
+                bottomSelectionPackBar
+                    .padding(.bottom, 20)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if isEditingOrPreviewing {
+                bottomEditingPreviewBar
                     .padding(.bottom, 20)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+
+            // Hidden ⌘Z Undo Shortcut
+            Button("") {
+                if store.canUndoHomeScreenEdit {
+                    openedFolderTarget = nil
+                    store.undoHomeScreenEdit()
+                }
+            }
+            .keyboardShortcut("z", modifiers: .command)
+            .opacity(0)
+            .frame(width: 0, height: 0)
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isPreviewingProposal)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isEditingOrPreviewing)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedBundleIDs.isEmpty)
         .onKeyPress(.escape) {
-            if isPreviewingProposal {
+            if !selectedBundleIDs.isEmpty {
+                selectedBundleIDs.removeAll()
+                return .handled
+            }
+            if openedFolderTarget != nil {
+                openedFolderTarget = nil
+                return .handled
+            }
+            if isEditingOrPreviewing {
                 store.exitHomeScreenPreview()
                 return .handled
             }
@@ -124,30 +170,51 @@ public struct HomeScreenWorkspaceView: View {
         }
     }
 
-    // MARK: - Single Serene Top Bar (NO 2nd Tab Bar — Pure Real Device Status + Action Menu!)
+    // MARK: - Single Serene Top Bar (Real Status + `+ 新建文件夹` + `✨ 智能整理` + `还原点` + `↻`)
 
     private var singleCleanActionBar: some View {
         HStack(spacing: 10) {
             if let layout = displayedLayout {
                 HStack(spacing: 7) {
-                    NestStatusGlowDot(isPreviewingProposal ? NestColors.persimmon : NestColors.celadon)
+                    NestStatusGlowDot(isEditingOrPreviewing ? NestColors.persimmon : NestColors.celadon)
                     Text(statusHeadline(for: layout))
-                        .font(.system(size: 11.5, weight: isPreviewingProposal ? .medium : .regular))
+                        .font(.system(size: 11.5, weight: isEditingOrPreviewing ? .medium : .regular))
                         .monospacedDigit()
-                        .foregroundStyle(isPreviewingProposal ? NestColors.textPrimary : NestColors.textSecondary)
+                        .foregroundStyle(isEditingOrPreviewing ? NestColors.textPrimary : NestColors.textSecondary)
                         .lineLimit(1)
                 }
             }
 
             Spacer(minLength: 8)
 
-            // Optically Grouped Liquid Glass Action Controls (`NestGlassGroup(spacing: 10)`)
             NestGlassGroup(spacing: 10) {
                 HStack(spacing: 8) {
-                    // Explicit Action Menu (`✨ 智能整理 ⌄`) — cleanly separated from real-device state!
+                    // Direct `+ 新建文件夹` button (creates a folder on page 1 or packs selected apps!)
+                    Button {
+                        newFolderNameInput = ""
+                        showCreateFolderPopover.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "folder.badge.plus")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(NestColors.cobalt)
+                            Text("新建文件夹")
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                    .fixedSize()
+                    .popover(isPresented: $showCreateFolderPopover, arrowEdge: .bottom) {
+                        createFolderPopoverContent
+                    }
+
+                    // Explicit Smart Organize Action Menu (`✨ 智能整理`)
                     Menu {
                         ForEach(organizeActions) { act in
                             Button {
+                                openedFolderTarget = nil
+                                selectedBundleIDs.removeAll()
                                 Task { await store.previewHomeScreenOrganization(mode: act.id) }
                             } label: {
                                 HStack {
@@ -158,9 +225,11 @@ public struct HomeScreenWorkspaceView: View {
                                 }
                             }
                         }
-                        if isPreviewingProposal {
+                        if isEditingOrPreviewing {
                             Divider()
-                            Button("退出方案预览，回到真机原貌") {
+                            Button("放弃修改，回到真机原貌") {
+                                openedFolderTarget = nil
+                                selectedBundleIDs.removeAll()
                                 store.exitHomeScreenPreview()
                             }
                         }
@@ -169,7 +238,7 @@ public struct HomeScreenWorkspaceView: View {
                             Image(systemName: "sparkles")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(NestColors.persimmon)
-                            Text(isPreviewingProposal ? "切换方案" : "智能整理")
+                            Text("智能整理")
                                 .font(.system(size: 11.5, weight: .medium))
                                 .lineLimit(1)
                                 .fixedSize()
@@ -210,6 +279,8 @@ public struct HomeScreenWorkspaceView: View {
 
                     Button {
                         isRefreshing = true
+                        openedFolderTarget = nil
+                        selectedBundleIDs.removeAll()
                         Task {
                             await store.refreshHomeScreenFromDevice()
                             isRefreshing = false
@@ -237,31 +308,121 @@ public struct HomeScreenWorkspaceView: View {
         .padding(.vertical, 10)
     }
 
-    // MARK: - Explicit Floating 44pt Liquid Glass Proposal Preview Bar (`separatesTint` + `NestGlassGroup`)
+    private var createFolderPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(selectedBundleIDs.isEmpty ? "新建空文件夹" : "将已选 \(selectedBundleIDs.count) 个应用打包为文件夹")
+                .font(NestFont.rowTitle)
+                .foregroundStyle(NestColors.textPrimary)
 
-    private var bottomProposalPreviewBar: some View {
+            TextField("输入文件夹名称（如：效率工具）", text: $newFolderNameInput)
+                .textFieldStyle(.plain)
+                .font(NestFont.body)
+                .padding(.horizontal, 10)
+                .frame(height: NestControlHeight.md)
+                .background(
+                    RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                        .fill(scheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.05))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                        .strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.75)
+                )
+                .onSubmit { commitCreateFolder() }
+
+            HStack {
+                Spacer()
+                Button("取消") { showCreateFolderPopover = false }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                Button("创建") { commitCreateFolder() }
+                    .buttonStyle(NestPrimaryButtonStyle(compact: true))
+            }
+        }
+        .padding(16)
+        .frame(width: 276)
+    }
+
+    private func commitCreateFolder() {
+        guard let cur = displayedLayout else { return }
+        let name = newFolderNameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "新建文件夹"
+            : newFolderNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bundleIDs = Array(selectedBundleIDs)
+        let res = HomeScreenLayoutEditor.createFolder(name: name, bundleIDs: bundleIDs, onPage: 0, in: cur)
+        store.applyManualHomeScreenLayout(res.layout)
+        selectedBundleIDs.removeAll()
+        showCreateFolderPopover = false
+        openedFolderTarget = FolderIdentity(pageIndex: res.pageIndex, folderIndex: res.folderIndex)
+        editingFolderName = name
+    }
+
+    // MARK: - Floating 44pt Liquid Glass Bottom Bars
+
+    private var bottomSelectionPackBar: some View {
+        NestGlassGroup(spacing: 10) {
+            HStack(spacing: 12) {
+                HStack(spacing: 7) {
+                    NestStatusGlowDot(NestColors.cobalt)
+                    Text("已选 \(selectedBundleIDs.count) 个应用")
+                        .font(NestFont.captionMedium)
+                        .monospacedDigit()
+                        .foregroundStyle(NestColors.textPrimary)
+                    Text("⌘+点击可多选")
+                        .font(.system(size: 11))
+                        .foregroundStyle(NestColors.textTertiary)
+                }
+
+                Rectangle()
+                    .fill(NestColors.hairline(for: scheme))
+                    .frame(width: 0.5, height: 18)
+
+                Button("取消") {
+                    selectedBundleIDs.removeAll()
+                }
+                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                .fixedSize()
+
+                Button {
+                    newFolderNameInput = ""
+                    showCreateFolderPopover = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder.badge.plus").font(.system(size: 10.5))
+                        Text("打包成文件夹")
+                    }
+                }
+                .buttonStyle(NestPrimaryButtonStyle(compact: true))
+                .fixedSize()
+            }
+            .padding(.horizontal, 16)
+            .frame(height: NestControlHeight.lg)
+            .nestLiquidGlassCapsule(darkOverlay: scheme == .dark)
+            .shadow(color: .black.opacity(scheme == .dark ? 0.44 : 0.14), radius: 22, y: 10)
+        }
+    }
+
+    private var bottomEditingPreviewBar: some View {
         let origPages = store.homeScreenLayout?.pages.count ?? 0
-        let prevPages = store.homeScreenPreviewLayout?.pages.count ?? 0
-        let modeName: String = {
+        let curPages = displayedLayout?.pages.count ?? 0
+        let modeLabel: String = {
             switch store.homeScreenPreviewMode {
             case "category": return "按分类自动收纳"
             case "heavy_first": return "按占用大户靠前"
             case "flatten": return "平铺展开文件夹"
             case "snapshot": return "历史还原点"
-            default: return "整理方案"
+            default: return "手动整理中"
             }
         }()
 
         return NestGlassGroup(spacing: 10) {
-            HStack(spacing: 12) {
-                HStack(spacing: 8) {
+            HStack(spacing: 10) {
+                HStack(spacing: 7) {
                     NestStatusGlowDot(NestColors.persimmon)
-                    Text("预览「\(modeName)」")
+                    Text(modeLabel)
                         .font(NestFont.captionMedium)
                         .foregroundStyle(NestColors.textPrimary)
                         .lineLimit(1)
-                    if origPages > 0 && prevPages > 0 {
-                        Text("\(origPages) 页 → \(prevPages) 页 · 不改写手机小组件")
+                    if origPages > 0 && curPages > 0 {
+                        Text("\(origPages) 页 → \(curPages) 页")
                             .font(.system(size: 11))
                             .monospacedDigit()
                             .foregroundStyle(NestColors.textTertiary)
@@ -273,6 +434,21 @@ public struct HomeScreenWorkspaceView: View {
                     .fill(NestColors.hairline(for: scheme))
                     .frame(width: 0.5, height: 18)
 
+                if store.canUndoHomeScreenEdit {
+                    Button {
+                        openedFolderTarget = nil
+                        store.undoHomeScreenEdit()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.uturn.backward").font(.system(size: 10))
+                            Text("撤销")
+                        }
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                    .fixedSize()
+                    .help("撤销上一步整理（⌘Z）")
+                }
+
                 if store.homeScreenPreviewMode != "snapshot" {
                     Button("保存方案") {
                         Task { await store.saveCurrentHomeScreenPreview() }
@@ -281,7 +457,9 @@ public struct HomeScreenWorkspaceView: View {
                     .fixedSize()
                 }
 
-                Button("退出预览") {
+                Button("放弃并回真机") {
+                    openedFolderTarget = nil
+                    selectedBundleIDs.removeAll()
                     store.exitHomeScreenPreview()
                 }
                 .buttonStyle(NestPrimaryButtonStyle(compact: true))
@@ -294,28 +472,31 @@ public struct HomeScreenWorkspaceView: View {
         }
     }
 
-    // MARK: - Miniature Visual iPhone Page Card (Single-Layer Matte `NestInsetCard`, Zero Glass-on-Glass)
+    // MARK: - Miniature Visual iPhone Page Card (Accepts Cross-Page Drops!)
 
-    private func miniPhonePageCard(pageIndex: Int, nodes: [HomeScreenNode]) -> some View {
+    private func miniPhonePageCard(pageIndex: Int, nodes: [HomeScreenNode], fullLayout: HomeScreenLayout) -> some View {
         let widgets = nodes.filter { $0.type == "widget" }
-        let gridNodes = nodes.filter { $0.type != "widget" }
+        let gridItems = nodes.enumerated().filter { $0.element.type != "widget" }
+        let isDropTarget = dropTargetedPage == pageIndex
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text("第 \(pageIndex + 1) 页")
                     .font(NestFont.captionMedium)
-                    .foregroundStyle(NestColors.textPrimary)
+                    .foregroundStyle(isDropTarget ? NestColors.persimmon : NestColors.textPrimary)
                 Spacer()
-                Text("\(nodes.count) 项")
-                    .font(.system(size: 10.5))
+                Text(isDropTarget ? "松手移至本页" : "\(nodes.count) 项")
+                    .font(.system(size: 10.5, weight: isDropTarget ? .semibold : .regular))
                     .monospacedDigit()
-                    .foregroundStyle(NestColors.textTertiary)
+                    .foregroundStyle(isDropTarget ? NestColors.persimmon : NestColors.textTertiary)
             }
             .padding(.horizontal, 4)
 
             NestInsetCard(
                 padding: 14,
-                accentStroke: isPreviewingProposal ? NestColors.persimmon.opacity(0.28) : nil
+                accentStroke: isDropTarget
+                    ? NestColors.persimmon.opacity(0.75)
+                    : (isEditingOrPreviewing ? NestColors.persimmon.opacity(0.22) : nil)
             ) {
                 VStack(alignment: .leading, spacing: 11) {
                     if !widgets.isEmpty {
@@ -341,16 +522,27 @@ public struct HomeScreenWorkspaceView: View {
                         }
                     }
 
-                    // 4-Column realistic iOS icon grid
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
-                        spacing: 12
-                    ) {
-                        ForEach(Array(gridNodes.enumerated()), id: \.offset) { itemIdx, item in
-                            if item.type == "folder" {
-                                folderTile(item, key: "p\(pageIndex)-f\(itemIdx)-\(item.displayName)")
-                            } else {
-                                appIconTile(item)
+                    if gridItems.isEmpty && widgets.isEmpty {
+                        VStack(spacing: 6) {
+                            Image(systemName: "arrow.down.to.line")
+                                .font(.system(size: 18, weight: .light))
+                                .foregroundStyle(NestColors.textTertiary)
+                            Text("拖拽应用图标到此处")
+                                .font(.system(size: 11))
+                                .foregroundStyle(NestColors.textTertiary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 240)
+                    } else {
+                        LazyVGrid(
+                            columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
+                            spacing: 12
+                        ) {
+                            ForEach(gridItems, id: \.offset) { nodeIndex, item in
+                                if item.type == "folder" {
+                                    folderTile(item, pageIndex: pageIndex, folderIndex: nodeIndex, fullLayout: fullLayout)
+                                } else {
+                                    appIconTile(item, pageIndex: pageIndex, fullLayout: fullLayout)
+                                }
                             }
                         }
                     }
@@ -359,50 +551,124 @@ public struct HomeScreenWorkspaceView: View {
                 }
                 .frame(minWidth: 224, maxWidth: 224, minHeight: 312, alignment: .topLeading)
             }
+            .dropDestination(for: String.self) { items, _ in
+                guard let draggedBundleID = items.first, let cur = displayedLayout else { return false }
+                let updated = HomeScreenLayoutEditor.moveApp(bundleID: draggedBundleID, toPage: pageIndex, in: cur)
+                if updated != cur {
+                    openedFolderTarget = nil
+                    store.applyManualHomeScreenLayout(updated)
+                }
+                return true
+            } isTargeted: { targeted in
+                dropTargetedPage = targeted ? pageIndex : (dropTargetedPage == pageIndex ? nil : dropTargetedPage)
+            }
         }
     }
 
-    private func appIconTile(_ item: HomeScreenNode) -> some View {
-        let bid = item.bundleID
-        let isHighlighted = bid != nil && bid == store.highlightedHomeScreenBundleID
-        let isSelected = bid != nil && bid == inspectedBundleID
-        let sizeBytes = bid.flatMap { appSizesByBundleID[$0] } ?? 0
+    /// Trailing dashed `+ 新建一页` card: click to append a blank page OR drag an app icon straight onto it!
+    private func addNewPageDropCard(currentLayout: HomeScreenLayout) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("新建页面")
+                .font(NestFont.captionMedium)
+                .foregroundStyle(dropTargetedNewPage ? NestColors.persimmon : NestColors.textTertiary)
+                .padding(.horizontal, 4)
+
+            Button {
+                let updated = HomeScreenLayoutEditor.addEmptyPage(to: currentLayout)
+                store.applyManualHomeScreenLayout(updated)
+            } label: {
+                VStack(spacing: 8) {
+                    Image(systemName: "plus.rectangle.on.rectangle")
+                        .font(.system(size: 20, weight: .light))
+                        .foregroundStyle(dropTargetedNewPage ? NestColors.persimmon : NestColors.textTertiary)
+                    Text(dropTargetedNewPage ? "松手创建新页" : "拖拽到此处\n或点击新建一页")
+                        .font(.system(size: 11))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(dropTargetedNewPage ? NestColors.persimmon : NestColors.textTertiary)
+                }
+                .frame(width: 140, height: 340)
+                .background(
+                    RoundedRectangle(cornerRadius: NestGlassRadius.lg, style: .continuous)
+                        .fill(dropTargetedNewPage ? NestColors.persimmon.opacity(0.08) : Color.clear)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: NestGlassRadius.lg, style: .continuous)
+                        .strokeBorder(
+                            dropTargetedNewPage ? NestColors.persimmon : NestColors.hairline(for: scheme),
+                            style: StrokeStyle(lineWidth: dropTargetedNewPage ? 1.5 : 1, dash: [5, 4])
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .dropDestination(for: String.self) { items, _ in
+                guard let draggedBundleID = items.first, let cur = displayedLayout else { return false }
+                let updated = HomeScreenLayoutEditor.moveApp(bundleID: draggedBundleID, toPage: cur.pages.count, in: cur)
+                openedFolderTarget = nil
+                store.applyManualHomeScreenLayout(updated)
+                return true
+            } isTargeted: { targeted in
+                dropTargetedNewPage = targeted
+            }
+        }
+    }
+
+    // MARK: - Draggable & Mergeable App Icon Tile (ZERO Sidebar Disruption!)
+
+    private func appIconTile(_ item: HomeScreenNode, pageIndex: Int, fullLayout: HomeScreenLayout) -> some View {
+        let bid = item.bundleID ?? ""
+        let isHighlighted = !bid.isEmpty && bid == store.highlightedHomeScreenBundleID
+        let isSelected = !bid.isEmpty && selectedBundleIDs.contains(bid)
+        let isMergeTarget = !bid.isEmpty && dropTargetedAppBundleID == bid
+        let sizeBytes = appSizesByBundleID[bid] ?? 0
+        let allFolders = HomeScreenLayoutEditor.allFolders(in: fullLayout)
 
         return Button {
-            handleTapApp(bundleID: bid, displayName: item.displayName)
+            handleSelectApp(bundleID: bid)
         } label: {
             VStack(spacing: 4) {
-                if let bid {
-                    DeviceAppIconView(
-                        bundleID: bid,
-                        appName: item.displayName,
-                        udid: store.overview?.device.udid,
-                        client: store.client,
-                        size: 40
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
-                            .strokeBorder(
-                                isHighlighted ? NestColors.persimmon : (isSelected ? NestColors.persimmon.opacity(0.75) : Color.clear),
-                                lineWidth: isHighlighted ? 2.5 : (isSelected ? 1.6 : 0)
-                            )
-                            .padding(-2)
-                    )
-                    .shadow(color: isHighlighted ? NestColors.persimmon.opacity(0.65) : .clear, radius: 8)
-                    .scaleEffect(!reduceMotion && isHighlighted ? 1.12 : 1.0)
-                    .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.72), value: isHighlighted)
-                } else {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(NestColors.elevatedSurface(for: scheme))
-                        .frame(width: 40, height: 40)
-                }
+                ZStack {
+                    if !bid.isEmpty {
+                        DeviceAppIconView(
+                            bundleID: bid,
+                            appName: item.displayName,
+                            udid: store.overview?.device.udid,
+                            client: store.client,
+                            size: 40
+                        )
+                    } else {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(NestColors.elevatedSurface(for: scheme))
+                            .frame(width: 40, height: 40)
+                    }
 
-                Text(item.displayName)
-                    .font(.system(size: 10, weight: (isHighlighted || isSelected) ? .semibold : .regular))
-                    .foregroundStyle((isHighlighted || isSelected) ? NestColors.persimmon : NestColors.textSecondary)
+                    if isMergeTarget {
+                        RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                            .fill(NestColors.persimmon.opacity(0.22))
+                            .frame(width: 46, height: 46)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                                    .strokeBorder(NestColors.persimmon, lineWidth: 2)
+                            )
+                    }
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                        .strokeBorder(
+                            isHighlighted ? NestColors.persimmon : (isSelected ? NestColors.cobalt : Color.clear),
+                            lineWidth: isHighlighted ? 2.5 : (isSelected ? 2.0 : 0)
+                        )
+                        .padding(-2)
+                )
+                .shadow(color: isHighlighted ? NestColors.persimmon.opacity(0.65) : .clear, radius: 8)
+                .scaleEffect(!reduceMotion && (isHighlighted || isMergeTarget) ? 1.10 : 1.0)
+                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.74), value: isHighlighted || isMergeTarget)
+
+                Text(isMergeTarget ? "合成文件夹" : item.displayName)
+                    .font(.system(size: 10, weight: (isHighlighted || isSelected || isMergeTarget) ? .semibold : .regular))
+                    .foregroundStyle(isMergeTarget || isHighlighted ? NestColors.persimmon : (isSelected ? NestColors.cobalt : NestColors.textSecondary))
                     .lineLimit(1)
 
-                if sizeBytes >= 1_000_000_000 {
+                if sizeBytes >= 1_000_000_000 && !isMergeTarget {
                     Text(ByteFormat.gbString(sizeBytes))
                         .font(.system(size: 8.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(NestColors.sand)
@@ -412,16 +678,116 @@ public struct HomeScreenWorkspaceView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(sizeBytes > 0 ? "\(item.displayName) · \(ByteFormat.gbString(sizeBytes))（拖动可移动或叠放新建文件夹）" : "\(item.displayName)（拖动可移动或叠放新建文件夹）")
+        .draggable(bid) {
+            // Crisp drag preview
+            HStack(spacing: 6) {
+                DeviceAppIconView(
+                    bundleID: bid,
+                    appName: item.displayName,
+                    udid: store.overview?.device.udid,
+                    client: store.client,
+                    size: 32
+                )
+                Text(item.displayName)
+                    .font(NestFont.captionMedium)
+                    .foregroundStyle(NestColors.textPrimary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(NestColors.cardFill(for: scheme), in: Capsule())
+        }
+        .dropDestination(for: String.self) { items, _ in
+            guard let sourceID = items.first, !bid.isEmpty, sourceID != bid, let cur = displayedLayout else { return false }
+            if let merged = HomeScreenLayoutEditor.mergeAppsIntoNewFolder(sourceBundleID: sourceID, targetBundleID: bid, in: cur) {
+                selectedBundleIDs.removeAll()
+                store.applyManualHomeScreenLayout(merged.layout)
+                openedFolderTarget = FolderIdentity(pageIndex: merged.pageIndex, folderIndex: merged.folderIndex)
+                editingFolderName = merged.folderName
+                return true
+            }
+            return false
+        } isTargeted: { targeted in
+            dropTargetedAppBundleID = targeted ? bid : (dropTargetedAppBundleID == bid ? nil : dropTargetedAppBundleID)
+        }
+        .contextMenu {
+            if !bid.isEmpty {
+                Button("以此应用新建文件夹…") {
+                    selectedBundleIDs = [bid]
+                    newFolderNameInput = item.category ?? ""
+                    showCreateFolderPopover = true
+                }
+
+                if !allFolders.isEmpty {
+                    Menu("移入已有文件夹") {
+                        ForEach(allFolders) { f in
+                            Button("\(f.displayName)（第 \(f.pageIndex + 1) 页 · \(f.childCount) 个）") {
+                                if let cur = displayedLayout {
+                                    let updated = HomeScreenLayoutEditor.moveAppIntoFolder(bundleID: bid, targetPage: f.pageIndex, folderIndex: f.folderIndex, in: cur)
+                                    store.applyManualHomeScreenLayout(updated)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Menu("移动到页面") {
+                    ForEach(0..<fullLayout.pages.count, id: \.self) { p in
+                        Button("第 \(p + 1) 页\(p == pageIndex ? "（当前）" : "")") {
+                            if let cur = displayedLayout {
+                                let updated = HomeScreenLayoutEditor.moveApp(bundleID: bid, toPage: p, in: cur)
+                                store.applyManualHomeScreenLayout(updated)
+                            }
+                        }
+                        .disabled(p == pageIndex)
+                    }
+                    Divider()
+                    Button("移动到新建页（第 \(fullLayout.pages.count + 1) 页）") {
+                        if let cur = displayedLayout {
+                            let updated = HomeScreenLayoutEditor.moveApp(bundleID: bid, toPage: cur.pages.count, in: cur)
+                            store.applyManualHomeScreenLayout(updated)
+                        }
+                    }
+                }
+
+                Button("移至底部 Dock") {
+                    if let cur = displayedLayout {
+                        if let updated = HomeScreenLayoutEditor.moveAppToDock(bundleID: bid, in: cur) {
+                            store.applyManualHomeScreenLayout(updated)
+                        } else {
+                            store.showToast(.info, "底部 Dock 最多容纳 4 个应用，请先移出一个再放入")
+                        }
+                    }
+                }
+
+                if store.apps.contains(where: { $0.bundleID == bid }) {
+                    Divider()
+                    Button("在「应用列表」查看详情与瘦身指引") {
+                        onInspectInList?(bid)
+                    }
+                }
+            }
+        }
     }
 
-    private func folderTile(_ folder: HomeScreenNode, key: String) -> some View {
+    // MARK: - Interactive Folder Tile (Accepts Drops + Inline Rename / Extract / Dissolve Popover!)
+
+    private func folderTile(_ folder: HomeScreenNode, pageIndex: Int, folderIndex: Int, fullLayout: HomeScreenLayout) -> some View {
         let allChildren = folder.children ?? []
         let previewChildren = Array(allChildren.prefix(4))
+        let identity = FolderIdentity(pageIndex: pageIndex, folderIndex: folderIndex)
+        let folderKey = "\(pageIndex)-\(folderIndex)"
         let containsHighlighted = store.highlightedHomeScreenBundleID != nil &&
             allChildren.contains(where: { $0.bundleID == store.highlightedHomeScreenBundleID })
+        let isDropTarget = dropTargetedFolderKey == folderKey
 
         return Button {
-            openedFolderKey = (openedFolderKey == key) ? nil : key
+            if openedFolderTarget == identity {
+                openedFolderTarget = nil
+            } else {
+                editingFolderName = folder.displayName
+                openedFolderTarget = identity
+            }
         } label: {
             VStack(spacing: 4) {
                 LazyVGrid(columns: [GridItem(.fixed(15), spacing: 3), GridItem(.fixed(15), spacing: 3)], spacing: 3) {
@@ -442,98 +808,183 @@ public struct HomeScreenWorkspaceView: View {
                     }
                 }
                 .frame(width: 40, height: 40)
-                .background(NestColors.elevatedSurface(for: scheme), in: RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous))
+                .background(
+                    (isDropTarget ? NestColors.persimmon.opacity(0.16) : NestColors.elevatedSurface(for: scheme)),
+                    in: RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
-                        .strokeBorder(containsHighlighted ? NestColors.persimmon : NestColors.hairline(for: scheme), lineWidth: containsHighlighted ? 2.2 : 0.6)
+                        .strokeBorder(
+                            (containsHighlighted || isDropTarget) ? NestColors.persimmon : NestColors.hairline(for: scheme),
+                            lineWidth: (containsHighlighted || isDropTarget) ? 2.2 : 0.6
+                        )
                 )
-                .shadow(color: containsHighlighted ? NestColors.persimmon.opacity(0.55) : .clear, radius: 8)
-                .scaleEffect(!reduceMotion && containsHighlighted ? 1.10 : 1.0)
-                .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.72), value: containsHighlighted)
+                .shadow(color: (containsHighlighted || isDropTarget) ? NestColors.persimmon.opacity(0.55) : .clear, radius: 8)
+                .scaleEffect(!reduceMotion && (containsHighlighted || isDropTarget) ? 1.10 : 1.0)
+                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.74), value: containsHighlighted || isDropTarget)
 
-                Text("\(folder.displayName)(\(allChildren.count))")
-                    .font(.system(size: 9.5, weight: containsHighlighted ? .semibold : .regular))
-                    .foregroundStyle(containsHighlighted ? NestColors.persimmon : NestColors.textSecondary)
+                Text(isDropTarget ? "松手放入" : "\(folder.displayName)(\(allChildren.count))")
+                    .font(.system(size: 9.5, weight: (containsHighlighted || isDropTarget) ? .semibold : .regular))
+                    .foregroundStyle((containsHighlighted || isDropTarget) ? NestColors.persimmon : NestColors.textSecondary)
                     .lineLimit(1)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .dropDestination(for: String.self) { items, _ in
+            guard let sourceID = items.first, let cur = displayedLayout else { return false }
+            let updated = HomeScreenLayoutEditor.moveAppIntoFolder(bundleID: sourceID, targetPage: pageIndex, folderIndex: folderIndex, in: cur)
+            if updated != cur {
+                store.applyManualHomeScreenLayout(updated)
+            }
+            return true
+        } isTargeted: { targeted in
+            dropTargetedFolderKey = targeted ? folderKey : (dropTargetedFolderKey == folderKey ? nil : dropTargetedFolderKey)
+        }
         .popover(
             isPresented: Binding(
-                get: { openedFolderKey == key },
-                set: { if !$0 && openedFolderKey == key { openedFolderKey = nil } }
+                get: { openedFolderTarget == identity },
+                set: { if !$0 && openedFolderTarget == identity { openedFolderTarget = nil } }
             ),
             arrowEdge: .bottom
         ) {
-            folderPopoverContent(folder)
+            folderEditorPopover(folder: folder, pageIndex: pageIndex, folderIndex: folderIndex)
         }
     }
 
-    private func folderPopoverContent(_ folder: HomeScreenNode) -> some View {
+    private func folderEditorPopover(folder: HomeScreenNode, pageIndex: Int, folderIndex: Int) -> some View {
         let children = folder.children ?? []
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(folder.displayName)
+            // Inline Rename Header
+            HStack(spacing: 8) {
+                TextField("文件夹名称", text: $editingFolderName)
+                    .textFieldStyle(.plain)
                     .font(NestFont.rowTitle)
                     .foregroundStyle(NestColors.textPrimary)
-                Spacer()
-                Text("\(children.count) 个应用")
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
+                    )
+                    .onSubmit {
+                        if let cur = displayedLayout {
+                            let renamed = HomeScreenLayoutEditor.renameFolder(pageIndex: pageIndex, folderIndex: folderIndex, newName: editingFolderName, in: cur)
+                            if renamed != cur { store.applyManualHomeScreenLayout(renamed) }
+                        }
+                    }
+
+                Text("\(children.count) 个")
                     .font(NestFont.caption)
                     .monospacedDigit()
                     .foregroundStyle(NestColors.textTertiary)
             }
+
             NestInsetHairline()
 
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(64), spacing: 10), count: 3), spacing: 12) {
-                    ForEach(Array(children.enumerated()), id: \.offset) { _, ch in
-                        Button {
-                            openedFolderKey = nil
-                            handleTapApp(bundleID: ch.bundleID, displayName: ch.displayName)
-                        } label: {
+            if children.isEmpty {
+                Text("空文件夹 — 拖动任意应用到文件夹图标上即可放入")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary)
+                    .padding(.vertical, 8)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(72), spacing: 8), count: 3), spacing: 12) {
+                        ForEach(Array(children.enumerated()), id: \.offset) { _, ch in
+                            let cbid = ch.bundleID ?? ""
                             VStack(spacing: 4) {
-                                if let bid = ch.bundleID {
-                                    DeviceAppIconView(
-                                        bundleID: bid,
-                                        appName: ch.displayName,
-                                        udid: store.overview?.device.udid,
-                                        client: store.client,
-                                        size: 38
-                                    )
+                                ZStack(alignment: .topTrailing) {
+                                    if !cbid.isEmpty {
+                                        DeviceAppIconView(
+                                            bundleID: cbid,
+                                            appName: ch.displayName,
+                                            udid: store.overview?.device.udid,
+                                            client: store.client,
+                                            size: 38
+                                        )
+                                        .draggable(cbid)
+                                    }
+
+                                    // Quick 1-click extract out of folder
+                                    Button {
+                                        if let cur = displayedLayout, !cbid.isEmpty {
+                                            let updated = HomeScreenLayoutEditor.extractAppFromFolder(bundleID: cbid, pageIndex: pageIndex, folderIndex: folderIndex, in: cur)
+                                            if children.count <= 1 { openedFolderTarget = nil }
+                                            store.applyManualHomeScreenLayout(updated)
+                                        }
+                                    } label: {
+                                        Image(systemName: "arrow.up.right.circle.fill")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(NestColors.textSecondary)
+                                            .background(Circle().fill(NestColors.cardFill(for: scheme)))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .offset(x: 6, y: -4)
+                                    .help("移出此文件夹")
                                 }
+
                                 Text(ch.displayName)
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(NestColors.textPrimary)
                                     .lineLimit(1)
-                                if let bid = ch.bundleID, let sz = appSizesByBundleID[bid], sz > 0 {
+                                if let sz = appSizesByBundleID[cbid], sz > 0 {
                                     Text(ByteFormat.gbString(sz))
                                         .font(.system(size: 9.5).monospacedDigit())
                                         .foregroundStyle(NestColors.textTertiary)
                                 }
                             }
-                            .frame(width: 64)
+                            .frame(width: 72)
                         }
-                        .buttonStyle(.plain)
+                    }
+                    .padding(.vertical, 4)
+                }
+                .frame(maxHeight: 230)
+            }
+
+            NestInsetHairline()
+
+            // Underlined Footer Strip (`components.md §5`)
+            HStack {
+                Button("拆散文件夹") {
+                    if let cur = displayedLayout {
+                        let updated = HomeScreenLayoutEditor.dissolveFolder(pageIndex: pageIndex, folderIndex: folderIndex, in: cur)
+                        openedFolderTarget = nil
+                        store.applyManualHomeScreenLayout(updated)
                     }
                 }
-                .padding(.vertical, 4)
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium))
+                .underline()
+                .foregroundStyle(NestColors.coral)
+
+                Spacer()
+
+                Button("保存名称") {
+                    if let cur = displayedLayout {
+                        let renamed = HomeScreenLayoutEditor.renameFolder(pageIndex: pageIndex, folderIndex: folderIndex, newName: editingFolderName, in: cur)
+                        if renamed != cur { store.applyManualHomeScreenLayout(renamed) }
+                    }
+                    openedFolderTarget = nil
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium))
+                .underline()
+                .foregroundStyle(NestColors.textPrimary)
             }
-            .frame(maxHeight: 240)
         }
         .padding(16)
-        .frame(width: 244)
+        .frame(width: 268)
     }
 
-    // MARK: - Unified iOS-style Liquid Glass Dock Capsule
+    // MARK: - Unified iOS-style Liquid Glass Dock Capsule (Supports Drag In & Out!)
 
-    private func unifiedGlassDockBar(_ dock: [HomeScreenNode]) -> some View {
+    private func unifiedGlassDockBar(_ dock: [HomeScreenNode], fullLayout: HomeScreenLayout) -> some View {
         HStack {
             Spacer(minLength: 0)
             HStack(spacing: 18) {
-                Text("Dock")
+                Text(dropTargetedDock ? "松手放入 Dock" : "Dock")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(NestColors.textTertiary)
+                    .foregroundStyle(dropTargetedDock ? NestColors.persimmon : NestColors.textTertiary)
                     .padding(.leading, 4)
 
                 Rectangle()
@@ -541,37 +992,60 @@ public struct HomeScreenWorkspaceView: View {
                     .frame(width: 0.5, height: 22)
 
                 ForEach(Array(dock.enumerated()), id: \.offset) { _, app in
-                    let isHighlighted = app.bundleID != nil && app.bundleID == store.highlightedHomeScreenBundleID
-                    Button {
-                        handleTapApp(bundleID: app.bundleID, displayName: app.displayName)
-                    } label: {
-                        HStack(spacing: 8) {
-                            if let bid = app.bundleID {
-                                DeviceAppIconView(
-                                    bundleID: bid,
-                                    appName: app.displayName,
-                                    udid: store.overview?.device.udid,
-                                    client: store.client,
-                                    size: 30
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .strokeBorder(isHighlighted ? NestColors.persimmon : Color.clear, lineWidth: 2)
-                                )
-                                .shadow(color: isHighlighted ? NestColors.persimmon.opacity(0.6) : .clear, radius: 6)
+                    let bid = app.bundleID ?? ""
+                    let isHighlighted = !bid.isEmpty && bid == store.highlightedHomeScreenBundleID
+                    HStack(spacing: 8) {
+                        if !bid.isEmpty {
+                            DeviceAppIconView(
+                                bundleID: bid,
+                                appName: app.displayName,
+                                udid: store.overview?.device.udid,
+                                client: store.client,
+                                size: 30
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(isHighlighted ? NestColors.persimmon : Color.clear, lineWidth: 2)
+                            )
+                            .shadow(color: isHighlighted ? NestColors.persimmon.opacity(0.6) : .clear, radius: 6)
+                        }
+                        Text(app.displayName)
+                            .font(.system(size: 12, weight: isHighlighted ? .semibold : .medium))
+                            .foregroundStyle(isHighlighted ? NestColors.persimmon : NestColors.textPrimary)
+                            .lineLimit(1)
+                    }
+                    .draggable(bid)
+                    .contextMenu {
+                        if !bid.isEmpty {
+                            Button("移出 Dock 至第 1 页") {
+                                if let cur = displayedLayout {
+                                    let updated = HomeScreenLayoutEditor.moveApp(bundleID: bid, toPage: 0, in: cur)
+                                    store.applyManualHomeScreenLayout(updated)
+                                }
                             }
-                            Text(app.displayName)
-                                .font(.system(size: 12, weight: isHighlighted ? .semibold : .medium))
-                                .foregroundStyle(isHighlighted ? NestColors.persimmon : NestColors.textPrimary)
-                                .lineLimit(1)
                         }
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
             .nestLiquidGlassCapsule(darkOverlay: scheme == .dark)
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(dropTargetedDock ? NestColors.persimmon : Color.clear, lineWidth: 1.5)
+            )
+            .dropDestination(for: String.self) { items, _ in
+                guard let draggedID = items.first, let cur = displayedLayout else { return false }
+                if let updated = HomeScreenLayoutEditor.moveAppToDock(bundleID: draggedID, in: cur) {
+                    store.applyManualHomeScreenLayout(updated)
+                    return true
+                } else {
+                    store.showToast(.info, "底部 Dock 最多容纳 4 个应用，请先移出一个再放入")
+                    return false
+                }
+            } isTargeted: { targeted in
+                dropTargetedDock = targeted
+            }
             Spacer(minLength: 0)
         }
     }
@@ -617,8 +1091,9 @@ public struct HomeScreenWorkspaceView: View {
                                         .foregroundStyle(NestColors.textTertiary)
                                 }
                                 Spacer()
-                                Button(snap.id == "baseline-original" ? "回真机" : "预览") {
+                                Button(snap.id == "baseline-original" ? "回真机" : "载入") {
                                     showSnapshotsPopover = false
+                                    openedFolderTarget = nil
                                     Task { await store.rollbackHomeScreen(snapshotID: snap.id) }
                                 }
                                 .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
@@ -639,13 +1114,20 @@ public struct HomeScreenWorkspaceView: View {
 
     // MARK: - Helpers
 
-    private func handleTapApp(bundleID: String?, displayName: String) {
-        guard let bid = bundleID else { return }
-        if store.apps.contains(where: { $0.bundleID == bid }) {
-            store.selectedAppBundleID = bid
-            onSelectApp?(bid)
+    private func handleSelectApp(bundleID: String) {
+        guard !bundleID.isEmpty else { return }
+        if NSEvent.modifierFlags.contains(.command) {
+            if selectedBundleIDs.contains(bundleID) {
+                selectedBundleIDs.remove(bundleID)
+            } else {
+                selectedBundleIDs.insert(bundleID)
+            }
         } else {
-            store.showToast(.info, "「\(displayName)」为 iOS 系统内置应用，不支持第三方卸载")
+            if selectedBundleIDs == [bundleID] {
+                selectedBundleIDs.removeAll()
+            } else {
+                selectedBundleIDs = [bundleID]
+            }
         }
     }
 
@@ -660,14 +1142,10 @@ public struct HomeScreenWorkspaceView: View {
     private func statusHeadline(for layout: HomeScreenLayout) -> String {
         let totalFolders = layout.pages.flatMap { $0 }.filter { $0.type == "folder" }.count
         let totalWidgets = layout.pages.flatMap { $0 }.filter { $0.type == "widget" }.count
-        let totalApps = layout.pages.flatMap { $0 }.reduce(0) { acc, node in
-            if node.type == "folder" { return acc + (node.children?.count ?? 0) }
-            if node.type == "app" { return acc + 1 }
-            return acc
+        let totalApps = HomeScreenLayoutEditor.totalAppCount(in: layout) - layout.dock.count
+        if isEditingOrPreviewing {
+            return "正在整理：\(layout.pages.count) 页 · \(totalApps) 个应用 · \(totalFolders) 个文件夹（直接拖动图标跨页或叠放建文件夹）"
         }
-        if isPreviewingProposal {
-            return "方案预览：\(layout.pages.count) 页 · \(totalApps) 个应用 · \(totalFolders) 个文件夹 · 点按图标可查看体积"
-        }
-        return "真机当前主屏：\(layout.pages.count) 页 · \(totalApps) 个应用 · \(totalFolders) 个文件夹 · \(totalWidgets) 个小组件"
+        return "真机当前主屏：\(layout.pages.count) 页 · \(totalApps) 个应用 · \(totalFolders) 个文件夹 · \(totalWidgets) 个小组件 · 拖动图标即开始整理"
     }
 }

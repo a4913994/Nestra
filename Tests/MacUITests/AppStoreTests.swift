@@ -175,4 +175,58 @@ final class AppStoreTests: XCTestCase {
         let rows = JustifiedPhotoPacker.pack(items: items, containerWidth: 960, targetRowHeight: 176, spacing: 8)
         XCTAssertGreaterThanOrEqual(rows.count, 1)
     }
+
+    func testHomeScreenLayoutEditorDragMergeFolderDissolveAndDockGuard() {
+        let initial = HomeScreenLayout(
+            udid: "TEST-HS",
+            dock: [
+                HomeScreenNode(type: "app", bundleID: "com.apple.mobilephone", displayName: "电话", category: "系统内置"),
+                HomeScreenNode(type: "app", bundleID: "com.apple.mobilesafari", displayName: "Safari", category: "系统内置"),
+                HomeScreenNode(type: "app", bundleID: "com.apple.MobileSMS", displayName: "信息", category: "系统内置"),
+            ],
+            pages: [
+                [
+                    HomeScreenNode(type: "widget", displayName: "天气小组件"),
+                    HomeScreenNode(type: "app", bundleID: "com.tencent.xin", displayName: "微信", category: "社交与通讯"),
+                    HomeScreenNode(type: "app", bundleID: "com.alipay.iphoneclient", displayName: "支付宝", category: "购物与金融"),
+                ],
+                [
+                    HomeScreenNode(type: "app", bundleID: "com.360buy.jdmobile", displayName: "京东", category: "购物与金融"),
+                ],
+            ]
+        )
+        let originalCount = HomeScreenLayoutEditor.totalAppCount(in: initial)
+        XCTAssertEqual(originalCount, 6)
+
+        // 1. Merge 京东 onto 支付宝 -> creates 购物与金融 folder with 2 children, preserves widget!
+        let merged = HomeScreenLayoutEditor.mergeAppsIntoNewFolder(
+            sourceBundleID: "com.360buy.jdmobile",
+            targetBundleID: "com.alipay.iphoneclient",
+            in: initial
+        )
+        XCTAssertNotNil(merged)
+        XCTAssertEqual(merged?.folderName, "购物与金融")
+        XCTAssertEqual(HomeScreenLayoutEditor.totalAppCount(in: merged!.layout), originalCount)
+        XCTAssertEqual(merged?.layout.pages[0][0].type, "widget")
+
+        // 2. Rename folder & drag 微信 into it -> 3 children!
+        let renamed = HomeScreenLayoutEditor.renameFolder(pageIndex: 0, folderIndex: merged!.folderIndex, newName: "常用消费", in: merged!.layout)
+        XCTAssertEqual(renamed.pages[0][merged!.folderIndex].displayName, "常用消费")
+        let droppedIn = HomeScreenLayoutEditor.moveAppIntoFolder(bundleID: "com.tencent.xin", targetPage: 0, folderIndex: merged!.folderIndex, in: renamed)
+        XCTAssertEqual(droppedIn.pages[0].first(where: { $0.type == "folder" })?.children?.count, 3)
+        XCTAssertEqual(HomeScreenLayoutEditor.totalAppCount(in: droppedIn), originalCount)
+
+        // 3. Extract 微信 & dissolve folder -> all apps back on page!
+        let fIdx = droppedIn.pages[0].firstIndex(where: { $0.type == "folder" })!
+        let extracted = HomeScreenLayoutEditor.extractAppFromFolder(bundleID: "com.tencent.xin", pageIndex: 0, folderIndex: fIdx, in: droppedIn)
+        XCTAssertEqual(HomeScreenLayoutEditor.totalAppCount(in: extracted), originalCount)
+        let dissolved = HomeScreenLayoutEditor.dissolveFolder(pageIndex: 0, folderIndex: fIdx, in: extracted)
+        XCTAssertFalse(dissolved.pages[0].contains(where: { $0.type == "folder" }))
+        XCTAssertEqual(HomeScreenLayoutEditor.totalAppCount(in: dissolved), originalCount)
+
+        // 4. Dock 4-icon guard: 4th succeeds, 5th returns nil!
+        let dock4 = HomeScreenLayoutEditor.moveAppToDock(bundleID: "com.tencent.xin", in: dissolved)
+        XCTAssertEqual(dock4?.dock.count, 4)
+        XCTAssertNil(HomeScreenLayoutEditor.moveAppToDock(bundleID: "com.alipay.iphoneclient", in: dock4!))
+    }
 }

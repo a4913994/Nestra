@@ -107,6 +107,20 @@ public struct HomeScreenNode: Codable, Sendable, Equatable {
     public let category: String?
     public let children: [HomeScreenNode]?
 
+    public init(
+        type: String,
+        bundleID: String? = nil,
+        displayName: String,
+        category: String? = nil,
+        children: [HomeScreenNode]? = nil
+    ) {
+        self.type = type
+        self.bundleID = bundleID
+        self.displayName = displayName
+        self.category = category
+        self.children = children
+    }
+
     enum CodingKeys: String, CodingKey {
         case type
         case bundleID = "bundle_id"
@@ -121,6 +135,18 @@ public struct HomeScreenLayout: Codable, Sendable, Equatable {
     public let dock: [HomeScreenNode]
     public let pages: [[HomeScreenNode]]
     public let updatedAt: String
+
+    public init(
+        udid: String,
+        dock: [HomeScreenNode],
+        pages: [[HomeScreenNode]],
+        updatedAt: String = ISO8601DateFormatter().string(from: Date())
+    ) {
+        self.udid = udid
+        self.dock = dock
+        self.pages = pages
+        self.updatedAt = updatedAt
+    }
 
     enum CodingKeys: String, CodingKey {
         case udid, dock, pages
