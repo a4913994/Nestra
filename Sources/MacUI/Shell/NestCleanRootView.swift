@@ -24,6 +24,7 @@ public struct NestCleanRootView: View {
     @Namespace private var topTabNamespace
     @State private var store: NestCleanAppStore
     @State private var hoveredTab: WorkspaceTab?
+    @State private var showConfirmRestartDevice = false
 
     public init(store: NestCleanAppStore) {
         self._store = State(initialValue: store)
@@ -179,6 +180,14 @@ public struct NestCleanRootView: View {
             }
         }
         .preferredColorScheme(effectiveColorScheme)
+        .alert("确认安全重启此 iPhone？", isPresented: $showConfirmRestartDevice) {
+            Button("取消", role: .cancel) {}
+            Button("立即重启", role: .destructive) {
+                Task { await store.restartConnectedDevice() }
+            }
+        } message: {
+            Text("将通过 Apple 原生诊断协议安全重启「\(store.overview?.device.name ?? "iPhone")」，重启期间 USB 连接会短暂断开约 30 秒。")
+        }
         .focusedSceneValue(\.activeWorkspaceTab, tabBinding)
         .onKeyPress(.escape) {
             if store.showCommandPalette {
@@ -387,11 +396,24 @@ public struct NestCleanRootView: View {
                             .frame(width: 6, height: 6)
 
                         Menu {
-                            Button("硬件检测报告…") {
+                            Button("硬件验机与描述文件审计…") {
                                 store.showHardwareReport = true
+                            }
+                            Button("电池深度健康档案…") {
+                                store.showBatteryHealthModal = true
                             }
                             Button("重新检测连接") {
                                 Task { await store.evaluateConnectionState() }
+                            }
+                            if let ov = store.overview, !ov.device.isDemo {
+                                Divider()
+                                let wifiOn = ov.device.wifiSyncEnabled ?? false
+                                Button(wifiOn ? "关闭 Wi-Fi 无线连接" : "开启 Wi-Fi 无线连接（免线可读）") {
+                                    Task { await store.toggleWifiSync(!wifiOn) }
+                                }
+                                Button("安全重启 iPhone…", role: .destructive) {
+                                    showConfirmRestartDevice = true
+                                }
                             }
                             if !store.rememberedDevices.isEmpty {
                                 Divider()

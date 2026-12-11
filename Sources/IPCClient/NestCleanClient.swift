@@ -116,6 +116,41 @@ private struct HomeScreenApplyParams: Encodable, Sendable {
     let layout: HomeScreenLayout
 }
 
+private struct FileUploadParams: Encodable, Sendable {
+    let udid: String?
+    let localPath: String
+    let remoteDir: String?
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case localPath = "local_path"
+        case remoteDir = "remote_dir"
+    }
+}
+
+private struct SharedFileUploadParams: Encodable, Sendable {
+    let udid: String?
+    let bundleID: String
+    let localPath: String
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case bundleID = "bundle_id"
+        case localPath = "local_path"
+    }
+}
+
+private struct ProfileRemoveParams: Encodable, Sendable {
+    let udid: String?
+    let identifier: String
+    let uuid: String?
+}
+
+private struct WifiSyncParams: Encodable, Sendable {
+    let udid: String?
+    let enabled: Bool
+}
+
 private struct FilesListParams: Encodable, Sendable {
     let udid: String?
     let path: String
@@ -356,6 +391,69 @@ public actor NestCleanClient {
             params: HomeScreenApplyParams(udid: udid, layout: layout),
             timeoutSeconds: 20.0,
             as: HomeScreenApplyResult.self
+        )
+    }
+
+    public func fetchHomeScreenWallpaper(udid: String? = nil, forceRefresh: Bool = false) async throws -> HomeScreenWallpaperResult {
+        try await connection.call(
+            method: "homescreen.wallpaper",
+            params: HomeScreenGetParams(udid: udid, forceRefresh: forceRefresh),
+            timeoutSeconds: 14.0,
+            as: HomeScreenWallpaperResult.self
+        )
+    }
+
+    public func uploadAFCFile(localPath: String, remoteDir: String = "/Downloads", udid: String? = nil) async throws -> FileUploadResult {
+        try await connection.call(
+            method: "files.upload",
+            params: FileUploadParams(udid: udid, localPath: localPath, remoteDir: remoteDir),
+            timeoutSeconds: 120.0,
+            as: FileUploadResult.self
+        )
+    }
+
+    public func uploadAppSharedFile(bundleID: String, localPath: String, udid: String? = nil) async throws -> FileUploadResult {
+        try await connection.call(
+            method: "apps.shared_file_upload",
+            params: SharedFileUploadParams(udid: udid, bundleID: bundleID, localPath: localPath),
+            timeoutSeconds: 120.0,
+            as: FileUploadResult.self
+        )
+    }
+
+    public func listConfigurationProfiles(udid: String? = nil) async throws -> ProfilesListResult {
+        try await connection.call(
+            method: "profiles.list",
+            params: OverviewParams(udid: udid),
+            timeoutSeconds: 12.0,
+            as: ProfilesListResult.self
+        )
+    }
+
+    public func removeConfigurationProfile(identifier: String, uuid: String? = nil, udid: String? = nil) async throws -> ProfileRemoveResult {
+        try await connection.call(
+            method: "profiles.remove",
+            params: ProfileRemoveParams(udid: udid, identifier: identifier, uuid: uuid),
+            timeoutSeconds: 15.0,
+            as: ProfileRemoveResult.self
+        )
+    }
+
+    public func setWifiSync(enabled: Bool, udid: String? = nil) async throws -> WifiSyncResult {
+        try await connection.call(
+            method: "device.set_wifi_sync",
+            params: WifiSyncParams(udid: udid, enabled: enabled),
+            timeoutSeconds: 10.0,
+            as: WifiSyncResult.self
+        )
+    }
+
+    public func restartDevice(udid: String? = nil) async throws -> DeviceRestartResult {
+        try await connection.call(
+            method: "device.restart",
+            params: OverviewParams(udid: udid),
+            timeoutSeconds: 10.0,
+            as: DeviceRestartResult.self
         )
     }
 

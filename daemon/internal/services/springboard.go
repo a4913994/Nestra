@@ -45,6 +45,64 @@ type HomeScreenApplyResult struct {
 	Note           string              `json:"note"`
 }
 
+type HomeScreenWallpaperResult struct {
+	UDID      string `json:"udid"`
+	LocalPath string `json:"local_path"`
+	ByteSize  int64  `json:"byte_size"`
+	Cached    bool   `json:"cached"`
+}
+
+// FetchHomeScreenWallpaper queries com.apple.springboardservices `getHomeScreenWallpaperPNGData`
+// and caches the real iPhone wallpaper PNG on disk.
+func FetchHomeScreenWallpaper(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice, cacheDir string, forceRefresh bool) (HomeScreenWallpaperResult, error) {
+	if cacheDir == "" {
+		cacheDir = os.TempDir()
+	}
+	wallDir := filepath.Join(cacheDir, "wallpapers")
+	_ = os.MkdirAll(wallDir, 0o755)
+	outPath := filepath.Join(wallDir, fmt.Sprintf("%s-homescreen.png", dev.UDID))
+
+	if !forceRefresh {
+		if st, err := os.Stat(outPath); err == nil && st.Size() > 1024 && time.Since(st.ModTime()) < 24*time.Hour {
+			return HomeScreenWallpaperResult{
+				UDID:      dev.UDID,
+				LocalPath: outPath,
+				ByteSize:  st.Size(),
+				Cached:    true,
+			}, nil
+		}
+	}
+
+	conn, err := dialLockdownService(ctx, mux, dev, "com.apple.springboardservices")
+	if err != nil {
+		return HomeScreenWallpaperResult{}, fmt.Errorf("连接主屏壁纸服务失败：%w", err)
+	}
+	defer conn.Close()
+
+	if err := writeLengthPrefixedPlist(conn, map[string]any{
+		"command": "getHomeScreenWallpaperPNGData",
+	}); err != nil {
+		return HomeScreenWallpaperResult{}, err
+	}
+	resp, err := readLengthPrefixedPlistWithTimeout(conn, 10*time.Second)
+	if err != nil {
+		return HomeScreenWallpaperResult{}, fmt.Errorf("读取壁纸超时（请解锁 iPhone 屏幕后重试）：%w", err)
+	}
+	pngData, ok := resp["pngData"].([]byte)
+	if !ok || len(pngData) < 64 {
+		return HomeScreenWallpaperResult{}, fmt.Errorf("当前 iOS 壁纸（动态/天文壁纸）未返回静态 PNG 数据")
+	}
+	if err := os.WriteFile(outPath, pngData, 0o644); err != nil {
+		return HomeScreenWallpaperResult{}, err
+	}
+	return HomeScreenWallpaperResult{
+		UDID:      dev.UDID,
+		LocalPath: outPath,
+		ByteSize:  int64(len(pngData)),
+		Cached:    false,
+	}, nil
+}
+
 // FetchRawIconState queries com.apple.springboardservices getIconState (formatVersion 2)
 // and returns the raw Apple plist array [dock, page1, page2, ...] preserving every widget/system field verbatim.
 func FetchRawIconState(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice) ([]any, error) {

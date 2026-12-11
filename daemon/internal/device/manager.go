@@ -195,6 +195,8 @@ func (m *Manager) RegisterHandlers() {
 	m.server.Register("device.list", m.handleList)
 	m.server.Register("device.overview", m.handleOverview)
 	m.server.Register("device.set_demo_mode", m.handleSetDemoMode)
+	m.server.Register("device.set_wifi_sync", m.handleSetWifiSync)
+	m.server.Register("device.restart", m.handleRestartDevice)
 
 	// Step 4: App management, real icons & HouseArrest shared documents
 	m.server.Register("apps.list", m.handleAppsList)
@@ -203,16 +205,21 @@ func (m *Manager) RegisterHandlers() {
 	m.server.Register("apps.shared_files", m.handleAppsSharedFiles)
 	m.server.Register("apps.shared_file_export", m.handleAppsSharedFileExport)
 	m.server.Register("apps.shared_file_delete", m.handleAppsSharedFileDelete)
+	m.server.Register("apps.shared_file_upload", m.handleAppsSharedFileUpload)
 
-	// Step 5: Home Screen organizer & rollback snapshots
+	// Step 5: Home Screen organizer, wallpaper & rollback snapshots
 	m.server.Register("homescreen.get", m.handleHomeScreenGet)
 	m.server.Register("homescreen.organize", m.handleHomeScreenOrganize)
 	m.server.Register("homescreen.apply", m.handleHomeScreenApply)
+	m.server.Register("homescreen.wallpaper", m.handleHomeScreenWallpaper)
 	m.server.Register("homescreen.snapshots", m.handleHomeScreenSnapshots)
 	m.server.Register("homescreen.rollback", m.handleHomeScreenRollback)
 
-	// Step 6: AFC / HouseArrest files, direct DCIM media, Dual Cleaner & External Encrypted Backups
+	// Step 6: AFC / HouseArrest files, direct DCIM media, Profiles, Dual Cleaner & External Encrypted Backups
 	m.server.Register("files.list", m.handleFilesList)
+	m.server.Register("files.upload", m.handleFilesUpload)
+	m.server.Register("profiles.list", m.handleProfilesList)
+	m.server.Register("profiles.remove", m.handleProfilesRemove)
 	m.server.Register("media.index", m.handleMediaIndex)
 	m.server.Register("media.thumbnail", m.handleMediaThumbnail)
 	m.server.Register("media.export", m.handleMediaExport)
@@ -1017,6 +1024,131 @@ func (m *Manager) handleBackupConfigSet(ctx context.Context, params json.RawMess
 		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
 	}
 	return cfg, nil
+}
+
+func (m *Manager) handleHomeScreenWallpaper(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p struct {
+		UDID         string `json:"udid,omitempty"`
+		ForceRefresh bool   `json:"force_refresh,omitempty"`
+	}
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		res, err := services.FetchHomeScreenWallpaper(ctx, m.mux, *dev, m.cacheRoot, p.ForceRefresh)
+		if err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+		}
+		return res, nil
+	}
+	return services.HomeScreenWallpaperResult{UDID: m.effectiveUDID(ctx, p.UDID)}, nil
+}
+
+func (m *Manager) handleFilesUpload(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p struct {
+		UDID      string `json:"udid,omitempty"`
+		LocalPath string `json:"local_path"`
+		RemoteDir string `json:"remote_dir,omitempty"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || p.LocalPath == "" {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "local_path is required"}
+	}
+	dev, ok := m.resolveActiveDevice(ctx, p.UDID)
+	if !ok {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: "no connected USB iPhone"}
+	}
+	res, err := services.UploadAFCFile(ctx, m.mux, *dev, p.LocalPath, p.RemoteDir)
+	if err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return res, nil
+}
+
+func (m *Manager) handleAppsSharedFileUpload(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p struct {
+		UDID      string `json:"udid,omitempty"`
+		BundleID  string `json:"bundle_id"`
+		LocalPath string `json:"local_path"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || p.BundleID == "" || p.LocalPath == "" {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "bundle_id and local_path are required"}
+	}
+	dev, ok := m.resolveActiveDevice(ctx, p.UDID)
+	if !ok {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: "no connected USB iPhone"}
+	}
+	res, err := services.UploadHouseArrestFile(ctx, m.mux, *dev, p.BundleID, p.LocalPath)
+	if err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return res, nil
+}
+
+func (m *Manager) handleProfilesList(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p OverviewParams
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		list, err := services.ListConfigurationProfiles(ctx, m.mux, *dev)
+		if err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+		}
+		return services.ProfilesListResult{Profiles: list}, nil
+	}
+	return services.ProfilesListResult{Profiles: []services.ConfigurationProfile{}}, nil
+}
+
+func (m *Manager) handleProfilesRemove(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p struct {
+		UDID       string `json:"udid,omitempty"`
+		Identifier string `json:"identifier"`
+		UUID       string `json:"uuid,omitempty"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || p.Identifier == "" {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "identifier is required"}
+	}
+	dev, ok := m.resolveActiveDevice(ctx, p.UDID)
+	if !ok {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: "no connected USB iPhone"}
+	}
+	if err := services.RemoveConfigurationProfile(ctx, m.mux, *dev, p.Identifier, p.UUID); err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return map[string]any{"removed": true, "identifier": p.Identifier}, nil
+}
+
+func (m *Manager) handleSetWifiSync(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p struct {
+		UDID    string `json:"udid,omitempty"`
+		Enabled bool   `json:"enabled"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "invalid params"}
+	}
+	dev, ok := m.resolveActiveDevice(ctx, p.UDID)
+	if !ok {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: "no connected USB iPhone"}
+	}
+	if err := services.SetWifiSync(ctx, m.mux, *dev, p.Enabled); err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return map[string]any{"wifi_sync_enabled": p.Enabled}, nil
+}
+
+func (m *Manager) handleRestartDevice(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p OverviewParams
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	dev, ok := m.resolveActiveDevice(ctx, p.UDID)
+	if !ok {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: "no connected USB iPhone"}
+	}
+	if err := services.RestartDevice(ctx, m.mux, *dev); err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return map[string]any{"restarting": true}, nil
 }
 
 func (m *Manager) handleBackupList(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {

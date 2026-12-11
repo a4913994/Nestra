@@ -182,6 +182,27 @@ public struct VaultWorkspaceView: View {
                         }
                     }
 
+                    if surfaceMode == .files {
+                        Button {
+                            pickFilesToUploadToCurrentDir()
+                        } label: {
+                            HStack(spacing: 5) {
+                                if store.isUploadingFiles {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: "arrow.up.circle").font(.system(size: 10.5))
+                                }
+                                Text(store.isUploadingFiles ? "传入中…" : "传入文件…")
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+                        }
+                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                        .fixedSize()
+                        .disabled(store.isUploadingFiles)
+                        .help("从 Mac 传入文件到 iPhone 当前目录（根目录默认传入 /Downloads）")
+                    }
+
                     Button {
                         isRefreshing = true
                         Task {
@@ -738,6 +759,19 @@ public struct VaultWorkspaceView: View {
     }
 
     // MARK: - Helpers
+
+    private func pickFilesToUploadToCurrentDir() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "传入 iPhone"
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            let urls = panel.urls
+            let targetDir = store.currentFilePath == "/" ? "/Downloads" : store.currentFilePath
+            Task { await store.uploadFilesToDevice(urls: urls, remoteDir: targetDir) }
+        }
+    }
 
     private func pickBackupDestination() {
         let panel = NSOpenPanel()

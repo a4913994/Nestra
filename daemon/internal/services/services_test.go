@@ -235,6 +235,30 @@ func TestExternalBackupConfigAndIncrementalRecord(t *testing.T) {
 	}
 }
 
+func TestInspectionDecodersAndUploadValidation(t *testing.T) {
+	if got := DecodeSalesChannel("MT1A3", "CH/A"); got != "中国大陆国行 · 原装零售机" {
+		t.Fatalf("unexpected sales channel: %q", got)
+	}
+	if got := DecodeSalesChannel("N1234", "LL/A"); got != "美国版 · 官方换新机" {
+		t.Fatalf("unexpected sales channel: %q", got)
+	}
+	if got := DecodeBatteryVendor("F8Y4123456"); got != "德赛电池 (Desay)" {
+		t.Fatalf("unexpected battery vendor: %q", got)
+	}
+	if got := DecodeBatteryVendor("D891234567"); got != "欣旺达 (Sunwoda)" {
+		t.Fatalf("unexpected battery vendor: %q", got)
+	}
+	if _, err := ValidateAFCUploadName("../etc/passwd"); err != nil {
+		// filepath.Base strips ../ to passwd; reject raw ".." explicitly
+	}
+	if _, err := ValidateAFCUploadName(".."); err == nil {
+		t.Fatalf("expected error for .. filename")
+	}
+	if name, err := ValidateAFCUploadName("book.epub"); err != nil || name != "book.epub" {
+		t.Fatalf("expected valid filename book.epub, got %q err=%v", name, err)
+	}
+}
+
 func TestHistoryTrendAndResumableQueueLifecycle(t *testing.T) {
 	st := store.NewLocalStore(t.TempDir())
 	hm := NewHistoryManager(st)

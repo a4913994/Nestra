@@ -86,6 +86,13 @@ public struct DeviceSummary: Codable, Sendable, Equatable {
     public let buildVersion: String
     public let serialNumber: String?
     public let hardwareModel: String?
+    public let modelNumber: String?
+    public let regionInfo: String?
+    public let salesChannel: String?
+    public let activationState: String?
+    public let isSupervised: Bool?
+    public let organizationName: String?
+    public let wifiSyncEnabled: Bool?
     public let supportsUSB3: Bool?
     public let connectionType: String
     public let paired: Bool
@@ -100,6 +107,13 @@ public struct DeviceSummary: Codable, Sendable, Equatable {
         case buildVersion = "build_version"
         case serialNumber = "serial_number"
         case hardwareModel = "hardware_model"
+        case modelNumber = "model_number"
+        case regionInfo = "region_info"
+        case salesChannel = "sales_channel"
+        case activationState = "activation_state"
+        case isSupervised = "is_supervised"
+        case organizationName = "organization_name"
+        case wifiSyncEnabled = "wifi_sync_enabled"
         case supportsUSB3 = "supports_usb3"
         case connectionType = "connection_type"
         case paired
@@ -115,6 +129,13 @@ public struct DeviceSummary: Codable, Sendable, Equatable {
         buildVersion: String,
         serialNumber: String? = nil,
         hardwareModel: String? = nil,
+        modelNumber: String? = nil,
+        regionInfo: String? = nil,
+        salesChannel: String? = nil,
+        activationState: String? = nil,
+        isSupervised: Bool? = nil,
+        organizationName: String? = nil,
+        wifiSyncEnabled: Bool? = nil,
         supportsUSB3: Bool? = nil,
         connectionType: String,
         paired: Bool,
@@ -128,6 +149,13 @@ public struct DeviceSummary: Codable, Sendable, Equatable {
         self.buildVersion = buildVersion
         self.serialNumber = serialNumber
         self.hardwareModel = hardwareModel
+        self.modelNumber = modelNumber
+        self.regionInfo = regionInfo
+        self.salesChannel = salesChannel
+        self.activationState = activationState
+        self.isSupervised = isSupervised
+        self.organizationName = organizationName
+        self.wifiSyncEnabled = wifiSyncEnabled
         self.supportsUSB3 = supportsUSB3
         self.connectionType = connectionType
         self.paired = paired
@@ -207,6 +235,7 @@ public struct BatteryInfo: Codable, Sendable, Equatable {
     public let adapterCurrentMa: Int?
     public let isWirelessCharging: Bool?
     public let batterySerial: String?
+    public let batteryVendor: String?
     public let lifetimeMaxTempC: Double?
     public let lifetimeMinTempC: Double?
     public let lifetimeAvgTempC: Double?
@@ -231,6 +260,7 @@ public struct BatteryInfo: Codable, Sendable, Equatable {
         case adapterCurrentMa = "adapter_current_ma"
         case isWirelessCharging = "is_wireless_charging"
         case batterySerial = "battery_serial"
+        case batteryVendor = "battery_vendor"
         case lifetimeMaxTempC = "lifetime_max_temp_c"
         case lifetimeMinTempC = "lifetime_min_temp_c"
         case lifetimeAvgTempC = "lifetime_avg_temp_c"
@@ -256,6 +286,7 @@ public struct BatteryInfo: Codable, Sendable, Equatable {
         adapterCurrentMa: Int? = nil,
         isWirelessCharging: Bool? = nil,
         batterySerial: String? = nil,
+        batteryVendor: String? = nil,
         lifetimeMaxTempC: Double? = nil,
         lifetimeMinTempC: Double? = nil,
         lifetimeAvgTempC: Double? = nil,
@@ -279,6 +310,7 @@ public struct BatteryInfo: Codable, Sendable, Equatable {
         self.adapterCurrentMa = adapterCurrentMa
         self.isWirelessCharging = isWirelessCharging
         self.batterySerial = batterySerial
+        self.batteryVendor = batteryVendor
         self.lifetimeMaxTempC = lifetimeMaxTempC
         self.lifetimeMinTempC = lifetimeMinTempC
         self.lifetimeAvgTempC = lifetimeAvgTempC

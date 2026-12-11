@@ -183,6 +183,73 @@ public struct HomeScreenApplyResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct HomeScreenWallpaperResult: Codable, Sendable, Equatable {
+    public let udid: String
+    public let localPath: String
+    public let byteSize: Int64
+    public let cached: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case udid, cached
+        case localPath = "local_path"
+        case byteSize = "byte_size"
+    }
+}
+
+public struct FileUploadResult: Codable, Sendable, Equatable {
+    public let localPath: String
+    public let remotePath: String
+    public let byteSize: Int64
+    public let sha256: String
+
+    enum CodingKeys: String, CodingKey {
+        case sha256
+        case localPath = "local_path"
+        case remotePath = "remote_path"
+        case byteSize = "byte_size"
+    }
+}
+
+public struct ConfigurationProfile: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { identifier.isEmpty ? uuid : identifier }
+    public let uuid: String
+    public let identifier: String
+    public let displayName: String
+    public let organization: String?
+    public let description: String?
+    public let isManaged: Bool
+    public let isEncrypted: Bool
+    public let version: Int
+
+    enum CodingKeys: String, CodingKey {
+        case uuid, identifier, organization, description, version
+        case displayName = "display_name"
+        case isManaged = "is_managed"
+        case isEncrypted = "is_encrypted"
+    }
+}
+
+public struct ProfilesListResult: Codable, Sendable, Equatable {
+    public let profiles: [ConfigurationProfile]
+}
+
+public struct ProfileRemoveResult: Codable, Sendable, Equatable {
+    public let removed: Bool
+    public let identifier: String
+}
+
+public struct WifiSyncResult: Codable, Sendable, Equatable {
+    public let wifiSyncEnabled: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case wifiSyncEnabled = "wifi_sync_enabled"
+    }
+}
+
+public struct DeviceRestartResult: Codable, Sendable, Equatable {
+    public let restarting: Bool
+}
+
 public struct HomeScreenSnapshotsResult: Codable, Sendable, Equatable {
     public let snapshots: [HomeScreenSnapshot]
 }

@@ -32,10 +32,12 @@ const (
 	afcOpFileOpen   = 0x0D
 	afcOpFileOpenR  = 0x0E
 	afcOpFileRead   = 0x0F
+	afcOpFileWrite  = 0x10
 	afcOpFileClose  = 0x14
 
-	afcModeReadOnly uint64 = 1
-	largeVideoBytes int64  = 100 * 1000 * 1000 // 100 MB
+	afcModeReadOnly  uint64 = 1
+	afcModeWriteOnly uint64 = 3
+	largeVideoBytes  int64  = 100 * 1000 * 1000 // 100 MB
 )
 
 type DeviceMediaItem struct {
@@ -566,6 +568,180 @@ func afcFileRead(conn net.Conn, pktNum *uint64, handle, maxBytes uint64) ([]byte
 		return body, nil
 	}
 	return nil, nil
+}
+
+type FileUploadResult struct {
+	LocalPath  string `json:"local_path"`
+	RemotePath string `json:"remote_path"`
+	ByteSize   int64  `json:"byte_size"`
+	SHA256     string `json:"sha256"`
+}
+
+// ValidateAFCUploadName rejects path traversal or empty filenames before writing to an iPhone via AFC/HouseArrest.
+func ValidateAFCUploadName(name string) (string, error) {
+	clean := filepath.Base(strings.TrimSpace(name))
+	if clean == "" || clean == "." || clean == ".." || strings.ContainsAny(clean, "/\\\x00") {
+		return "", fmt.Errorf("invalid upload filename: %q", name)
+	}
+	return clean, nil
+}
+
+// UploadAFCFile writes a local Mac file into a directory on the connected iPhone via com.apple.afc (e.g. /Downloads).
+func UploadAFCFile(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice, localPath, remoteDir string) (FileUploadResult, error) {
+	fileName, err := ValidateAFCUploadName(filepath.Base(localPath))
+	if err != nil {
+		return FileUploadResult{}, err
+	}
+	if remoteDir == "" {
+		remoteDir = "/Downloads"
+	}
+	cleanDir := path.Clean("/" + strings.TrimPrefix(remoteDir, "/"))
+	if strings.Contains(cleanDir, "..") {
+		return FileUploadResult{}, fmt.Errorf("invalid remote directory: %s", remoteDir)
+	}
+	remotePath := path.Join(cleanDir, fileName)
+
+	conn, err := dialLockdownService(ctx, mux, dev, "com.apple.afc")
+	if err != nil {
+		return FileUploadResult{}, err
+	}
+	defer conn.Close()
+
+	var pkt uint64 = 1
+	written, digest, err := afcUploadLocalFile(conn, &pkt, localPath, remotePath)
+	if err != nil {
+		return FileUploadResult{}, err
+	}
+	return FileUploadResult{
+		LocalPath:  localPath,
+		RemotePath: remotePath,
+		ByteSize:   written,
+		SHA256:     digest,
+	}, nil
+}
+
+// UploadHouseArrestFile writes a local Mac file into an app's shared /Documents container via HouseArrest VendDocuments.
+func UploadHouseArrestFile(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice, bundleID, localPath string) (FileUploadResult, error) {
+	fileName, err := ValidateAFCUploadName(filepath.Base(localPath))
+	if err != nil {
+		return FileUploadResult{}, err
+	}
+	remotePath := path.Join("/Documents", fileName)
+
+	conn, err := dialHouseArrestVendDocuments(ctx, mux, dev, bundleID)
+	if err != nil {
+		return FileUploadResult{}, err
+	}
+	defer conn.Close()
+
+	var pkt uint64 = 1
+	written, digest, err := afcUploadLocalFile(conn, &pkt, localPath, remotePath)
+	if err != nil {
+		return FileUploadResult{}, err
+	}
+	return FileUploadResult{
+		LocalPath:  localPath,
+		RemotePath: remotePath,
+		ByteSize:   written,
+		SHA256:     digest,
+	}, nil
+}
+
+func afcUploadLocalFile(conn net.Conn, pktNum *uint64, localPath, remotePath string) (int64, string, error) {
+	f, err := os.Open(localPath)
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+
+	handle, err := afcFileOpen(conn, pktNum, remotePath, afcModeWriteOnly)
+	if err != nil {
+		return 0, "", fmt.Errorf("open remote %s for write: %w", remotePath, err)
+	}
+	defer afcFileClose(conn, pktNum, handle)
+
+	buf := make([]byte, 128*1024)
+	hasher := sha256.New()
+	var total int64
+	for {
+		n, rErr := f.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			if wErr := afcFileWrite(conn, pktNum, handle, chunk); wErr != nil {
+				return total, "", wErr
+			}
+			_, _ = hasher.Write(chunk)
+			total += int64(n)
+		}
+		if rErr == io.EOF {
+			break
+		}
+		if rErr != nil {
+			return total, "", rErr
+		}
+	}
+	return total, hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+func afcFileWrite(conn net.Conn, pktNum *uint64, handle uint64, data []byte) error {
+	hdrData := make([]byte, 8)
+	binary.LittleEndian.PutUint64(hdrData[0:8], handle)
+	_, _, err := afcRequestWithPayload(conn, pktNum, afcOpFileWrite, hdrData, data)
+	return err
+}
+
+func afcRequestWithPayload(conn net.Conn, pktNum *uint64, op uint64, headerData, payloadData []byte) (uint64, []byte, error) {
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	thisLen := uint64(afcHeaderLen + len(headerData))
+	entireLen := thisLen + uint64(len(payloadData))
+	hdr := make([]byte, afcHeaderLen)
+	copy(hdr[0:8], afcMagic)
+	binary.LittleEndian.PutUint64(hdr[8:16], entireLen)
+	binary.LittleEndian.PutUint64(hdr[16:24], thisLen)
+	binary.LittleEndian.PutUint64(hdr[24:32], *pktNum)
+	binary.LittleEndian.PutUint64(hdr[32:40], op)
+	*pktNum++
+
+	if _, err := conn.Write(hdr); err != nil {
+		return 0, nil, err
+	}
+	if len(headerData) > 0 {
+		if _, err := conn.Write(headerData); err != nil {
+			return 0, nil, err
+		}
+	}
+	if len(payloadData) > 0 {
+		if _, err := conn.Write(payloadData); err != nil {
+			return 0, nil, err
+		}
+	}
+
+	respHdr := make([]byte, afcHeaderLen)
+	if _, err := io.ReadFull(conn, respHdr); err != nil {
+		return 0, nil, err
+	}
+	if string(respHdr[0:8]) != afcMagic {
+		return 0, nil, fmt.Errorf("invalid AFC magic")
+	}
+	respEntire := binary.LittleEndian.Uint64(respHdr[8:16])
+	respOp := binary.LittleEndian.Uint64(respHdr[32:40])
+	if respEntire < afcHeaderLen || respEntire > 32*1024*1024 {
+		return 0, nil, fmt.Errorf("invalid AFC frame size: %d", respEntire)
+	}
+	bodyLen := int(respEntire - afcHeaderLen)
+	body := make([]byte, bodyLen)
+	if bodyLen > 0 {
+		if _, err := io.ReadFull(conn, body); err != nil {
+			return 0, nil, err
+		}
+	}
+	if respOp == afcOpStatus && len(body) >= 8 {
+		code := binary.LittleEndian.Uint64(body[0:8])
+		if code != 0 {
+			return respOp, body, fmt.Errorf("AFC write error code %d", code)
+		}
+	}
+	return respOp, body, nil
 }
 
 func afcFileClose(conn net.Conn, pktNum *uint64, handle uint64) {

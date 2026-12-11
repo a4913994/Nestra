@@ -188,7 +188,12 @@ public final class NestCleanAppStore {
     public var canUndoHomeScreenEdit: Bool { !homeScreenUndoStack.isEmpty }
     public private(set) var homeScreenJustSavedPulse = false
     public private(set) var isApplyingHomeScreen = false
+    public private(set) var homeScreenWallpaperPath: String?
+    public var showHomeScreenWallpaper = false
     public private(set) var homeScreenSnapshots: [HomeScreenSnapshot] = []
+    public private(set) var configurationProfiles: [ConfigurationProfile] = []
+    public private(set) var isLoadingProfiles = false
+    public private(set) var isUploadingFiles = false
     public private(set) var currentFilePath = "/"
     public private(set) var fileEntries: [DeviceFileEntry] = []
     public var backupConfig = BackupConfig(destinationPath: "", encrypted: true, autoOnPlugIn: false)
@@ -2625,6 +2630,176 @@ public final class NestCleanAppStore {
             }
         } catch {
             showToast(.error, "删除共享文件失败：\(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Real USB Protocols: Wallpaper, Reverse File Upload (Mac -> iPhone), MCInstall Profiles, Wi-Fi Sync & Restart
+
+    public func loadHomeScreenWallpaper(forceRefresh: Bool = false) async {
+        do {
+            let res = try await client.fetchHomeScreenWallpaper(udid: overview?.device.udid, forceRefresh: forceRefresh)
+            if !res.localPath.isEmpty && FileManager.default.fileExists(atPath: res.localPath) {
+                self.homeScreenWallpaperPath = res.localPath
+                self.showHomeScreenWallpaper = true
+            } else {
+                showToast(.info, "当前 iPhone 壁纸未返回静态 PNG（可能是天文/动态壁纸）")
+            }
+        } catch {
+            showToast(.warning, error.localizedDescription)
+        }
+    }
+
+    public func exportHomeScreenWallpaperToMac() {
+        guard let src = homeScreenWallpaperPath, FileManager.default.fileExists(atPath: src) else {
+            showToast(.info, "请先读取真机壁纸")
+            return
+        }
+        let destDir = archiveDirectory
+        try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        let devName = (overview?.device.name ?? "iPhone").replacingOccurrences(of: "/", with: "-")
+        let dest = destDir.appendingPathComponent("\(devName)-主屏壁纸.png")
+        try? FileManager.default.removeItem(at: dest)
+        do {
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: src), to: dest)
+            showToast(.success, "已导出高清壁纸原图至「\(destDir.lastPathComponent)」")
+            NSWorkspace.shared.activateFileViewerSelecting([dest])
+        } catch {
+            showToast(.error, "导出壁纸失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func uploadFilesToDevice(urls: [URL], remoteDir: String) async {
+        guard !urls.isEmpty, !isUploadingFiles else { return }
+        isUploadingFiles = true
+        defer { isUploadingFiles = false }
+        var uploadedCount = 0
+        var totalBytes: Int64 = 0
+        for url in urls {
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { continue }
+            do {
+                let res = try await client.uploadAFCFile(localPath: url.path, remoteDir: remoteDir, udid: overview?.device.udid)
+                uploadedCount += 1
+                totalBytes += res.byteSize
+            } catch {
+                showToast(.error, "传入「\(url.lastPathComponent)」失败：\(error.localizedDescription)")
+            }
+        }
+        if uploadedCount > 0 {
+            await loadFiles(path: remoteDir)
+            showToast(.success, "已传入 \(uploadedCount) 个文件至 \(remoteDir)（\(ByteFormat.gbString(totalBytes))）")
+        }
+    }
+
+    public func uploadFilesToAppSharedDocs(bundleID: String, urls: [URL]) async {
+        guard !urls.isEmpty, !isUploadingFiles else { return }
+        isUploadingFiles = true
+        defer { isUploadingFiles = false }
+        var uploadedCount = 0
+        var totalBytes: Int64 = 0
+        for url in urls {
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { continue }
+            do {
+                let res = try await client.uploadAppSharedFile(bundleID: bundleID, localPath: url.path, udid: overview?.device.udid)
+                uploadedCount += 1
+                totalBytes += res.byteSize
+            } catch {
+                showToast(.error, "传入「\(url.lastPathComponent)」失败：\(error.localizedDescription)")
+            }
+        }
+        if uploadedCount > 0 {
+            await loadAppSharedFiles(bundleID: bundleID)
+            showToast(.success, "已传入 \(uploadedCount) 个文件至应用共享文档（\(ByteFormat.gbString(totalBytes))）")
+        }
+    }
+
+    public func loadConfigurationProfiles() async {
+        guard !isLoadingProfiles else { return }
+        isLoadingProfiles = true
+        defer { isLoadingProfiles = false }
+        do {
+            let res = try await client.listConfigurationProfiles(udid: overview?.device.udid)
+            self.configurationProfiles = res.profiles
+        } catch {
+            showToast(.warning, "读取描述文件失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func removeConfigurationProfile(_ profile: ConfigurationProfile) async {
+        do {
+            let res = try await client.removeConfigurationProfile(
+                identifier: profile.identifier,
+                uuid: profile.uuid,
+                udid: overview?.device.udid
+            )
+            if res.removed {
+                configurationProfiles.removeAll { $0.id == profile.id }
+                showToast(.success, "已移除描述文件「\(profile.displayName)」")
+            }
+        } catch {
+            showToast(.error, "移除描述文件失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func toggleWifiSync(_ enabled: Bool) async {
+        do {
+            _ = try await client.setWifiSync(enabled: enabled, udid: overview?.device.udid)
+            if let udid = overview?.device.udid, let fresh = try? await client.deviceOverview(udid: udid) {
+                self.overview = fresh
+            }
+            showToast(.success, enabled ? "已开启 iPhone Wi-Fi 无线连接（同局域网免线可读）" : "已关闭 iPhone Wi-Fi 无线连接")
+        } catch {
+            showToast(.error, "设置 Wi-Fi 无线连接失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func restartConnectedDevice() async {
+        do {
+            _ = try await client.restartDevice(udid: overview?.device.udid)
+            showToast(.info, "已向 iPhone 发送安全重启指令")
+        } catch {
+            showToast(.error, "发送重启指令失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func exportHardwareInspectionReport() {
+        guard let ov = overview else { return }
+        let dev = ov.device
+        let bat = ov.battery
+        let lines: [String] = [
+            "# NestClean 原装验机与硬件健康报告",
+            "",
+            "- **生成时间**：\(ISO8601DateFormatter().string(from: Date()))",
+            "- **设备名称**：\(dev.name)",
+            "- **机型型号**：\(dev.modelName)（\(dev.productType)）",
+            "- **销售渠道**：\(dev.salesChannel ?? "未解析")（\(dev.modelNumber ?? "—") \(dev.regionInfo ?? "")）",
+            "- **序列号**：\(dev.serialNumber ?? "—")",
+            "- **系统版本**：iOS \(dev.productVersion) (\(dev.buildVersion))",
+            "- **监管锁 (MDM)**：\((dev.isSupervised ?? false) ? "已受企业监管（\(dev.organizationName ?? "未知组织")）" : "无监管锁（个人零售设备）")",
+            "- **激活状态**：\(dev.activationState ?? "—")",
+            "",
+            "## 电池深度健康",
+            "- **电池健康度**：\(bat.healthPercent.map { "\($0)%" } ?? "—")",
+            "- **循环次数**：\(bat.cycleCount.map { "\($0) 次" } ?? "—")",
+            "- **实际 / 设计容量**：\(bat.nominalCapacityMah.map(String.init) ?? "—") / \(bat.designCapacityMah.map(String.init) ?? "—") mAh",
+            "- **电池代工厂**：\(bat.batteryVendor ?? "—")（序列号：\(bat.batterySerial ?? "—")）",
+            "",
+            "## 存储与描述文件",
+            "- **总容量 / 已用 / 可用**：\(ByteFormat.gbString(ov.storage.totalBytes)) / \(ByteFormat.gbString(ov.storage.usedBytes)) / \(ByteFormat.gbString(ov.storage.availableBytes))",
+            "- **已安装第三方应用**：\(apps.count) 个",
+            "- **已安装配置描述文件**：\(configurationProfiles.count) 个",
+        ]
+        let md = lines.joined(separator: "\n") + "\n"
+        try? FileManager.default.createDirectory(at: archiveDirectory, withIntermediateDirectories: true)
+        let safeName = dev.name.replacingOccurrences(of: "/", with: "-")
+        let out = archiveDirectory.appendingPathComponent("\(safeName)-验机与健康报告.md")
+        do {
+            try md.write(to: out, atomically: true, encoding: .utf8)
+            showToast(.success, "验机报告已导出至「\(archiveDirectory.lastPathComponent)」")
+            NSWorkspace.shared.activateFileViewerSelecting([out])
+        } catch {
+            showToast(.error, "导出报告失败：\(error.localizedDescription)")
         }
     }
 

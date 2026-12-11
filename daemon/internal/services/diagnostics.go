@@ -17,18 +17,25 @@ type EvidenceItem struct {
 }
 
 type DeviceSummary struct {
-	UDID           string `json:"udid"`
-	Name           string `json:"name"`
-	ProductType    string `json:"product_type"`
-	ModelName      string `json:"model_name"`
-	ProductVersion string `json:"product_version"`
-	BuildVersion   string `json:"build_version"`
-	SerialNumber   string `json:"serial_number,omitempty"`
-	HardwareModel  string `json:"hardware_model,omitempty"`
-	SupportsUSB3   bool   `json:"supports_usb3"`
-	ConnectionType string `json:"connection_type"`
-	Paired         bool   `json:"paired"`
-	IsDemo         bool   `json:"is_demo"`
+	UDID             string `json:"udid"`
+	Name             string `json:"name"`
+	ProductType      string `json:"product_type"`
+	ModelName        string `json:"model_name"`
+	ProductVersion   string `json:"product_version"`
+	BuildVersion     string `json:"build_version"`
+	SerialNumber     string `json:"serial_number,omitempty"`
+	HardwareModel    string `json:"hardware_model,omitempty"`
+	ModelNumber      string `json:"model_number,omitempty"`
+	RegionInfo       string `json:"region_info,omitempty"`
+	SalesChannel     string `json:"sales_channel,omitempty"`
+	ActivationState  string `json:"activation_state,omitempty"`
+	IsSupervised     bool   `json:"is_supervised"`
+	OrganizationName string `json:"organization_name,omitempty"`
+	WifiSyncEnabled  bool   `json:"wifi_sync_enabled"`
+	SupportsUSB3     bool   `json:"supports_usb3"`
+	ConnectionType   string `json:"connection_type"`
+	Paired           bool   `json:"paired"`
+	IsDemo           bool   `json:"is_demo"`
 }
 
 type StorageBreakdown struct {
@@ -57,6 +64,7 @@ type BatteryInfo struct {
 	AdapterCurrentMa      *int     `json:"adapter_current_ma,omitempty"`
 	IsWirelessCharging    *bool    `json:"is_wireless_charging,omitempty"`
 	BatterySerial         string   `json:"battery_serial,omitempty"`
+	BatteryVendor         string   `json:"battery_vendor,omitempty"`
 	LifetimeMaxTempC      *float64 `json:"lifetime_max_temp_c,omitempty"`
 	LifetimeMinTempC      *float64 `json:"lifetime_min_temp_c,omitempty"`
 	LifetimeAvgTempC      *float64 `json:"lifetime_avg_temp_c,omitempty"`
@@ -180,6 +188,25 @@ func FetchOverview(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedD
 			overview.Device.BuildVersion = plist.GetString(root, "BuildVersion")
 			overview.Device.SerialNumber = plist.GetString(root, "SerialNumber")
 			overview.Device.HardwareModel = plist.GetString(root, "HardwareModel")
+			overview.Device.ModelNumber = plist.GetString(root, "ModelNumber")
+			overview.Device.RegionInfo = plist.GetString(root, "RegionInfo")
+			overview.Device.SalesChannel = DecodeSalesChannel(overview.Device.ModelNumber, overview.Device.RegionInfo)
+			overview.Device.ActivationState = plist.GetString(root, "ActivationState")
+		}
+	}
+
+	// 2b. Supervision (MDM) & Wi-Fi Sync domain checks (requires paired session).
+	if overview.Device.Paired {
+		if rawChap, err := ld.GetValue("com.apple.mobile.chaperone", ""); err == nil {
+			if cm, ok := plist.AsDict(rawChap); ok {
+				overview.Device.IsSupervised, _ = plist.GetBool(cm, "DeviceIsSupervised")
+				overview.Device.OrganizationName = plist.GetString(cm, "OrganizationName")
+			}
+		}
+		if rawWifi, err := ld.GetValue("com.apple.mobile.wireless_lockdown", "EnableWifiConnections"); err == nil {
+			if b, ok := rawWifi.(bool); ok {
+				overview.Device.WifiSyncEnabled = b
+			}
 		}
 	}
 
@@ -303,6 +330,7 @@ func FetchOverview(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedD
 			}
 			if diag.batterySerial != "" {
 				overview.Battery.BatterySerial = diag.batterySerial
+				overview.Battery.BatteryVendor = DecodeBatteryVendor(diag.batterySerial)
 			}
 			if diag.hasMaxTemp {
 				mt := diag.maxTempC
@@ -550,4 +578,37 @@ func BuildDemoOverview() *DeviceOverview {
 		},
 		FetchedAt: time.Now().UTC().Format(time.RFC3339),
 	}
+}
+
+// SetWifiSync toggles `com.apple.mobile.wireless_lockdown` EnableWifiConnections via lockdownd SetValue.
+func SetWifiSync(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice, enabled bool) error {
+	pair, err := mux.ReadPairRecord(ctx, dev.UDID)
+	if err != nil {
+		return fmt.Errorf("请先在 iPhone 上信任此电脑：%w", err)
+	}
+	ld, err := lockdown.Dial(ctx, mux, dev.DeviceID)
+	if err != nil {
+		return err
+	}
+	defer ld.Close()
+	if err := ld.StartSession(pair); err != nil {
+		return err
+	}
+	return ld.SetValue("com.apple.mobile.wireless_lockdown", "EnableWifiConnections", enabled)
+}
+
+// RestartDevice sends a clean `Restart` command via `com.apple.mobile.diagnostics_relay`.
+func RestartDevice(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice) error {
+	conn, err := dialLockdownService(ctx, mux, dev, "com.apple.mobile.diagnostics_relay")
+	if err != nil {
+		return fmt.Errorf("连接诊断服务失败：%w", err)
+	}
+	defer conn.Close()
+	if err := writeLengthPrefixedPlist(conn, map[string]any{
+		"Request": "Restart",
+	}); err != nil {
+		return err
+	}
+	_, _ = readLengthPrefixedPlistWithTimeout(conn, 3*time.Second)
+	return nil
 }

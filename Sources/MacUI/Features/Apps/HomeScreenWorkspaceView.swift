@@ -222,6 +222,39 @@ public struct HomeScreenWorkspaceView: View {
 
             NestGlassGroup(spacing: 10) {
                 HStack(spacing: 8) {
+                    // Toggle Real iPhone Wallpaper Background (`getHomeScreenWallpaperPNGData`)
+                    Button {
+                        if store.showHomeScreenWallpaper {
+                            store.showHomeScreenWallpaper = false
+                        } else if store.homeScreenWallpaperPath != nil {
+                            store.showHomeScreenWallpaper = true
+                        } else {
+                            Task { await store.loadHomeScreenWallpaper() }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: store.showHomeScreenWallpaper ? "photo.fill" : "photo")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(store.showHomeScreenWallpaper ? NestColors.persimmon : NestColors.textSecondary)
+                            Text("真机壁纸")
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                    .fixedSize()
+                    .contextMenu {
+                        Button("从 iPhone 重新读取壁纸") {
+                            Task { await store.loadHomeScreenWallpaper(forceRefresh: true) }
+                        }
+                        if store.homeScreenWallpaperPath != nil {
+                            Button("导出高清壁纸原图到 Mac") {
+                                store.exportHomeScreenWallpaperToMac()
+                            }
+                        }
+                    }
+                    .help("显示或隐藏 iPhone 真实主屏壁纸（右键可导出原图）")
+
                     // Direct `+ 新建文件夹` button (creates a folder on page 1 or packs selected apps!)
                     Button {
                         newFolderNameInput = ""
@@ -628,6 +661,19 @@ public struct HomeScreenWorkspaceView: View {
                     Spacer(minLength: 0)
                 }
                 .frame(minWidth: 224, maxWidth: 224, minHeight: 312, alignment: .topLeading)
+            }
+            .background {
+                if store.showHomeScreenWallpaper,
+                   let path = store.homeScreenWallpaperPath,
+                   let nsImg = NSImage(contentsOfFile: path) {
+                    Image(nsImage: nsImg)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .blur(radius: 10)
+                        .overlay(Color.black.opacity(scheme == .dark ? 0.42 : 0.20))
+                        .clipShape(RoundedRectangle(cornerRadius: NestGlassRadius.lg, style: .continuous))
+                        .allowsHitTesting(false)
+                }
             }
             .dropDestination(for: String.self) { items, _ in
                 guard let draggedBundleID = items.first, let cur = displayedLayout else { return false }

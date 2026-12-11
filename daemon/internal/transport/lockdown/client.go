@@ -134,6 +134,23 @@ func (c *Client) GetValue(domain, key string) (any, error) {
 	return resp["Value"], nil
 }
 
+// SetValue updates a writable lockdownd domain key (e.g., com.apple.mobile.wireless_lockdown EnableWifiConnections).
+func (c *Client) SetValue(domain, key string, value any) error {
+	req := map[string]any{
+		"Label":   "NestClean",
+		"Request": "SetValue",
+		"Value":   value,
+	}
+	if domain != "" {
+		req["Domain"] = domain
+	}
+	if key != "" {
+		req["Key"] = key
+	}
+	_, err := c.sendAndReceive(req)
+	return err
+}
+
 // StartService asks lockdownd to start a named iOS service (e.g., com.apple.afc, com.apple.mobile.installation_proxy)
 // and returns the service port and whether SSL is required.
 func (c *Client) StartService(serviceName string) (uint16, bool, error) {

@@ -3,11 +3,16 @@ import DesignTokens
 import DeviceModels
 import SwiftUI
 
-/// Precision 2-column medical-grade Hardware Diagnostics modal sheet (real lockdownd + IOPMPowerSource telemetry).
+/// Flagship Liquid-Glass-Design-Spec Hardware Inspection & MCInstall Profile Audit Modal:
+/// - Real lockdownd inspection: Sales Channel (国行/港版/美版 + 零售/官换/官翻), MDM Supervision lock, Battery OEM vendor
+/// - Real `com.apple.mobile.MCInstall` configuration profile audit + safe removal
+/// - 1-click Markdown Inspection Report export
 public struct HardwareDiagnosticsModalView: View {
     @Environment(\.colorScheme) private var scheme
     let store: NestCleanAppStore
     let onClose: () -> Void
+
+    @State private var pendingRemoveProfile: ConfigurationProfile?
 
     public init(store: NestCleanAppStore, onClose: @escaping () -> Void) {
         self.store = store
@@ -15,12 +20,24 @@ public struct HardwareDiagnosticsModalView: View {
     }
 
     public var body: some View {
+        let shellShape = RoundedRectangle(cornerRadius: NestGlassRadius.xxl, style: .continuous)
+
         VStack(spacing: 0) {
-            HStack(alignment: .center) {
+            // Header
+            HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("硬件检测")
-                        .font(NestFont.pageTitle)
-                        .foregroundStyle(NestColors.textPrimary)
+                    HStack(spacing: 8) {
+                        Text("硬件验机与安全档案")
+                            .font(NestFont.pageTitle)
+                            .foregroundStyle(NestColors.textPrimary)
+                        if let ov = store.overview {
+                            if ov.device.isSupervised == true {
+                                NestGlassMicroBadge("企业监管锁 (MDM)", tint: NestColors.coral)
+                            } else {
+                                NestGlassMicroBadge("无监管锁", tint: NestColors.celadon)
+                            }
+                        }
+                    }
                     if let ov = store.overview {
                         Text("\(ov.device.modelName) · iOS \(ov.device.productVersion) (\(ov.device.buildVersion))")
                             .font(NestFont.caption)
@@ -28,159 +45,243 @@ public struct HardwareDiagnosticsModalView: View {
                     }
                 }
                 Spacer()
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(NestColors.textSecondary)
-                        .frame(width: 26, height: 26)
-                        .background(NestColors.elevatedSurface(for: scheme), in: Circle())
+                NestGlassGroup(spacing: 10) {
+                    HStack(spacing: 8) {
+                        Button {
+                            store.exportHardwareInspectionReport()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "square.and.arrow.up").font(.system(size: 10.5))
+                                Text("导出验机报告")
+                            }
+                        }
+                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+
+                        Button(action: onClose) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(NestColors.textSecondary)
+                                .frame(width: NestControlHeight.sm, height: NestControlHeight.sm)
+                                .nestLiquidGlassCircle(interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 26)
-            .padding(.top, 22)
-            .padding(.bottom, 16)
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
 
             NestHairlineDivider()
 
             if let ov = store.overview {
-                // Left Column: Device Storage & Core Battery Summary
-                HStack(alignment: .top, spacing: 36) {
-                    VStack(alignment: .leading, spacing: 20) {
-                        sectionBlock("设备与接口") {
-                            specRow("机型型号", "\(ov.device.modelName) (\(ov.device.productType))")
-                            if let hw = ov.device.hardwareModel, !hw.isEmpty {
-                                specRow("硬件代号", hw)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(alignment: .top, spacing: 16) {
+                            // Left Column: Real Authenticity & Hardware Specs
+                            NestInsetCard(padding: 0) {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    cardTitle("原装验机身份")
+                                    NestInsetHairline()
+                                    specRow("机型型号", "\(ov.device.modelName) (\(ov.device.productType))")
+                                    if let channel = ov.device.salesChannel, !channel.isEmpty {
+                                        NestInsetHairline()
+                                        specRow("销售版本", channel, tint: NestColors.celadon)
+                                    }
+                                    if let mn = ov.device.modelNumber, !mn.isEmpty {
+                                        NestInsetHairline()
+                                        specRow("型号号码", "\(mn) \(ov.device.regionInfo ?? "")", mono: true)
+                                    }
+                                    if let sn = ov.device.serialNumber, !sn.isEmpty {
+                                        NestInsetHairline()
+                                        specRow("序列号", sn, mono: true)
+                                    }
+                                    NestInsetHairline()
+                                    specRow(
+                                        "监管锁 (MDM)",
+                                        ov.device.isSupervised == true
+                                            ? "已受监管（\(ov.device.organizationName ?? "企业")）"
+                                            : "无监管锁（正常个人机）",
+                                        tint: ov.device.isSupervised == true ? NestColors.coral : NestColors.celadon
+                                    )
+                                    if let act = ov.device.activationState, !act.isEmpty {
+                                        NestInsetHairline()
+                                        specRow("激活状态", act == "Activated" ? "官方已激活" : act)
+                                    }
+                                    NestInsetHairline()
+                                    let usbCap = (ov.device.supportsUSB3 ?? false) ? "USB 3 (10 Gb/s)" : "USB 2.0 (480 Mb/s)"
+                                    specRow("接口上限", usbCap)
+                                }
                             }
-                            if let sn = ov.device.serialNumber, !sn.isEmpty {
-                                specRow("序列号", sn, mono: true)
+                            .frame(maxWidth: .infinity)
+
+                            // Right Column: Battery OEM + Storage + Wireless Sync
+                            NestInsetCard(padding: 0) {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    cardTitle("电池与连接状态")
+                                    NestInsetHairline()
+                                    specRow("当前电量", "\(ov.battery.levelPercent)%", tint: NestColors.celadon)
+                                    if let health = ov.battery.healthPercent {
+                                        NestInsetHairline()
+                                        specRow("最大容量", "\(health)%", tint: health >= 80 ? NestColors.celadon : NestColors.amber)
+                                    }
+                                    if let cycles = ov.battery.cycleCount {
+                                        NestInsetHairline()
+                                        specRow("循环次数", "\(cycles) 次")
+                                    }
+                                    if let vendor = ov.battery.batteryVendor, !vendor.isEmpty {
+                                        NestInsetHairline()
+                                        specRow("电芯代工厂", vendor)
+                                    }
+                                    NestInsetHairline()
+                                    specRow("Wi-Fi 无线连接", (ov.device.wifiSyncEnabled ?? false) ? "已开启" : "未开启")
+                                    NestInsetHairline()
+                                    specRow("存储可用", "\(ByteFormat.gbString(ov.storage.availableBytes)) / \(ByteFormat.gbString(ov.storage.totalBytes))")
+                                    NestInsetHairline()
+                                    Button {
+                                        onClose()
+                                        store.showBatteryHealthModal = true
+                                    } label: {
+                                        HStack {
+                                            Text("打开电池深度档案（功率 · 温度 · 生涯记录）")
+                                                .font(NestFont.captionMedium)
+                                                .foregroundStyle(NestColors.persimmon)
+                                            Spacer()
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(NestColors.persimmon)
+                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 10)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
-                            specRow("系统版本", "iOS \(ov.device.productVersion) (\(ov.device.buildVersion))")
-                            specRow("配对状态", ov.device.paired ? "已信任此电脑" : "未信任", tint: ov.device.paired ? NestColors.celadon : NestColors.amber)
-                            if let cable = store.usbCable {
-                                specRow("当前传输速率", cable.speedLabel)
-                            }
-                            let usbCap = (ov.device.supportsUSB3 ?? false) ? "USB 3 (最高 10 Gb/s)" : "USB 2.0 (硬件上限 480 Mb/s)"
-                            specRow("机身接口上限", usbCap)
+                            .frame(maxWidth: .infinity)
                         }
 
-                        sectionBlock("存储与媒体") {
-                            specRow("总容量", ByteFormat.gbString(ov.storage.totalBytes))
-                            specRow("已用空间", ByteFormat.gbString(ov.storage.usedBytes))
-                            specRow("可用空间", ByteFormat.gbString(ov.storage.availableBytes), tint: NestColors.celadon)
-                            specRow("已安装应用", "\(store.apps.count) 个（\(ByteFormat.gbString(store.apps.reduce(0) { $0 + $1.totalDiskBytes }))）")
-                            if let idx = store.deviceMediaIndex {
-                                specRow("本机相机胶卷", "\(idx.photoCount) 照片 · \(idx.videoCount) 视频")
+                        // Real `com.apple.mobile.MCInstall` Configuration Profiles & Certificates Audit
+                        NestInsetCard(padding: 0) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                HStack {
+                                    HStack(spacing: 7) {
+                                        NestStatusGlowDot(store.configurationProfiles.isEmpty ? NestColors.celadon : NestColors.amber)
+                                        Text("已安装描述文件与证书审计（MCInstall）")
+                                            .font(NestFont.captionMedium)
+                                            .foregroundStyle(NestColors.textPrimary)
+                                    }
+                                    Spacer()
+                                    if store.isLoadingProfiles {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Text("\(store.configurationProfiles.count) 个")
+                                            .font(NestFont.caption)
+                                            .monospacedDigit()
+                                            .foregroundStyle(NestColors.textTertiary)
+                                        Button {
+                                            Task { await store.loadConfigurationProfiles() }
+                                        } label: {
+                                            Image(systemName: "arrow.clockwise")
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(NestColors.textSecondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+
+                                NestInsetHairline()
+
+                                if store.configurationProfiles.isEmpty {
+                                    Text("当前设备未安装任何第三方配置描述文件、抓包证书或企业远程管理文件，状态纯净安全。")
+                                        .font(NestFont.caption)
+                                        .foregroundStyle(NestColors.textTertiary)
+                                        .padding(14)
+                                } else {
+                                    ForEach(Array(store.configurationProfiles.enumerated()), id: \.element.id) { idx, prof in
+                                        HStack(spacing: 10) {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                HStack(spacing: 6) {
+                                                    Text(prof.displayName)
+                                                        .font(NestFont.captionMedium)
+                                                        .foregroundStyle(NestColors.textPrimary)
+                                                    if prof.isManaged {
+                                                        NestGlassMicroBadge("受监管", tint: NestColors.coral)
+                                                    }
+                                                }
+                                                Text([prof.organization, prof.identifier].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                                    .font(.system(size: 10.5, design: .monospaced))
+                                                    .foregroundStyle(NestColors.textTertiary)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            Button("移除") {
+                                                pendingRemoveProfile = prof
+                                            }
+                                            .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 9)
+                                        if idx < store.configurationProfiles.count - 1 {
+                                            NestInsetHairline()
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    // Right Column: Quick Battery Snapshot + Local Connection Service
-                    VStack(alignment: .leading, spacing: 20) {
-                        sectionBlock("电池速览") {
-                            specRow("当前电量", "\(ov.battery.levelPercent)%", tint: NestColors.celadon)
-                            if let health = ov.battery.healthPercent {
-                                specRow("最大容量", "\(health)%", tint: health >= 80 ? NestColors.celadon : NestColors.amber)
-                            }
-                            if let cycles = ov.battery.cycleCount {
-                                specRow("循环次数", "\(cycles) 次")
-                            }
-                            if let nominal = ov.battery.nominalCapacityMah, let design = ov.battery.designCapacityMah {
-                                specRow("实际 / 设计容量", "\(nominal) / \(design) mAh")
-                            }
-                            Button("打开电池深度档案（功率 · 温度 · 生涯记录）›") {
-                                onClose()
-                                store.showBatteryHealthModal = true
-                            }
-                            .buttonStyle(.plain)
-                            .font(NestFont.captionMedium)
-                            .foregroundStyle(NestColors.persimmon)
-                            .padding(.top, 2)
-                        }
-
-                        sectionBlock("连接与诊断") {
-                            if let ping = store.daemonPing {
-                                specRow("本地连接服务", "v\(ping.version) · PID \(ping.pid)")
-                            }
-                            specRow("读取来源", "本机 USB 直连只读检测")
-                            if !(ov.device.supportsUSB3 ?? false) {
-                                Text("提示：\(ov.device.modelName) 机身接口硬件上限为 480 Mb/s，更换 USB 3 线缆不会提升传输速度。")
-                                    .font(NestFont.caption)
-                                    .foregroundStyle(NestColors.textTertiary)
-                                    .lineSpacing(3)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.top, 4)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(22)
                 }
-                .padding(.horizontal, 26)
-                .padding(.vertical, 20)
+                .nestScrollEdgeFade(top: 8, bottom: 14)
             }
-
-            NestHairlineDivider()
-
-            HStack {
-                Text("所有硬件参数均在本机离线读取，不上传云端。")
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textTertiary)
-                Spacer()
-                Button("拷贝文本") {
-                    copyReportToPasteboard()
-                }
-                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-
-                Button("完成", action: onClose)
-                    .buttonStyle(NestPrimaryButtonStyle(compact: true))
-            }
-            .padding(.horizontal, 26)
-            .padding(.vertical, 14)
         }
-        .frame(width: 680)
-        .nestFloatingGlass(cornerRadius: 16)
-    }
-
-    private func sectionBlock<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(title)
-                .font(NestFont.captionMedium)
-                .foregroundStyle(NestColors.textTertiary)
-            content()
+        .frame(width: 720, height: 550)
+        .background(shellShape.fill(NestColors.cardFill(for: scheme)))
+        .overlay(shellShape.strokeBorder(NestColors.rimStroke(for: scheme), lineWidth: 0.75))
+        .shadow(color: .black.opacity(scheme == .dark ? 0.56 : 0.18), radius: 36, y: 16)
+        .task {
+            await store.loadConfigurationProfiles()
+        }
+        .alert("确认移除此描述文件？", isPresented: Binding(
+            get: { pendingRemoveProfile != nil },
+            set: { if !$0 { pendingRemoveProfile = nil } }
+        )) {
+            Button("取消", role: .cancel) { pendingRemoveProfile = nil }
+            Button("移除描述文件", role: .destructive) {
+                if let p = pendingRemoveProfile {
+                    pendingRemoveProfile = nil
+                    Task { await store.removeConfigurationProfile(p) }
+                }
+            }
+        } message: {
+            if let p = pendingRemoveProfile {
+                Text("将通过 iOS MCInstall 移除「\(p.displayName)」（\(p.identifier)），请确保 iPhone 处于解锁状态。")
+            }
         }
     }
 
-    private func specRow(_ label: String, _ value: String, tint: Color? = nil, mono: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline) {
+    private func cardTitle(_ text: String) -> some View {
+        Text(text)
+            .font(NestFont.captionMedium)
+            .foregroundStyle(NestColors.textTertiary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+    }
+
+    private func specRow(_ label: String, _ value: String, mono: Bool = false, tint: Color? = nil) -> some View {
+        HStack {
             Text(label)
-                .font(NestFont.body)
-                .foregroundStyle(NestColors.textSecondary)
-            Spacer(minLength: 12)
+                .font(NestFont.caption)
+                .foregroundStyle(NestColors.textTertiary)
+            Spacer(minLength: 8)
             Text(value)
-                .font(mono ? NestFont.mono : NestFont.bodyMedium.monospacedDigit())
+                .font(mono ? .system(size: 11, design: .monospaced) : NestFont.captionMedium)
                 .foregroundStyle(tint ?? NestColors.textPrimary)
                 .lineLimit(1)
+                .truncationMode(.middle)
         }
-    }
-
-    private func copyReportToPasteboard() {
-        guard let ov = store.overview else { return }
-        var lines: [String] = [
-            "NestClean 硬件检测报告",
-            "设备：\(ov.device.name)（\(ov.device.modelName) / \(ov.device.productType)）",
-            "系统：iOS \(ov.device.productVersion) (\(ov.device.buildVersion))",
-            "存储：可用 \(ByteFormat.gbString(ov.storage.availableBytes)) / 总容量 \(ByteFormat.gbString(ov.storage.totalBytes))",
-            "电池：电量 \(ov.battery.levelPercent)%"
-        ]
-        if let h = ov.battery.healthPercent { lines.append("最大容量：\(h)%") }
-        if let c = ov.battery.cycleCount { lines.append("循环次数：\(c) 次") }
-        if let d = ov.battery.designCapacityMah, let n = ov.battery.nominalCapacityMah {
-            lines.append("电池容量：\(n) / \(d) mAh")
-        }
-        if let cable = store.usbCable { lines.append("当前速率：\(cable.speedLabel)") }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
-        store.showToast(.success, "硬件检测报告已拷贝到剪贴板")
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8.5)
     }
 }

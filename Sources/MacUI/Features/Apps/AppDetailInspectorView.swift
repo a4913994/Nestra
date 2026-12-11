@@ -450,6 +450,19 @@ public struct AppDetailInspectorView: View {
                             .foregroundStyle(NestColors.textTertiary)
                     }
                     Button {
+                        pickAndUploadSharedFiles(for: app.bundleID)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.up.circle").font(.system(size: 10.5))
+                            Text("传入")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(NestColors.cobalt)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.isUploadingFiles)
+                    .help("从 Mac 选择文件直接传入「\(app.name)」共享文档目录")
+                    Button {
                         Task { await store.loadAppSharedFiles(bundleID: app.bundleID) }
                     } label: {
                         Image(systemName: "arrow.clockwise").font(.system(size: 10))
@@ -595,6 +608,18 @@ public struct AppDetailInspectorView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
+    }
+
+    private func pickAndUploadSharedFiles(for bundleID: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "传入此应用"
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            let urls = panel.urls
+            Task { await store.uploadFilesToAppSharedDocs(bundleID: bundleID, urls: urls) }
+        }
     }
 
     private func shortSignerLabel(_ raw: String) -> String {
