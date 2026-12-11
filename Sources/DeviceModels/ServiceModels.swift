@@ -7,8 +7,10 @@ public struct InstalledApp: Codable, Sendable, Equatable, Identifiable {
     public let version: String
     public let buildVersion: String
     public let minimumOSVersion: String
+    public let builtWithSDK: String
     public let signerIdentity: String
     public let isDemotedApp: Bool
+    public let hasICloudSync: Bool
     public let groupContainerCount: Int
     public let category: String
     public let staticDiskBytes: Int64
@@ -27,8 +29,10 @@ public struct InstalledApp: Codable, Sendable, Equatable, Identifiable {
         case name, version, category
         case buildVersion = "build_version"
         case minimumOSVersion = "minimum_os_version"
+        case builtWithSDK = "built_with_sdk"
         case signerIdentity = "signer_identity"
         case isDemotedApp = "is_demoted_app"
+        case hasICloudSync = "has_icloud_sync"
         case groupContainerCount = "group_container_count"
         case staticDiskBytes = "static_disk_bytes"
         case dynamicDiskBytes = "dynamic_disk_bytes"
@@ -49,8 +53,10 @@ public struct InstalledApp: Codable, Sendable, Equatable, Identifiable {
         version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
         buildVersion = try c.decodeIfPresent(String.self, forKey: .buildVersion) ?? ""
         minimumOSVersion = try c.decodeIfPresent(String.self, forKey: .minimumOSVersion) ?? ""
+        builtWithSDK = try c.decodeIfPresent(String.self, forKey: .builtWithSDK) ?? ""
         signerIdentity = try c.decodeIfPresent(String.self, forKey: .signerIdentity) ?? ""
         isDemotedApp = try c.decodeIfPresent(Bool.self, forKey: .isDemotedApp) ?? false
+        hasICloudSync = try c.decodeIfPresent(Bool.self, forKey: .hasICloudSync) ?? false
         groupContainerCount = try c.decodeIfPresent(Int.self, forKey: .groupContainerCount) ?? 0
         category = try c.decodeIfPresent(String.self, forKey: .category) ?? "实用工具"
         staticDiskBytes = try c.decodeIfPresent(Int64.self, forKey: .staticDiskBytes) ?? 0

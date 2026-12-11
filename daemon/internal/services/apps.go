@@ -22,8 +22,10 @@ type InstalledApp struct {
 	Version             string         `json:"version"`
 	BuildVersion        string         `json:"build_version,omitempty"`
 	MinimumOSVersion    string         `json:"minimum_os_version,omitempty"`
+	BuiltWithSDK        string         `json:"built_with_sdk,omitempty"`
 	SignerIdentity      string         `json:"signer_identity,omitempty"`
 	IsDemotedApp        bool           `json:"is_demoted_app"`
+	HasICloudSync       bool           `json:"has_icloud_sync"`
 	GroupContainerCount int            `json:"group_container_count"`
 	Category            string         `json:"category"`
 	StaticDiskBytes     int64          `json:"static_disk_bytes"`
@@ -57,8 +59,10 @@ func ListInstalledAppsFast(ctx context.Context, mux *usbmux.Client, dev usbmux.A
 				"CFBundleShortVersionString",
 				"CFBundleVersion",
 				"MinimumOSVersion",
+				"DTSDKName",
 				"SignerIdentity",
 				"IsDemotedApp",
+				"Entitlements",
 				"GroupContainers",
 				"UIFileSharingEnabled",
 				"LSSupportsOpeningDocumentsInPlace",
@@ -115,8 +119,10 @@ func ListInstalledAppsStream(
 				"CFBundleShortVersionString",
 				"CFBundleVersion",
 				"MinimumOSVersion",
+				"DTSDKName",
 				"SignerIdentity",
 				"IsDemotedApp",
+				"Entitlements",
 				"GroupContainers",
 				"StaticDiskUsage",
 				"DynamicDiskUsage",
@@ -194,6 +200,18 @@ func buildInstalledApp(bundleID string, entry map[string]any) InstalledApp {
 	if gc, ok := plist.AsDict(entry["GroupContainers"]); ok {
 		groupCount = len(gc)
 	}
+	hasICloud := false
+	if ent, ok := plist.AsDict(entry["Entitlements"]); ok {
+		if _, has1 := ent["com.apple.developer.icloud-container-identifiers"]; has1 {
+			hasICloud = true
+		}
+		if _, has2 := ent["com.apple.developer.ubiquity-container-identifiers"]; has2 {
+			hasICloud = true
+		}
+		if _, has3 := ent["com.apple.developer.icloud-services"]; has3 {
+			hasICloud = true
+		}
+	}
 
 	app := InstalledApp{
 		BundleID:            bundleID,
@@ -201,8 +219,10 @@ func buildInstalledApp(bundleID string, entry map[string]any) InstalledApp {
 		Version:             plist.GetString(entry, "CFBundleShortVersionString"),
 		BuildVersion:        plist.GetString(entry, "CFBundleVersion"),
 		MinimumOSVersion:    plist.GetString(entry, "MinimumOSVersion"),
+		BuiltWithSDK:        plist.GetString(entry, "DTSDKName"),
 		SignerIdentity:      plist.GetString(entry, "SignerIdentity"),
 		IsDemotedApp:        isDemoted,
+		HasICloudSync:       hasICloud,
 		GroupContainerCount: groupCount,
 		Category:            classifyAppCategory(bundleID, name),
 		StaticDiskBytes:     staticBytes,

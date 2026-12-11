@@ -1,0 +1,12 @@
+services:
+  nestclean-server:
+    build: .
+    container_name: nestclean-server
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      - NESTCLEAN_ADMIN_TOKEN=${NESTCLEAN_ADMIN_TOKEN:-change-me-strong-secret}
+    volumes:
+      - ./state:/srv/nestclean/state
+      - ./data/playbooks.json:/srv/nestclean/data/playbooks.json:ro

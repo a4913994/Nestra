@@ -170,6 +170,9 @@ public struct AppManagerView: View {
             if store.selectedAppBundleID == nil {
                 store.selectedAppBundleID = filteredApps.first?.bundleID
             }
+            if !store.cloudServerURL.isEmpty {
+                Task { await store.enrichAppsFromCloudServer() }
+            }
         }
         .onChange(of: initialFilter) { _, newVal in
             switch newVal {
@@ -291,6 +294,24 @@ public struct AppManagerView: View {
                         }
 
                         Button {
+                            store.showLicenseModal = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(store.isProLicenseActive ? NestColors.celadon : (store.cloudServerURL.isEmpty ? NestColors.textTertiary.opacity(0.5) : NestColors.cobalt))
+                                    .frame(width: 6, height: 6)
+                                Text(store.isProLicenseActive ? "Pro" : "云端攻略")
+                                    .font(NestFont.caption)
+                                    .foregroundStyle(NestColors.textSecondary)
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: NestControlHeight.sm)
+                            .nestLiquidGlassCapsule(interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .help("配置远程 nestclean-server 获取下架预警、热更新清理攻略与 Pro 授权")
+
+                        Button {
                             Task { await store.refreshAppsList() }
                         } label: {
                             Image(systemName: "arrow.clockwise")
@@ -318,7 +339,7 @@ public struct AppManagerView: View {
                         HStack(spacing: 4) {
                             Text(f.rawValue)
                                 .font(active ? NestFont.captionMedium : NestFont.caption)
-                            if cnt > 0 && (f == .all || active || f == .fileSharing) {
+                            if cnt > 0 {
                                 Text("\(cnt)")
                                     .font(.system(size: 10.5).monospacedDigit())
                                     .foregroundStyle(NestColors.textTertiary)
@@ -476,6 +497,19 @@ public struct AppManagerView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
                             .background(NestColors.cobalt.opacity(0.11), in: Capsule())
+                    }
+                    if store.cloudAppMetadata[app.bundleID]?.store?.delisted == true || app.appStoreDelisted {
+                        Text("已下架")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(NestColors.amber)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(NestColors.amber.opacity(0.15), in: Capsule())
+                    } else if let latest = store.cloudAppMetadata[app.bundleID]?.store?.latestVersion,
+                              !latest.isEmpty, !app.version.isEmpty, latest != app.version {
+                        Text("可升级")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(NestColors.celadon)
                     }
                     if app.isDemotedApp {
                         Text("云端空壳")

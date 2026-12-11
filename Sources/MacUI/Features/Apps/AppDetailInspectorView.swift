@@ -1,4 +1,5 @@
 import AppKit
+import CloudClient
 import DesignTokens
 import DeviceModels
 import SwiftUI
@@ -90,12 +91,50 @@ public struct AppDetailInspectorView: View {
                         }
                     }
 
-                    // 2. Storage Breakdown Card (Binary vs Documents & Data)
+                    // 2. Cloud Store Status Banner (Delisted Warning / Newer Version / Stale Over 1 Year)
+                    if let storeMeta = store.cloudAppMetadata[app.bundleID]?.store {
+                        if storeMeta.delisted {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(NestColors.amber)
+                                Text("已从当前区 App Store 下架，卸载后可能无法重新下载！")
+                                    .font(NestFont.captionMedium)
+                                    .foregroundStyle(NestColors.amber)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(11)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(NestColors.amber.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        } else if let latest = storeMeta.latestVersion, !latest.isEmpty, latest != app.version {
+                            HStack(spacing: 8) {
+                                Circle().fill(NestColors.celadon).frame(width: 6, height: 6)
+                                Text("App Store 线上最新 v\(latest)\(storeMeta.staleOverYear ? "（已超 1 年未更新）" : "")")
+                                    .font(NestFont.caption)
+                                    .foregroundStyle(NestColors.textSecondary)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        }
+                    }
+
+                    // 3. Storage Breakdown Card (Binary vs Documents & Data + Bloat Ratio)
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .firstTextBaseline) {
                             Text("空间占用拆解")
                                 .font(NestFont.captionMedium)
                                 .foregroundStyle(NestColors.textTertiary)
+                            if app.staticDiskBytes > 0 && app.dynamicDiskBytes > app.staticDiskBytes * 2 {
+                                let ratio = Double(app.dynamicDiskBytes) / Double(app.staticDiskBytes)
+                                Text(String(format: "文稿是本体 %.1f×", ratio))
+                                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(NestColors.persimmon)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(NestColors.persimmon.opacity(0.12), in: Capsule())
+                            }
                             Spacer()
                             Text(app.totalDiskBytes > 0 ? ByteFormat.gbString(app.totalDiskBytes) : "统计中")
                                 .font(.system(size: 17, weight: .semibold).monospacedDigit())
@@ -139,35 +178,41 @@ public struct AppDetailInspectorView: View {
                         sharedDocumentsManagerCard
                     }
 
-                    // 4. Tailored App-Specific In-Phone Cleanup Playbook
-                    if let playbook = Self.cleanupPlaybook(for: app) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(NestColors.persimmon)
-                                Text(playbook.title)
-                                    .font(NestFont.captionMedium)
-                                    .foregroundStyle(NestColors.textPrimary)
-                            }
-                            Text(playbook.steps)
-                                .font(NestFont.caption)
-                                .foregroundStyle(NestColors.textSecondary)
-                                .lineSpacing(3.5)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.5))
+                    // 4. Tailored App-Specific In-Phone Cleanup Playbook (Cloud Hot-Updated first, offline fallback!)
+                    if let cloudPB = store.cloudAppMetadata[app.bundleID]?.playbook {
+                        playbookCard(
+                            title: cloudPB.title,
+                            steps: cloudPB.steps,
+                            isCloud: true,
+                            dataSafety: cloudPB.dataSafety
+                        )
+                    } else if let playbook = Self.cleanupPlaybook(for: app) {
+                        playbookCard(
+                            title: playbook.title,
+                            steps: playbook.steps,
+                            isCloud: false,
+                            dataSafety: app.hasICloudSync ? "cloud_safe" : nil
+                        )
                     }
 
-                    // 5. Technical Specs Inset Card (0.5pt hairlines)
+                    // 5. Technical Specs & Home Screen Location Inset Card (0.5pt hairlines)
                     VStack(spacing: 0) {
-                        if !app.minimumOSVersion.isEmpty {
-                            specRow("最低系统要求", "iOS \(app.minimumOSVersion)")
+                        specRow("主屏位置", store.homeScreenLocationLabel(for: app.bundleID))
+                        cardHairline
+                        specRow("iCloud 数据同步", app.hasICloudSync ? "已启用 iCloud 容器" : "仅本地沙盒（卸载前注意备份）")
+                        if let seller = store.cloudAppMetadata[app.bundleID]?.store?.sellerName, !seller.isEmpty {
                             cardHairline
+                            specRow("开发商", seller)
                         }
+                        if !app.minimumOSVersion.isEmpty {
+                            cardHairline
+                            specRow("最低系统要求", "iOS \(app.minimumOSVersion)")
+                        }
+                        if !app.builtWithSDK.isEmpty {
+                            cardHairline
+                            specRow("编译 SDK", app.builtWithSDK)
+                        }
+                        cardHairline
                         specRow("文件共享接口", app.fileSharingEnabled ? "已开放（可直接管理文件）" : "未开放（受 iOS 沙盒保护）")
                         if app.groupContainerCount > 0 {
                             cardHairline
@@ -339,6 +384,50 @@ public struct AppDetailInspectorView: View {
     }
 
     // MARK: - Helpers & Tailored Playbooks
+
+    private func playbookCard(title: String, steps: String, isCloud: Bool, dataSafety: String?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: isCloud ? "cloud" : "sparkles")
+                    .font(.system(size: 11))
+                    .foregroundStyle(NestColors.persimmon)
+                Text(title)
+                    .font(NestFont.captionMedium)
+                    .foregroundStyle(NestColors.textPrimary)
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+                if isCloud {
+                    Text("云端攻略")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(NestColors.cobalt)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(NestColors.cobalt.opacity(0.12), in: Capsule())
+                }
+            }
+            if let safety = dataSafety {
+                let (label, color): (String, Color) = {
+                    switch safety {
+                    case "local_only": return ("本地核心数据 · 切勿盲目直接卸载", NestColors.amber)
+                    case "cloud_safe": return ("云端同步账号 · 卸载重装安全", NestColors.celadon)
+                    default: return ("部分云同步 · 卸载前注意核对", NestColors.textTertiary)
+                    }
+                }()
+                Text(label)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(color)
+            }
+            Text(steps)
+                .font(NestFont.caption)
+                .foregroundStyle(NestColors.textSecondary)
+                .lineSpacing(3.5)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.5))
+    }
 
     private var cardHairline: some View {
         Rectangle()

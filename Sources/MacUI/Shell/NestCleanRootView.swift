@@ -135,6 +135,23 @@ public struct NestCleanRootView: View {
                 .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
 
+            if store.showLicenseModal {
+                Color.black.opacity(resolvedScheme == .dark ? 0.48 : 0.22)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+                    .onTapGesture {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 1.0)) {
+                            store.showLicenseModal = false
+                        }
+                    }
+                LicenseModalView(store: store) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 1.0)) {
+                        store.showLicenseModal = false
+                    }
+                }
+                .transition(.scale(scale: 0.96).combined(with: .opacity))
+            }
+
             // Instant 0ms ⌘K Command Palette
             if store.showCommandPalette {
                 Color.black.opacity(resolvedScheme == .dark ? 0.42 : 0.20)
@@ -178,6 +195,10 @@ public struct NestCleanRootView: View {
             }
             if store.showPhotoDeleteHandoffModal {
                 store.showPhotoDeleteHandoffModal = false
+                return .handled
+            }
+            if store.showLicenseModal {
+                store.showLicenseModal = false
                 return .handled
             }
             if store.lightboxMediaPath != nil {

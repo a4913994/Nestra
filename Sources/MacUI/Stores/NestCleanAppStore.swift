@@ -1,4 +1,5 @@
 import AppKit
+import CloudClient
 import DeviceModels
 import Foundation
 import IPCClient
@@ -204,7 +205,19 @@ public final class NestCleanAppStore {
     public var showCommandPalette = false
     public var showStandaloneMacCleaner = false
     public var showPhotoDeleteHandoffModal = false
+    public var showLicenseModal = false
     public var lightboxMediaPath: String?
+
+    // MARK: - Optional Remote Cloud Catalog & Ed25519 Pro License
+    public var cloudServerURL: String = "" {
+        didSet {
+            UserDefaults.standard.set(cloudServerURL, forKey: "nestclean.cloudServerURL")
+        }
+    }
+    public private(set) var cloudAppMetadata: [String: CloudEnrichedAppInfo] = [:]
+    public private(set) var isSyncingCloudCatalog = false
+    public private(set) var licenseReceipt: CloudSignedReceipt?
+    public var isProLicenseActive: Bool { licenseReceipt != nil }
 
     // MARK: - Dual Cleanup, Shared Files, Real Vision Triage & Proactive Photo Deletion Preflight
     public private(set) var cleanupScan: CleanupScanResult?
@@ -249,6 +262,7 @@ public final class NestCleanAppStore {
     private let analyzer = VisionMediaAnalyzer()
     private let keychainStore = KeychainBackupStore()
     private let imageCaptureBridge = ImageCaptureBridge()
+    private let cloudClient = NestCleanCloudClient()
     private var photoLibraryObserver: MacPhotoLibraryObserver?
     private var lastMediaRefreshAt: Date = .distantPast
     private var notificationTask: Task<Void, Never>?
@@ -282,6 +296,12 @@ public final class NestCleanAppStore {
         if let rawChan = defaults.string(forKey: "nestclean.preferredDeleteChannel"),
            let parsedChan = PreferredPhotoDeleteChannel(rawValue: rawChan) {
             self.preferredDeleteChannel = parsedChan
+        }
+
+        if let envURL = ProcessInfo.processInfo.environment["NESTCLEAN_SERVER_URL"], !envURL.isEmpty {
+            self.cloudServerURL = envURL
+        } else if let savedURL = defaults.string(forKey: "nestclean.cloudServerURL") {
+            self.cloudServerURL = savedURL
         }
 
         // Immediately honor already-granted macOS PhotoKit access at t=0ms (zero amber banner flash on relaunch!).
@@ -1561,6 +1581,9 @@ public final class NestCleanAppStore {
     // MARK: - Lifecycle Bootstrap & Daemon Supervision
 
     public func bootstrap() async {
+        Task { [weak self] in
+            await self?.restorePersistedCloudState()
+        }
         setupEventDrivenHotPlugObservers()
         imageCaptureBridge.start()
         do {
@@ -2363,7 +2386,75 @@ public final class NestCleanAppStore {
         if let res = try? await client.listApps(udid: overview?.device.udid) {
             self.apps = res.apps
             rebuildMissionPlan()
+            Task { await enrichAppsFromCloudServer(force: true) }
         }
+    }
+
+    public func restorePersistedCloudState() async {
+        let cached = await cloudClient.loadCachedCatalog()
+        if !cached.isEmpty {
+            self.cloudAppMetadata = cached
+        }
+        if let receipt = await cloudClient.loadPersistedReceipt(),
+           NestCleanCloudClient.verifyOfflineSignature(for: receipt) {
+            self.licenseReceipt = receipt
+        }
+    }
+
+    public func enrichAppsFromCloudServer(force: Bool = false) async {
+        let trimmed = cloudServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !apps.isEmpty, !isSyncingCloudCatalog else { return }
+        if !force && cloudAppMetadata.count >= apps.count { return }
+        isSyncingCloudCatalog = true
+        defer { isSyncingCloudCatalog = false }
+        let ids = apps.map(\.bundleID)
+        if let enriched = try? await cloudClient.enrichApps(baseURL: trimmed, bundleIDs: ids, country: "cn") {
+            self.cloudAppMetadata = enriched
+        }
+    }
+
+    public func testCloudServerConnection() async -> Result<CloudServerHealth, Error> {
+        do {
+            let h = try await cloudClient.healthCheck(baseURL: cloudServerURL)
+            return .success(h)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    public func activateProLicense(key: String) async throws -> CloudSignedReceipt {
+        let deviceHash = NestCleanCloudClient.stableMacDeviceHash()
+        let receipt = try await cloudClient.activateLicense(baseURL: cloudServerURL, key: key, deviceHash: deviceHash)
+        self.licenseReceipt = receipt
+        showToast(.success, "NestClean Pro 授权激活成功（支持离线验签）")
+        return receipt
+    }
+
+    public func deactivateProLicense() async {
+        guard let cur = licenseReceipt else { return }
+        let deviceHash = NestCleanCloudClient.stableMacDeviceHash()
+        try? await cloudClient.deactivateLicense(baseURL: cloudServerURL, key: cur.payload.licenseKey, deviceHash: deviceHash)
+        self.licenseReceipt = nil
+        showToast(.info, "已解绑当前 Mac 设备的 Pro 授权")
+    }
+
+    /// Locates an app's exact position on the user's real iPhone Home Screen (Dock / Page N / Folder / App Library only).
+    public func homeScreenLocationLabel(for bundleID: String) -> String {
+        guard let layout = homeScreenLayout else { return "尚未读取主屏布局" }
+        if layout.dock.contains(where: { $0.bundleID == bundleID }) {
+            return "底部固定 Dock"
+        }
+        for (pageIdx, nodes) in layout.pages.enumerated() {
+            for node in nodes {
+                if node.bundleID == bundleID {
+                    return "主屏第 \(pageIdx + 1) 页"
+                }
+                if let children = node.children, children.contains(where: { $0.bundleID == bundleID }) {
+                    return "第 \(pageIdx + 1) 页 ·「\(node.displayName)」文件夹"
+                }
+            }
+        }
+        return "仅在 App 资源库（桌面已隐藏）"
     }
 
     public func batchUninstallStagedApps() async {
@@ -2451,6 +2542,8 @@ public final class NestCleanAppStore {
         case "photoconnect":
             router.navigate(to: .photos(.all))
             showPhotoDeleteHandoffModal = true
+        case "license":
+            showLicenseModal = true
         case "palette": showCommandPalette = true
         default: break
         }

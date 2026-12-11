@@ -46,6 +46,32 @@ public struct NestCleanSettingsView: View {
             }
 
             Form {
+                Section("远程云端知识库与授权服务 (nestclean-server)") {
+                    TextField("服务端地址", text: Binding(
+                        get: { store.cloudServerURL },
+                        set: { store.cloudServerURL = $0 }
+                    ), prompt: Text("https://api.yourdomain.com"))
+                    LabeledContent("Pro 授权状态", value: store.isProLicenseActive ? "已激活（Ed25519 离线验签）" : "未激活")
+                    HStack {
+                        Button("管理远程服务与激活码…") {
+                            store.showLicenseModal = true
+                        }
+                        Button("立即同步云端应用攻略") {
+                            Task { await store.enrichAppsFromCloudServer(force: true) }
+                        }
+                        .disabled(store.cloudServerURL.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    Text("隐私承诺：远程服务仅接收公开 Bundle ID 查询 App Store 下架与清理攻略，绝不上传照片或设备隐私。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            .tabItem {
+                Label("云端与授权", systemImage: "cloud")
+            }
+
+            Form {
                 Section("后台守护进程 (nestclean-daemon)") {
                     LabeledContent("运行状态", value: store.isDaemonConnected ? "已连接" : "未连接")
                     if let ping = store.daemonPing {
