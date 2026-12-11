@@ -30,6 +30,7 @@ final class IPCClientE2ETests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tmpDir) }
 
         let manager = DaemonProcessManager(socketPath: socketPath, binaryURL: daemonURL)
+        defer { Task { await manager.stop() } }
         let readyPong = try await manager.ensureRunning()
         XCTAssertEqual(readyPong.status, "ok")
         XCTAssertEqual(readyPong.protocolVersion, "1.0.0")
@@ -52,7 +53,7 @@ final class IPCClientE2ETests: XCTestCase {
 
         // 3. Verify streaming job progress notifications & cancellation.
         let notifications = await client.notifications()
-        let started = try await client.startDemoJob(steps: 20, intervalMS: 25)
+        let started = try await client.startDemoJob(steps: 80, intervalMS: 50)
         XCTAssertFalse(started.jobID.isEmpty)
 
         var sawProgress = false
@@ -71,8 +72,8 @@ final class IPCClientE2ETests: XCTestCase {
                 let cancelRes = try await client.cancelJob(jobID: started.jobID)
                 XCTAssertTrue(cancelRes.canceled)
             }
-            if ev.done && ev.canceled == true {
-                sawCanceledTerminal = true
+            if ev.done {
+                sawCanceledTerminal = (ev.canceled == true)
                 break
             }
         }
