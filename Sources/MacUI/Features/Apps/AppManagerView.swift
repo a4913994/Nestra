@@ -14,13 +14,21 @@ import SwiftUI
 ///         `NestGlassMicroBadge` high-signal tags, `ScrollViewReader` ↑/↓ keyboard tracking, `Shift+Click` range selection
 ///   Right: `360pt` `AppDetailInspectorView` (single-layer `14pt` `NestInsetCard`, soft scroll edge fade, no glass-on-glass)
 /// - Unified `44pt` Liquid Glass Batch Uninstall Bar (`separatesTint` dark split-composition + `NestGlassGroup`)
+public enum AppSurfaceMode: String, CaseIterable, Identifiable, Sendable {
+    case list = "应用列表"
+    case homeScreen = "主屏布局"
+    public var id: String { rawValue }
+}
+
 public struct AppManagerView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var appFilterNS
+    @Namespace private var appSurfaceNS
     @FocusState private var isSearchFocused: Bool
     let store: NestCleanAppStore
     let initialFilter: AppRouteFilter
+    let initialSurfaceMode: AppSurfaceMode
 
     private enum AppSubFilter: String, CaseIterable, Identifiable {
         case all = "全部"
@@ -37,6 +45,7 @@ public struct AppManagerView: View {
         var id: String { rawValue }
     }
 
+    @State private var surfaceMode: AppSurfaceMode = .list
     @State private var subFilter: AppSubFilter = .all
     @State private var selectedCategory: String = "全部分类"
     @State private var sortKey: SortKey = .total
@@ -48,9 +57,15 @@ public struct AppManagerView: View {
     @State private var pendingSingleUninstallApp: InstalledApp?
     @State private var isUninstalling = false
 
-    public init(store: NestCleanAppStore, initialFilter: AppRouteFilter = .all) {
+    public init(
+        store: NestCleanAppStore,
+        initialFilter: AppRouteFilter = .all,
+        initialSurfaceMode: AppSurfaceMode = .list
+    ) {
         self.store = store
         self.initialFilter = initialFilter
+        self.initialSurfaceMode = initialSurfaceMode
+        self._surfaceMode = State(initialValue: initialSurfaceMode)
         switch initialFilter {
         case .all: _subFilter = State(initialValue: .all)
         case .large: _subFilter = State(initialValue: .large)
@@ -131,10 +146,13 @@ public struct AppManagerView: View {
                 compactTwoRowHeader
                 NestHairlineDivider()
 
-                // Master-Detail Split View
+                // Master-Detail Split View (Shared 360pt Inspector across BOTH 应用列表 and 主屏布局!)
                 HStack(spacing: 0) {
-                    // Left: Scannable App List with ScrollViewReader keyboard sync
-                    if filteredApps.isEmpty {
+                    if surfaceMode == .homeScreen {
+                        HomeScreenWorkspaceView(store: store)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .transition(.opacity)
+                    } else if filteredApps.isEmpty {
                         emptyFilterView
                     } else {
                         ScrollViewReader { scrollProxy in
@@ -168,10 +186,11 @@ public struct AppManagerView: View {
                         .frame(width: 360)
                     }
                 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: surfaceMode)
             }
 
-            // Unified Bottom 44pt Liquid Glass Batch Uninstall Bar (`separatesTint` + `GlassEffectContainer`)
-            if !stagedAppsList.isEmpty {
+            // Unified Bottom 44pt Liquid Glass Batch Uninstall Bar (only in List mode)
+            if surfaceMode == .list && !stagedAppsList.isEmpty {
                 bottomBatchUninstallBar
                     .padding(.bottom, 20)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -193,6 +212,16 @@ public struct AppManagerView: View {
             }
             if !store.cloudServerURL.isEmpty {
                 Task { await store.enrichAppsFromCloudServer() }
+            }
+        }
+        .onChange(of: initialSurfaceMode) { _, newMode in
+            surfaceMode = newMode
+        }
+        .onChange(of: store.highlightedHomeScreenBundleID) { _, newVal in
+            if newVal != nil && surfaceMode != .homeScreen {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                    surfaceMode = .homeScreen
+                }
             }
         }
         .onChange(of: initialFilter) { _, newVal in
@@ -269,7 +298,7 @@ public struct AppManagerView: View {
 
     private var compactTwoRowHeader: some View {
         VStack(spacing: 10) {
-            // Row 1: Title + Inline Binary/Data Proportion Summary + Grouped Liquid Glass Controls
+            // Row 1: Title + Spring-Gliding Mode Switcher (应用列表 | 主屏布局) + Inline Summary + Grouped Glass Controls
             HStack(spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("应用")
@@ -281,8 +310,40 @@ public struct AppManagerView: View {
                         .foregroundStyle(NestColors.textTertiary)
                 }
 
-                // Inline compact Binary vs Documents breakdown (replaces awkward 3rd orphan row!)
-                if totalAllAppsBytes > 0 {
+                // Inline Mode Switcher mirroring Photos (`时间轴 | 时光机 | 智能去重`)
+                HStack(spacing: 2) {
+                    ForEach(AppSurfaceMode.allCases) { mode in
+                        let active = surfaceMode == mode
+                        Button {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
+                                surfaceMode = mode
+                            }
+                        } label: {
+                            Text(mode.rawValue)
+                                .font(active ? NestFont.captionMedium : NestFont.caption)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .foregroundStyle(active ? NestColors.textPrimary : NestColors.textSecondary)
+                                .padding(.horizontal, 10)
+                                .frame(height: NestControlHeight.sm - 4)
+                                .background {
+                                    if active {
+                                        Capsule(style: .continuous)
+                                            .fill(NestColors.selectionFill(for: scheme))
+                                            .matchedGeometryEffect(id: "appSurfaceThumb", in: appSurfaceNS)
+                                    }
+                                }
+                                .contentShape(Capsule(style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .frame(height: NestControlHeight.sm)
+                .nestLiquidGlassCapsule()
+
+                // Inline compact Binary vs Documents breakdown (in List mode)
+                if surfaceMode == .list && totalAllAppsBytes > 0 {
                     let staticFrac = Double(totalStaticBytes) / Double(max(1, totalAllAppsBytes))
                     let dynFrac = Double(totalDynamicBytes) / Double(max(1, totalAllAppsBytes))
                     let dynPct = Int((dynFrac * 100.0).rounded())
@@ -402,8 +463,9 @@ public struct AppManagerView: View {
                 }
             }
 
-            // Row 2: Spring-Gliding Filter Pills + Grouped Liquid Glass Category / Sort / Select-All Controls
-            HStack(spacing: 4) {
+            // Row 2: Spring-Gliding Filter Pills + Grouped Liquid Glass Category / Sort / Select-All Controls (List mode only)
+            if surfaceMode == .list {
+                HStack(spacing: 4) {
                 ForEach(AppSubFilter.allCases) { f in
                     let active = subFilter == f
                     let cnt = countForSubFilter(f)
@@ -514,6 +576,7 @@ public struct AppManagerView: View {
                     }
                 }
             }
+            } // end if surfaceMode == .list
         }
         .padding(.horizontal, 40)
         .padding(.top, 14)

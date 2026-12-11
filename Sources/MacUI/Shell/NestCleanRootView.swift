@@ -231,9 +231,9 @@ public struct NestCleanRootView: View {
         case .photos(let filter):
             PhotoLibraryView(store: store, initialFilter: filter)
         case .apps(let filter):
-            AppManagerView(store: store, initialFilter: filter)
+            AppManagerView(store: store, initialFilter: filter, initialSurfaceMode: .list)
         case .homeScreen:
-            HomeScreenWorkspaceView(store: store)
+            AppManagerView(store: store, initialFilter: .all, initialSurfaceMode: .homeScreen)
         case .vault:
             VaultWorkspaceView(store: store)
         }

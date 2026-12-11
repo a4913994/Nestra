@@ -47,6 +47,43 @@ func TestHomeScreenOrganizePreservesDockWidgetsAndRollbacks(t *testing.T) {
 	}
 }
 
+func TestHydrateHomeScreenMetadataFixesUncategorizedApps(t *testing.T) {
+	raw := HomeScreenLayout{
+		UDID: "TEST-UDID-2",
+		Dock: []HomeScreenNode{
+			{Type: "app", BundleID: "com.apple.mobilephone", DisplayName: "电话", Category: "未分类"},
+		},
+		Pages: [][]HomeScreenNode{{
+			{Type: "app", BundleID: "com.tencent.xin", DisplayName: "WeChat", Category: "未分类"},
+			{Type: "app", BundleID: "com.alipay.iphoneclient", DisplayName: "Alipay", Category: "未分类"},
+			{Type: "app", BundleID: "com.apple.camera", DisplayName: "相机", Category: "未分类"},
+		}},
+	}
+	apps := []InstalledApp{
+		{BundleID: "com.tencent.xin", Name: "微信", Category: "社交与通讯"},
+		{BundleID: "com.alipay.iphoneclient", Name: "支付宝", Category: "购物与金融"},
+	}
+
+	hydrated := HydrateHomeScreenMetadata(raw, apps)
+	if hydrated.Dock[0].Category != "系统内置" {
+		t.Fatalf("expected system dock app to be 系统内置, got %q", hydrated.Dock[0].Category)
+	}
+	if hydrated.Pages[0][0].DisplayName != "微信" || hydrated.Pages[0][0].Category != "社交与通讯" {
+		t.Fatalf("expected WeChat hydrated, got %+v", hydrated.Pages[0][0])
+	}
+	if hydrated.Pages[0][1].Category != "购物与金融" {
+		t.Fatalf("expected Alipay hydrated to 购物与金融, got %+v", hydrated.Pages[0][1])
+	}
+	organized := OrganizeByCategory(hydrated)
+	for _, page := range organized.Pages {
+		for _, node := range page {
+			if node.DisplayName == "未分类" {
+				t.Fatalf("found stale 未分类 folder after hydration: %+v", organized)
+			}
+		}
+	}
+}
+
 func TestExternalBackupConfigAndIncrementalRecord(t *testing.T) {
 	tmp := t.TempDir()
 	st := store.NewLocalStore(filepath.Join(tmp, "state"))

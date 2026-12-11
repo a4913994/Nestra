@@ -2256,20 +2256,23 @@ public final class NestCleanAppStore {
         do {
             let res = try await client.organizeHomeScreen(udid: overview?.device.udid, mode: mode)
             self.homeScreenLayout = res.layout
-            self.activeHomeScreenMode = mode
+            if mode != "save_snapshot" {
+                self.activeHomeScreenMode = mode
+            }
             if let snaps = try? await client.listHomeScreenSnapshots(udid: overview?.device.udid) {
                 self.homeScreenSnapshots = snaps.snapshots
             }
             let msg: String
             switch mode {
-            case "original": msg = "已完整恢复手机最初的多页主屏幕布局"
-            case "heavy_first": msg = "已按占用大户靠前重排主屏幕（底部 Dock 与小组件不变）"
-            case "flatten": msg = "已将文件夹平铺展开为多页视图（保留还原点）"
-            default: msg = "已按分类收纳主屏幕，并保留原始多页基线"
+            case "original": msg = "已切换回手机原始多页主屏基线"
+            case "heavy_first": msg = "推演预览：按占用大户靠前重排（Dock 与小组件锁定不动）"
+            case "flatten": msg = "推演预览：平铺展开全部文件夹（Dock 与小组件锁定不动）"
+            case "save_snapshot": msg = "已将当前主屏推演保存至还原点"
+            default: msg = "推演预览：已按中文分类智能收纳（不修改物理手机小组件）"
             }
-            showToast(.success, msg)
+            showToast(.info, msg)
         } catch {
-            showToast(.error, "主屏幕整理失败：\(error.localizedDescription)")
+            showToast(.error, "主屏幕推演失败：\(error.localizedDescription)")
         }
     }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/nestclean/daemon/internal/protocol/plist"
@@ -268,7 +269,73 @@ func paginateNodes(widgets, apps []HomeScreenNode, perPage int) [][]HomeScreenNo
 	return pages
 }
 
-// OrganizeByCategory groups regular apps into category folders while strictly preserving Dock and all Widget nodes.
+// HydrateHomeScreenMetadata refreshes every app node's display name and Chinese category
+// from the latest installed apps inventory + classifyAppCategory (eliminating stale "未分类" folders).
+func HydrateHomeScreenMetadata(layout HomeScreenLayout, apps []InstalledApp) HomeScreenLayout {
+	appIndex := make(map[string]InstalledApp, len(apps))
+	for _, a := range apps {
+		appIndex[a.BundleID] = a
+	}
+
+	resolveCategory := func(bundleID, name, current string) string {
+		if a, ok := appIndex[bundleID]; ok {
+			if a.Category != "" && a.Category != "未分类" {
+				return a.Category
+			}
+			return classifyAppCategory(bundleID, a.Name)
+		}
+		if strings.HasPrefix(strings.ToLower(bundleID), "com.apple.") {
+			return "系统内置"
+		}
+		if current != "" && current != "未分类" && current != "实用工具" {
+			return current
+		}
+		return classifyAppCategory(bundleID, name)
+	}
+
+	hydrateNode := func(n HomeScreenNode) HomeScreenNode {
+		switch n.Type {
+		case "app":
+			if a, ok := appIndex[n.BundleID]; ok && a.Name != "" {
+				n.DisplayName = a.Name
+			}
+			n.Category = resolveCategory(n.BundleID, n.DisplayName, n.Category)
+		case "folder":
+			if len(n.Children) > 0 {
+				nextChildren := make([]HomeScreenNode, len(n.Children))
+				for i, ch := range n.Children {
+					if a, ok := appIndex[ch.BundleID]; ok && a.Name != "" {
+						ch.DisplayName = a.Name
+					}
+					ch.Category = resolveCategory(ch.BundleID, ch.DisplayName, ch.Category)
+					nextChildren[i] = ch
+				}
+				n.Children = nextChildren
+			}
+		}
+		return n
+	}
+
+	out := HomeScreenLayout{
+		UDID:      layout.UDID,
+		Dock:      make([]HomeScreenNode, len(layout.Dock)),
+		Pages:     make([][]HomeScreenNode, len(layout.Pages)),
+		UpdatedAt: layout.UpdatedAt,
+	}
+	for i, d := range layout.Dock {
+		out.Dock[i] = hydrateNode(d)
+	}
+	for pi, page := range layout.Pages {
+		nextPage := make([]HomeScreenNode, len(page))
+		for ni, n := range page {
+			nextPage[ni] = hydrateNode(n)
+		}
+		out.Pages[pi] = nextPage
+	}
+	return out
+}
+
+// OrganizeByCategory groups regular apps into real Chinese category folders while strictly preserving Dock and all Widget nodes.
 func OrganizeByCategory(current HomeScreenLayout) HomeScreenLayout {
 	next := HomeScreenLayout{
 		UDID:      current.UDID,
@@ -288,16 +355,16 @@ func OrganizeByCategory(current HomeScreenLayout) HomeScreenLayout {
 				for _, child := range n.Children {
 					if child.Type == "app" {
 						cat := child.Category
-						if cat == "" {
-							cat = "实用工具"
+						if cat == "" || cat == "未分类" {
+							cat = classifyAppCategory(child.BundleID, child.DisplayName)
 						}
 						byCategory[cat] = append(byCategory[cat], child)
 					}
 				}
 			case "app":
 				cat := n.Category
-				if cat == "" {
-					cat = "实用工具"
+				if cat == "" || cat == "未分类" {
+					cat = classifyAppCategory(n.BundleID, n.DisplayName)
 				}
 				byCategory[cat] = append(byCategory[cat], n)
 			}
@@ -314,15 +381,14 @@ func OrganizeByCategory(current HomeScreenLayout) HomeScreenLayout {
 	}
 	sort.Strings(categories)
 
-	firstPage := make([]HomeScreenNode, 0, len(preservedWidgets)+len(categories))
-	firstPage = append(firstPage, preservedWidgets...)
+	folderItems := make([]HomeScreenNode, 0, len(categories))
 	for _, cat := range categories {
 		apps := byCategory[cat]
 		sort.Slice(apps, func(i, j int) bool { return apps[i].DisplayName < apps[j].DisplayName })
 		if len(apps) == 1 {
-			firstPage = append(firstPage, apps[0])
+			folderItems = append(folderItems, apps[0])
 		} else {
-			firstPage = append(firstPage, HomeScreenNode{
+			folderItems = append(folderItems, HomeScreenNode{
 				Type:        "folder",
 				DisplayName: cat,
 				Category:    cat,
@@ -330,7 +396,7 @@ func OrganizeByCategory(current HomeScreenLayout) HomeScreenLayout {
 			})
 		}
 	}
-	next.Pages = [][]HomeScreenNode{firstPage}
+	next.Pages = paginateNodes(preservedWidgets, folderItems, 16)
 	return next
 }
 
@@ -413,7 +479,14 @@ func (hm *HomeScreenManager) ListSnapshots(udid string) []HomeScreenSnapshot {
 	return snaps
 }
 
-// SaveSnapshotAndApply persists a rollback snapshot before applying the new layout.
+// ApplyPreviewLayout persists the active preview layout without creating redundant duplicate snapshots.
+func (hm *HomeScreenManager) ApplyPreviewLayout(udid string, next HomeScreenLayout) error {
+	next.UDID = udid
+	next.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	return hm.store.SaveJSON(hm.layoutFile(udid), next)
+}
+
+// SaveSnapshotAndApply persists a rollback snapshot before applying the new layout (with dedupe & cap).
 func (hm *HomeScreenManager) SaveSnapshotAndApply(udid, label string, next HomeScreenLayout) (HomeScreenSnapshot, error) {
 	current := hm.GetLayout(udid)
 	snaps := hm.ListSnapshots(udid)
@@ -423,11 +496,25 @@ func (hm *HomeScreenManager) SaveSnapshotAndApply(udid, label string, next HomeS
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		Layout:    current,
 	}
-	snaps = append([]HomeScreenSnapshot{snap}, snaps...)
-	if len(snaps) > 20 {
-		snaps = snaps[:20]
+	// Keep permanent baseline-original intact while capping non-baseline snapshots to 8.
+	var nonBase []HomeScreenSnapshot
+	var baseline *HomeScreenSnapshot
+	for _, s := range snaps {
+		if s.ID == "baseline-original" {
+			cp := s
+			baseline = &cp
+		} else {
+			nonBase = append(nonBase, s)
+		}
 	}
-	if err := hm.store.SaveJSON(hm.snapshotFile(udid), snaps); err != nil {
+	nonBase = append([]HomeScreenSnapshot{snap}, nonBase...)
+	if len(nonBase) > 8 {
+		nonBase = nonBase[:8]
+	}
+	if baseline != nil {
+		nonBase = append(nonBase, *baseline)
+	}
+	if err := hm.store.SaveJSON(hm.snapshotFile(udid), nonBase); err != nil {
 		return HomeScreenSnapshot{}, err
 	}
 	next.UDID = udid

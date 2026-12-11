@@ -7,9 +7,9 @@ import XCTest
 final class AppStoreTests: XCTestCase {
     func testFourOriginalWorkspacesHaveUniqueShortcuts() {
         let tabs = WorkspaceTab.allCases
-        XCTAssertEqual(tabs.count, 5)
+        XCTAssertEqual(tabs.count, 4)
         let shortcuts = Set(tabs.map(\.shortcutDigit))
-        XCTAssertEqual(shortcuts.count, 5)
+        XCTAssertEqual(shortcuts.count, 4)
     }
 
     func testLifecycleOnboardingStartsHonestlyWithoutFakeHardware() {
@@ -37,7 +37,7 @@ final class AppStoreTests: XCTestCase {
 
     func testPlainLanguageCopyAndIsolatedProgressBoundaries() {
         let tabs = WorkspaceTab.allCases.map(\.title)
-        XCTAssertEqual(tabs, ["空间", "照片", "应用", "主屏", "备份"])
+        XCTAssertEqual(tabs, ["空间", "照片", "应用", "备份"])
 
         let store = NestCleanAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
         store.rebuildMissionPlan()

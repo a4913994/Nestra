@@ -2,16 +2,24 @@ import DesignTokens
 import DeviceModels
 import SwiftUI
 
-/// Flagship Dedicated "主屏" Top-Level Tab (⌘4) — Visual Multi-Page iPhone Home Screen Studio.
-/// - Preserves real springboardservices baseline permanently so users can ALWAYS revert 1-click to original multi-page layout
-/// - Renders realistic miniature iPhone page cards side-by-side (4-column real HD App icons + 2×2 folder previews + widget blocks + Dock)
-/// - Non-destructive multi-strategy organizer: 原始多页 · 按分类收纳 · 大户靠前 · 平铺展开 + Rollback Timeline
+/// Clean, interactive iPhone Home Screen Studio embedded inside the unified "应用" tab (`应用列表 | 主屏布局`):
+/// - Strictly aligned with Duoasa/Liquid-Glass-Design-Spec:
+///   - Top preset bar & controls optically grouped in `NestGlassGroup(spacing: 10)` (`28pt` Liquid Glass capsules)
+///   - Miniature iPhone page cards built on single-layer matte `NestInsetCard` (NEVER glass-on-glass)
+///   - Interactive icons: tap any App icon to inspect it live in the shared 360pt `AppDetailInspectorView`
+///   - Interactive folders: tap any Folder tile to open a crisp Popover with all child icons & real disk sizes
+///   - Unified iOS-style Liquid Glass Dock bar centered beneath the pages (supports `highlightedHomeScreenBundleID`!)
+///   - Snapshots tucked neatly inside a lightweight top-bar Popover instead of a sprawling bottom table
 public struct HomeScreenWorkspaceView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var hsStrategyNS
     let store: NestCleanAppStore
+    let onSelectApp: ((String) -> Void)?
+
     @State private var isRefreshing = false
+    @State private var showSnapshotsPopover = false
+    @State private var openedFolderKey: String?
 
     private struct StrategyOption: Identifiable {
         let id: String
@@ -25,21 +33,38 @@ public struct HomeScreenWorkspaceView: View {
         StrategyOption(id: "flatten", label: "平铺展开"),
     ]
 
-    public init(store: NestCleanAppStore) {
+    public init(store: NestCleanAppStore, onSelectApp: ((String) -> Void)? = nil) {
         self.store = store
+        self.onSelectApp = onSelectApp
+    }
+
+    private var appSizesByBundleID: [String: Int64] {
+        Dictionary(uniqueKeysWithValues: store.apps.map { ($0.bundleID, $0.totalDiskBytes) })
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            headerToolbar
+            compactStrategyBar
             NestHairlineDivider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    if let layout = store.homeScreenLayout {
-                        summaryMetricsBar(layout)
+            if let layout = store.homeScreenLayout {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        // Quiet 1-line honest status line
+                        HStack(spacing: 8) {
+                            NestStatusGlowDot(store.activeHomeScreenMode == "original" ? NestColors.celadon : NestColors.persimmon)
+                            Text(statusCaption(for: layout))
+                                .font(.system(size: 11.5))
+                                .monospacedDigit()
+                                .foregroundStyle(NestColors.textSecondary)
+                            Spacer()
+                            Text("点按图标可在右侧查看体积与攻略")
+                                .font(.system(size: 11))
+                                .foregroundStyle(NestColors.textTertiary)
+                        }
+                        .padding(.horizontal, 28)
 
-                        // Horizontal Multi-Page Visual iPhone Page Carousel (auto-scrolls to highlighted app!)
+                        // Horizontal Multi-Page Visual iPhone Carousel (auto-scrolls to highlighted app!)
                         ScrollViewReader { proxy in
                             ScrollView(.horizontal, showsIndicators: true) {
                                 HStack(alignment: .top, spacing: 18) {
@@ -48,45 +73,31 @@ public struct HomeScreenWorkspaceView: View {
                                             .id("hs-page-\(pageIdx)")
                                     }
                                 }
+                                .padding(.horizontal, 28)
                                 .padding(.vertical, 4)
                             }
-                            .onAppear {
-                                if let target = store.highlightedHomeScreenBundleID,
-                                   let pageIdx = store.homeScreenPageIndex(for: target) {
-                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
-                                        proxy.scrollTo("hs-page-\(pageIdx)", anchor: .center)
-                                    }
-                                }
-                            }
-                            .onChange(of: store.highlightedHomeScreenBundleID) { _, newVal in
-                                if let target = newVal,
-                                   let pageIdx = store.homeScreenPageIndex(for: target) {
-                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
-                                        proxy.scrollTo("hs-page-\(pageIdx)", anchor: .center)
-                                    }
-                                }
+                            .onAppear { scrollToHighlightedIfNeeded(proxy) }
+                            .onChange(of: store.highlightedHomeScreenBundleID) { _, _ in
+                                scrollToHighlightedIfNeeded(proxy)
                             }
                         }
 
-                        // Dedicated Persistent Dock Preview Bar
-                        dockStripSection(layout.dock)
-                    } else {
-                        VStack(spacing: 10) {
-                            ProgressView().controlSize(.small)
-                            Text("正在从 iPhone 读取真实主屏幕多页布局…")
-                                .font(NestFont.body)
-                                .foregroundStyle(NestColors.textSecondary)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 260)
+                        // Centered Unified iOS-style Liquid Glass Dock Capsule
+                        unifiedGlassDockBar(layout.dock)
+                            .padding(.horizontal, 28)
+                            .padding(.top, 2)
                     }
-
-                    if !store.homeScreenSnapshots.isEmpty {
-                        NestHairlineDivider()
-                        snapshotsSection
-                    }
+                    .padding(.vertical, 18)
                 }
-                .padding(.horizontal, 40)
-                .padding(.vertical, 20)
+                .nestScrollEdgeFade(top: 6, bottom: 12)
+            } else {
+                VStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("正在从 iPhone 读取真实主屏幕多页布局…")
+                        .font(NestFont.body)
+                        .foregroundStyle(NestColors.textSecondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task {
@@ -96,30 +107,11 @@ public struct HomeScreenWorkspaceView: View {
         }
     }
 
-    // MARK: - Header & Non-Destructive Strategy Bar
+    // MARK: - Compact Liquid Glass Strategy & Snapshot Controls
 
-    private var headerToolbar: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("主屏整理")
-                        .font(NestFont.pageTitle)
-                        .foregroundStyle(NestColors.textPrimary)
-                    if let layout = store.homeScreenLayout {
-                        Text("\(layout.pages.count) 页 · Dock \(layout.dock.count) 个固定图标")
-                            .font(NestFont.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(NestColors.textTertiary)
-                    }
-                }
-                Text("切换下方方案实时预览重排效果，底部 Dock 与桌面小组件始终保持原位，随时一键恢复手机原始多页布局。")
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textTertiary)
-            }
-
-            Spacer()
-
-            // Strategy segmented bar with spring sliding thumb
+    private var compactStrategyBar: some View {
+        HStack(spacing: 10) {
+            // 4-Mode Spring-Gliding Preview Switcher
             HStack(spacing: 2) {
                 ForEach(strategies) { st in
                     let active = store.activeHomeScreenMode == st.id
@@ -131,13 +123,15 @@ public struct HomeScreenWorkspaceView: View {
                     } label: {
                         Text(st.label)
                             .font(active ? NestFont.captionMedium : NestFont.caption)
+                            .lineLimit(1)
+                            .fixedSize()
                             .foregroundStyle(active ? NestColors.textPrimary : NestColors.textSecondary)
-                            .padding(.horizontal, 11)
+                            .padding(.horizontal, 10)
                             .frame(height: NestControlHeight.sm - 4)
                             .background {
                                 if active {
                                     Capsule(style: .continuous)
-                                        .fill(NestColors.elevatedSurface(for: scheme))
+                                        .fill(NestColors.selectionFill(for: scheme))
                                         .matchedGeometryEffect(id: "hsStrategyThumb", in: hsStrategyNS)
                                 }
                             }
@@ -149,39 +143,431 @@ public struct HomeScreenWorkspaceView: View {
             .padding(2)
             .frame(height: NestControlHeight.sm)
             .nestLiquidGlassCapsule()
-            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: store.activeHomeScreenMode)
 
-            if store.activeHomeScreenMode != "original" {
-                Button("恢复原始布局") {
-                    Task { await store.restoreOriginalHomeScreen() }
-                }
-                .buttonStyle(NestPrimaryButtonStyle(compact: true))
-            }
+            Spacer(minLength: 8)
 
-            Button {
-                isRefreshing = true
-                Task {
-                    await store.refreshHomeScreenFromDevice()
-                    isRefreshing = false
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    if isRefreshing {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: "arrow.clockwise").font(.system(size: 11))
+            // Right Actions Optically Grouped in `NestGlassGroup(spacing: 10)`
+            NestGlassGroup(spacing: 10) {
+                HStack(spacing: 8) {
+                    if store.activeHomeScreenMode != "original" {
+                        Button("保存方案") {
+                            Task { await store.organizeHomeScreen(mode: "save_snapshot") }
+                        }
+                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                        .fixedSize()
                     }
-                    Text("从手机重读")
+
+                    Button {
+                        showSnapshotsPopover.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 10.5))
+                            Text("还原点")
+                                .lineLimit(1)
+                                .fixedSize()
+                            if !store.homeScreenSnapshots.isEmpty {
+                                Text("\(store.homeScreenSnapshots.count)")
+                                    .font(.system(size: 10).monospacedDigit())
+                                    .foregroundStyle(NestColors.textTertiary)
+                            }
+                        }
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                    .fixedSize()
+                    .popover(isPresented: $showSnapshotsPopover, arrowEdge: .bottom) {
+                        snapshotsPopoverContent
+                    }
+
+                    Button {
+                        isRefreshing = true
+                        Task {
+                            await store.refreshHomeScreenFromDevice()
+                            isRefreshing = false
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if isRefreshing {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.clockwise").font(.system(size: 10.5))
+                            }
+                            Text("重读真机")
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                    .fixedSize()
+                    .disabled(isRefreshing)
                 }
             }
-            .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-            .disabled(isRefreshing)
         }
-        .padding(.horizontal, 40)
-        .padding(.vertical, 16)
+        .padding(.horizontal, 28)
+        .padding(.vertical, 10)
     }
 
-    private func summaryMetricsBar(_ layout: HomeScreenLayout) -> some View {
+    // MARK: - Miniature Visual iPhone Page Card (Single-Layer Matte `NestInsetCard`, Zero Glass-on-Glass)
+
+    private func miniPhonePageCard(pageIndex: Int, nodes: [HomeScreenNode]) -> some View {
+        let widgets = nodes.filter { $0.type == "widget" }
+        let gridNodes = nodes.filter { $0.type != "widget" }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("第 \(pageIndex + 1) 页")
+                    .font(NestFont.captionMedium)
+                    .foregroundStyle(NestColors.textPrimary)
+                Spacer()
+                Text("\(nodes.count) 项")
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+            .padding(.horizontal, 4)
+
+            NestInsetCard(padding: 14) {
+                VStack(alignment: .leading, spacing: 11) {
+                    if !widgets.isEmpty {
+                        VStack(spacing: 6) {
+                            ForEach(Array(widgets.enumerated()), id: \.offset) { _, w in
+                                HStack(spacing: 7) {
+                                    Image(systemName: "rectangle.3.group")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(NestColors.cobalt)
+                                    Text(w.displayName)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(NestColors.textPrimary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text("锁定")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(NestColors.textTertiary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(NestColors.elevatedSurface(for: scheme), in: RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous))
+                            }
+                        }
+                    }
+
+                    // 4-Column realistic iOS icon grid
+                    LazyVGrid(
+                        columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
+                        spacing: 12
+                    ) {
+                        ForEach(Array(gridNodes.enumerated()), id: \.offset) { itemIdx, item in
+                            if item.type == "folder" {
+                                folderTile(item, key: "p\(pageIndex)-f\(itemIdx)-\(item.displayName)")
+                            } else {
+                                appIconTile(item)
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .frame(minWidth: 224, maxWidth: 224, minHeight: 312, alignment: .topLeading)
+            }
+        }
+    }
+
+    private func appIconTile(_ item: HomeScreenNode) -> some View {
+        let bid = item.bundleID
+        let isHighlighted = bid != nil && bid == store.highlightedHomeScreenBundleID
+        let isSelected = bid != nil && bid == store.selectedAppBundleID
+        let sizeBytes = bid.flatMap { appSizesByBundleID[$0] } ?? 0
+
+        return Button {
+            handleTapApp(bundleID: bid, displayName: item.displayName)
+        } label: {
+            VStack(spacing: 4) {
+                if let bid {
+                    DeviceAppIconView(
+                        bundleID: bid,
+                        appName: item.displayName,
+                        udid: store.overview?.device.udid,
+                        client: store.client,
+                        size: 40
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                            .strokeBorder(
+                                isHighlighted ? NestColors.persimmon : (isSelected ? NestColors.persimmon.opacity(0.75) : Color.clear),
+                                lineWidth: isHighlighted ? 2.5 : (isSelected ? 1.6 : 0)
+                            )
+                            .padding(-2)
+                    )
+                    .shadow(color: isHighlighted ? NestColors.persimmon.opacity(0.65) : .clear, radius: 8)
+                    .scaleEffect(!reduceMotion && isHighlighted ? 1.12 : 1.0)
+                    .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.72), value: isHighlighted)
+                } else {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(NestColors.elevatedSurface(for: scheme))
+                        .frame(width: 40, height: 40)
+                }
+
+                Text(item.displayName)
+                    .font(.system(size: 10, weight: (isHighlighted || isSelected) ? .semibold : .regular))
+                    .foregroundStyle((isHighlighted || isSelected) ? NestColors.persimmon : NestColors.textSecondary)
+                    .lineLimit(1)
+
+                if sizeBytes >= 1_000_000_000 {
+                    Text(ByteFormat.gbString(sizeBytes))
+                        .font(.system(size: 8.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(NestColors.sand)
+                        .lineLimit(1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func folderTile(_ folder: HomeScreenNode, key: String) -> some View {
+        let allChildren = folder.children ?? []
+        let previewChildren = Array(allChildren.prefix(4))
+        let containsHighlighted = store.highlightedHomeScreenBundleID != nil &&
+            allChildren.contains(where: { $0.bundleID == store.highlightedHomeScreenBundleID })
+
+        return Button {
+            openedFolderKey = (openedFolderKey == key) ? nil : key
+        } label: {
+            VStack(spacing: 4) {
+                LazyVGrid(columns: [GridItem(.fixed(15), spacing: 3), GridItem(.fixed(15), spacing: 3)], spacing: 3) {
+                    ForEach(Array(previewChildren.enumerated()), id: \.offset) { _, ch in
+                        if let bid = ch.bundleID {
+                            DeviceAppIconView(
+                                bundleID: bid,
+                                appName: ch.displayName,
+                                udid: store.overview?.device.udid,
+                                client: store.client,
+                                size: 15
+                            )
+                        } else {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(NestColors.textTertiary.opacity(0.3))
+                                .frame(width: 15, height: 15)
+                        }
+                    }
+                }
+                .frame(width: 40, height: 40)
+                .background(NestColors.elevatedSurface(for: scheme), in: RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                        .strokeBorder(containsHighlighted ? NestColors.persimmon : NestColors.hairline(for: scheme), lineWidth: containsHighlighted ? 2.2 : 0.6)
+                )
+                .shadow(color: containsHighlighted ? NestColors.persimmon.opacity(0.55) : .clear, radius: 8)
+                .scaleEffect(!reduceMotion && containsHighlighted ? 1.10 : 1.0)
+                .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.72), value: containsHighlighted)
+
+                Text("\(folder.displayName)(\(allChildren.count))")
+                    .font(.system(size: 9.5, weight: containsHighlighted ? .semibold : .regular))
+                    .foregroundStyle(containsHighlighted ? NestColors.persimmon : NestColors.textSecondary)
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .popover(
+            isPresented: Binding(
+                get: { openedFolderKey == key },
+                set: { if !$0 && openedFolderKey == key { openedFolderKey = nil } }
+            ),
+            arrowEdge: .bottom
+        ) {
+            folderPopoverContent(folder)
+        }
+    }
+
+    private func folderPopoverContent(_ folder: HomeScreenNode) -> some View {
+        let children = folder.children ?? []
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(folder.displayName)
+                    .font(NestFont.rowTitle)
+                    .foregroundStyle(NestColors.textPrimary)
+                Spacer()
+                Text("\(children.count) 个应用")
+                    .font(NestFont.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+            NestInsetHairline()
+
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(64), spacing: 10), count: 3), spacing: 12) {
+                    ForEach(Array(children.enumerated()), id: \.offset) { _, ch in
+                        Button {
+                            openedFolderKey = nil
+                            handleTapApp(bundleID: ch.bundleID, displayName: ch.displayName)
+                        } label: {
+                            VStack(spacing: 4) {
+                                if let bid = ch.bundleID {
+                                    DeviceAppIconView(
+                                        bundleID: bid,
+                                        appName: ch.displayName,
+                                        udid: store.overview?.device.udid,
+                                        client: store.client,
+                                        size: 38
+                                    )
+                                }
+                                Text(ch.displayName)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(NestColors.textPrimary)
+                                    .lineLimit(1)
+                                if let bid = ch.bundleID, let sz = appSizesByBundleID[bid], sz > 0 {
+                                    Text(ByteFormat.gbString(sz))
+                                        .font(.system(size: 9.5).monospacedDigit())
+                                        .foregroundStyle(NestColors.textTertiary)
+                                }
+                            }
+                            .frame(width: 64)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .frame(maxHeight: 240)
+        }
+        .padding(16)
+        .frame(width: 244)
+    }
+
+    // MARK: - Unified iOS-style Liquid Glass Dock Capsule
+
+    private func unifiedGlassDockBar(_ dock: [HomeScreenNode]) -> some View {
+        HStack {
+            Spacer(minLength: 0)
+            HStack(spacing: 18) {
+                Text("Dock")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(NestColors.textTertiary)
+                    .padding(.leading, 4)
+
+                Rectangle()
+                    .fill(NestColors.hairline(for: scheme))
+                    .frame(width: 0.5, height: 22)
+
+                ForEach(Array(dock.enumerated()), id: \.offset) { _, app in
+                    let isHighlighted = app.bundleID != nil && app.bundleID == store.highlightedHomeScreenBundleID
+                    Button {
+                        handleTapApp(bundleID: app.bundleID, displayName: app.displayName)
+                    } label: {
+                        HStack(spacing: 8) {
+                            if let bid = app.bundleID {
+                                DeviceAppIconView(
+                                    bundleID: bid,
+                                    appName: app.displayName,
+                                    udid: store.overview?.device.udid,
+                                    client: store.client,
+                                    size: 30
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(isHighlighted ? NestColors.persimmon : Color.clear, lineWidth: 2)
+                                )
+                                .shadow(color: isHighlighted ? NestColors.persimmon.opacity(0.6) : .clear, radius: 6)
+                            }
+                            Text(app.displayName)
+                                .font(.system(size: 12, weight: isHighlighted ? .semibold : .medium))
+                                .foregroundStyle(isHighlighted ? NestColors.persimmon : NestColors.textPrimary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .nestLiquidGlassCapsule(darkOverlay: scheme == .dark)
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: - Compact Snapshots Popover (replaces sprawling bottom table!)
+
+    private var snapshotsPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("主屏还原点")
+                    .font(NestFont.rowTitle)
+                    .foregroundStyle(NestColors.textPrimary)
+                Spacer()
+                Text("共 \(store.homeScreenSnapshots.count) 个")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+            NestInsetHairline()
+
+            if store.homeScreenSnapshots.isEmpty {
+                Text("暂无保存的还原点。读取真机布局后会自动锁定「原始基线」。")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary)
+                    .padding(.vertical, 6)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(store.homeScreenSnapshots.prefix(8).enumerated()), id: \.element.id) { idx, snap in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(snap.label)
+                                            .font(NestFont.captionMedium)
+                                            .foregroundStyle(NestColors.textPrimary)
+                                            .lineLimit(1)
+                                        if snap.id == "baseline-original" {
+                                            NestGlassMicroBadge("原始基线", tint: NestColors.celadon)
+                                        }
+                                    }
+                                    Text("\(String(snap.createdAt.prefix(19)).replacingOccurrences(of: "T", with: " ")) · \(snap.layout.pages.count) 页")
+                                        .font(.system(size: 10.5))
+                                        .monospacedDigit()
+                                        .foregroundStyle(NestColors.textTertiary)
+                                }
+                                Spacer()
+                                Button("还原") {
+                                    showSnapshotsPopover = false
+                                    Task { await store.rollbackHomeScreen(snapshotID: snap.id) }
+                                }
+                                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                            }
+                            .padding(.vertical, 8)
+                            if idx < min(store.homeScreenSnapshots.count, 8) - 1 {
+                                NestInsetHairline()
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 260)
+            }
+        }
+        .padding(16)
+        .frame(width: 340)
+    }
+
+    // MARK: - Helpers
+
+    private func handleTapApp(bundleID: String?, displayName: String) {
+        guard let bid = bundleID else { return }
+        if store.apps.contains(where: { $0.bundleID == bid }) {
+            store.selectedAppBundleID = bid
+            onSelectApp?(bid)
+        } else {
+            store.showToast(.info, "「\(displayName)」为 iOS 系统内置应用，不支持第三方卸载")
+        }
+    }
+
+    private func scrollToHighlightedIfNeeded(_ proxy: ScrollViewProxy) {
+        guard let target = store.highlightedHomeScreenBundleID,
+              let pageIdx = store.homeScreenPageIndex(for: target) else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
+            proxy.scrollTo("hs-page-\(pageIdx)", anchor: .center)
+        }
+    }
+
+    private func statusCaption(for layout: HomeScreenLayout) -> String {
         let totalFolders = layout.pages.flatMap { $0 }.filter { $0.type == "folder" }.count
         let totalWidgets = layout.pages.flatMap { $0 }.filter { $0.type == "widget" }.count
         let totalApps = layout.pages.flatMap { $0 }.reduce(0) { acc, node in
@@ -189,242 +575,9 @@ public struct HomeScreenWorkspaceView: View {
             if node.type == "app" { return acc + 1 }
             return acc
         }
-
-        return HStack(spacing: 14) {
-            Circle()
-                .fill(store.activeHomeScreenMode == "original" ? NestColors.celadon : NestColors.persimmon)
-                .frame(width: 7, height: 7)
-            Text(store.activeHomeScreenMode == "original"
-                 ? "当前展示：手机原始主屏幕基线（共 \(layout.pages.count) 页 · \(totalApps) 个应用 · \(totalFolders) 个文件夹 · \(totalWidgets) 个小组件）"
-                 : "当前展示：方案预览（已缩减至 \(layout.pages.count) 页 · \(totalFolders) 个文件夹 · 所有小组件与 Dock 保持不动 · 点击右上角可随时恢复原始多页）")
-                .font(NestFont.caption)
-                .monospacedDigit()
-                .foregroundStyle(NestColors.textSecondary)
-            Spacer()
+        if store.activeHomeScreenMode == "original" {
+            return "真机实读基线：\(layout.pages.count) 页 · \(totalApps) 个应用 · \(totalFolders) 个文件夹 · \(totalWidgets) 个小组件（无损只读预览）"
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    // MARK: - Miniature Visual iPhone Page Card (4-Column Real HD Icons + Folder 2×2 Previews + Widgets)
-
-    private func miniPhonePageCard(pageIndex: Int, nodes: [HomeScreenNode]) -> some View {
-        let widgets = nodes.filter { $0.type == "widget" }
-        let gridNodes = nodes.filter { $0.type != "widget" }
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("第 \(pageIndex + 1) 页")
-                    .font(NestFont.rowTitle)
-                    .foregroundStyle(NestColors.textPrimary)
-                Spacer()
-                Text("\(nodes.count) 项")
-                    .font(NestFont.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(NestColors.textTertiary)
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                // Preserved widgets strip at top of page
-                if !widgets.isEmpty {
-                    VStack(spacing: 6) {
-                        ForEach(Array(widgets.enumerated()), id: \.offset) { _, w in
-                            HStack(spacing: 8) {
-                                Image(systemName: "rectangle.3.group")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(NestColors.cobalt)
-                                Text(w.displayName)
-                                    .font(NestFont.captionMedium)
-                                    .foregroundStyle(NestColors.textPrimary)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text("锁定")
-                                    .font(.system(size: 9.5))
-                                    .foregroundStyle(NestColors.textTertiary)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(NestColors.elevatedSurface(for: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                    }
-                }
-
-                // 4-Column realistic iOS icon grid
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
-                    spacing: 11
-                ) {
-                    ForEach(Array(gridNodes.enumerated()), id: \.offset) { _, item in
-                        if item.type == "folder" {
-                            folderTile(item)
-                        } else {
-                            appIconTile(item)
-                        }
-                    }
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(14)
-            .frame(minWidth: 256, maxWidth: 256, minHeight: 332, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(NestColors.bentoTileFill(for: scheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.8)
-            )
-        }
-    }
-
-    private func appIconTile(_ item: HomeScreenNode) -> some View {
-        let isHighlighted = item.bundleID != nil && item.bundleID == store.highlightedHomeScreenBundleID
-        return VStack(spacing: 4) {
-            if let bid = item.bundleID {
-                DeviceAppIconView(
-                    bundleID: bid,
-                    appName: item.displayName,
-                    udid: store.overview?.device.udid,
-                    client: store.client,
-                    size: 40
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(NestColors.persimmon, lineWidth: isHighlighted ? 2.5 : 0)
-                        .padding(-2)
-                )
-                .shadow(color: isHighlighted ? NestColors.persimmon.opacity(0.65) : .clear, radius: 8)
-                .scaleEffect(!reduceMotion && isHighlighted ? 1.12 : 1.0)
-                .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.72), value: isHighlighted)
-            } else {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(NestColors.elevatedSurface(for: scheme))
-                    .frame(width: 40, height: 40)
-            }
-            Text(item.displayName)
-                .font(.system(size: 10, weight: isHighlighted ? .semibold : .regular))
-                .foregroundStyle(isHighlighted ? NestColors.persimmon : NestColors.textSecondary)
-                .lineLimit(1)
-        }
-    }
-
-    private func folderTile(_ folder: HomeScreenNode) -> some View {
-        let children = Array((folder.children ?? []).prefix(4))
-        let containsHighlighted = store.highlightedHomeScreenBundleID != nil &&
-            (folder.children?.contains(where: { $0.bundleID == store.highlightedHomeScreenBundleID }) == true)
-        return VStack(spacing: 4) {
-            LazyVGrid(columns: [GridItem(.fixed(15), spacing: 3), GridItem(.fixed(15), spacing: 3)], spacing: 3) {
-                ForEach(Array(children.enumerated()), id: \.offset) { _, ch in
-                    if let bid = ch.bundleID {
-                        DeviceAppIconView(
-                            bundleID: bid,
-                            appName: ch.displayName,
-                            udid: store.overview?.device.udid,
-                            client: store.client,
-                            size: 15
-                        )
-                    } else {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(NestColors.textTertiary.opacity(0.3))
-                            .frame(width: 15, height: 15)
-                    }
-                }
-            }
-            .frame(width: 40, height: 40)
-            .background(NestColors.elevatedSurface(for: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(containsHighlighted ? NestColors.persimmon : NestColors.hairline(for: scheme), lineWidth: containsHighlighted ? 2.2 : 0.6)
-            )
-            .shadow(color: containsHighlighted ? NestColors.persimmon.opacity(0.55) : .clear, radius: 8)
-            .scaleEffect(!reduceMotion && containsHighlighted ? 1.10 : 1.0)
-            .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.72), value: containsHighlighted)
-
-            Text("\(folder.displayName)(\(folder.children?.count ?? 0))")
-                .font(.system(size: 9.5, weight: containsHighlighted ? .semibold : .regular))
-                .foregroundStyle(containsHighlighted ? NestColors.persimmon : NestColors.textSecondary)
-                .lineLimit(1)
-        }
-    }
-
-    // MARK: - Persistent Dock Bar
-
-    private func dockStripSection(_ dock: [HomeScreenNode]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("底部固定 Dock（整理时始终保持原位不动）")
-                .font(NestFont.captionMedium)
-                .foregroundStyle(NestColors.textTertiary)
-
-            HStack(spacing: 14) {
-                ForEach(Array(dock.enumerated()), id: \.offset) { _, app in
-                    HStack(spacing: 9) {
-                        if let bid = app.bundleID {
-                            DeviceAppIconView(
-                                bundleID: bid,
-                                appName: app.displayName,
-                                udid: store.overview?.device.udid,
-                                client: store.client,
-                                size: 28
-                            )
-                        }
-                        Text(app.displayName)
-                            .font(NestFont.body)
-                            .foregroundStyle(NestColors.textPrimary)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(NestColors.elevatedSurface(for: scheme), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.75)
-                    )
-                }
-                Spacer()
-            }
-        }
-    }
-
-    // MARK: - Snapshot Rollback Timeline
-
-    private var snapshotsSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("还原点时间线")
-                .font(NestFont.rowTitle)
-                .foregroundStyle(NestColors.textPrimary)
-                .padding(.bottom, 10)
-            NestHairlineDivider()
-            ForEach(store.homeScreenSnapshots) { snap in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 7) {
-                            Text(snap.label)
-                                .font(NestFont.bodyMedium)
-                                .foregroundStyle(NestColors.textPrimary)
-                            if snap.id == "baseline-original" {
-                                Text("原始基线")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(NestColors.celadon)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1.5)
-                                    .background(NestColors.celadon.opacity(0.14), in: Capsule())
-                            }
-                        }
-                        Text("\(String(snap.createdAt.prefix(19)).replacingOccurrences(of: "T", with: " ")) · 共 \(snap.layout.pages.count) 页")
-                            .font(NestFont.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(NestColors.textTertiary)
-                    }
-                    Spacer()
-                    Button("还原此布局") {
-                        Task { await store.rollbackHomeScreen(snapshotID: snap.id) }
-                    }
-                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                }
-                .frame(height: 52)
-                NestHairlineDivider()
-            }
-        }
+        return "推演方案预览：已整理为 \(layout.pages.count) 页 · \(totalFolders) 个文件夹（Dock 与小组件锁定不动，不修改物理手机）"
     }
 }

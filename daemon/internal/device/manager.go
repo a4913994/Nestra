@@ -738,6 +738,18 @@ func (m *Manager) handleAppsUninstall(ctx context.Context, params json.RawMessag
 	return UninstallAppResult{BundleID: p.BundleID, Removed: removed}, nil
 }
 
+func (m *Manager) cachedAppsFor(udid string) []services.InstalledApp {
+	m.mu.RLock()
+	cachedApps := m.appsCache[udid].apps
+	m.mu.RUnlock()
+	if len(cachedApps) == 0 {
+		if entry, ok := m.loadPersistedApps(udid); ok {
+			cachedApps = entry.apps
+		}
+	}
+	return cachedApps
+}
+
 func (m *Manager) handleHomeScreenGet(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
 	var p struct {
 		UDID         string `json:"udid,omitempty"`
@@ -747,24 +759,18 @@ func (m *Manager) handleHomeScreenGet(ctx context.Context, params json.RawMessag
 		_ = json.Unmarshal(params, &p)
 	}
 	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		cachedApps := m.cachedAppsFor(dev.UDID)
 		if p.ForceRefresh || !m.homeScreens.HasLayout(dev.UDID) {
-			m.mu.RLock()
-			cachedApps := m.appsCache[dev.UDID].apps
-			m.mu.RUnlock()
-			if len(cachedApps) == 0 {
-				if entry, ok := m.loadPersistedApps(dev.UDID); ok {
-					cachedApps = entry.apps
-				}
-			}
 			if realLayout, err := services.FetchRealHomeScreenLayout(ctx, m.mux, *dev, cachedApps); err == nil && len(realLayout.Pages) > 0 {
-				m.homeScreens.SeedRealBaseline(dev.UDID, realLayout, p.ForceRefresh)
-				return realLayout, nil
+				hydrated := services.HydrateHomeScreenMetadata(realLayout, cachedApps)
+				m.homeScreens.SeedRealBaseline(dev.UDID, hydrated, p.ForceRefresh)
+				return hydrated, nil
 			}
 		}
-		return m.homeScreens.GetLayout(dev.UDID), nil
+		return services.HydrateHomeScreenMetadata(m.homeScreens.GetLayout(dev.UDID), cachedApps), nil
 	}
 	udid := m.effectiveUDID(ctx, p.UDID)
-	return m.homeScreens.GetLayout(udid), nil
+	return services.HydrateHomeScreenMetadata(m.homeScreens.GetLayout(udid), m.cachedAppsFor(udid)), nil
 }
 
 func (m *Manager) handleHomeScreenOrganize(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
@@ -773,68 +779,83 @@ func (m *Manager) handleHomeScreenOrganize(ctx context.Context, params json.RawM
 		_ = json.Unmarshal(params, &p)
 	}
 	udid := m.effectiveUDID(ctx, p.UDID)
+	cachedApps := m.cachedAppsFor(udid)
 
 	// Ensure real baseline is seeded before first organization so original multi-page view is NEVER lost!
 	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
 		udid = dev.UDID
+		cachedApps = m.cachedAppsFor(dev.UDID)
 		if !m.homeScreens.HasLayout(dev.UDID) {
-			m.mu.RLock()
-			cachedApps := m.appsCache[dev.UDID].apps
-			m.mu.RUnlock()
-			if len(cachedApps) == 0 {
-				if entry, ok := m.loadPersistedApps(dev.UDID); ok {
-					cachedApps = entry.apps
-				}
-			}
 			if realLayout, err := services.FetchRealHomeScreenLayout(ctx, m.mux, *dev, cachedApps); err == nil && len(realLayout.Pages) > 0 {
-				m.homeScreens.SeedRealBaseline(dev.UDID, realLayout, true)
+				hydrated := services.HydrateHomeScreenMetadata(realLayout, cachedApps)
+				m.homeScreens.SeedRealBaseline(dev.UDID, hydrated, true)
 			}
 		}
 	}
 
 	if p.Mode == "original" {
 		if restored, err := m.homeScreens.Rollback(udid, "baseline-original"); err == nil {
-			return HomeScreenOrganizeResult{Layout: restored}, nil
+			hydrated := services.HydrateHomeScreenMetadata(restored, cachedApps)
+			_ = m.homeScreens.ApplyPreviewLayout(udid, hydrated)
+			return HomeScreenOrganizeResult{Layout: hydrated}, nil
 		}
 		if base, ok := m.homeScreens.GetBaseline(udid); ok {
-			m.homeScreens.SeedRealBaseline(udid, base, true)
-			return HomeScreenOrganizeResult{Layout: base}, nil
+			hydrated := services.HydrateHomeScreenMetadata(base, cachedApps)
+			m.homeScreens.SeedRealBaseline(udid, hydrated, true)
+			return HomeScreenOrganizeResult{Layout: hydrated}, nil
 		}
 	}
 
-	// Always organize from the clean baseline when available (prevents double-folding folders!).
+	// Always organize from the clean hydrated baseline (eliminates stale "未分类" & prevents double-folding!).
 	sourceLayout := m.homeScreens.GetLayout(udid)
 	if base, ok := m.homeScreens.GetBaseline(udid); ok {
 		sourceLayout = base
 	}
+	sourceLayout = services.HydrateHomeScreenMetadata(sourceLayout, cachedApps)
 
-	appSizes := make(map[string]int64)
-	m.mu.RLock()
-	for _, a := range m.appsCache[udid].apps {
+	appSizes := make(map[string]int64, len(cachedApps))
+	for _, a := range cachedApps {
 		appSizes[a.BundleID] = a.TotalDiskBytes
 	}
-	m.mu.RUnlock()
 
 	mode := p.Mode
 	if mode == "" {
 		mode = "category"
 	}
-	labelMap := map[string]string{
-		"category":    "按分类收纳前自动快照",
-		"heavy_first": "按大户排序前自动快照",
-		"flatten":     "平铺展开前自动快照",
-	}
-	label := labelMap[mode]
-	if label == "" {
-		label = "整理前自动快照"
+
+	// Pure non-destructive sandbox preview: ensure a permanent "baseline-original" rollback point exists
+	// and return it in Snapshot (never spams duplicate snapshots when toggling presets!).
+	if mode == "save_snapshot" {
+		snap, err := m.homeScreens.SaveSnapshotAndApply(udid, "手动保存的主屏方案", m.homeScreens.GetLayout(udid))
+		if err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+		}
+		return HomeScreenOrganizeResult{Layout: m.homeScreens.GetLayout(udid), Snapshot: snap}, nil
 	}
 
+	if _, hasBase := m.homeScreens.GetBaseline(udid); !hasBase {
+		m.homeScreens.SeedRealBaseline(udid, sourceLayout, true)
+	}
 	organized := services.OrganizeByMode(sourceLayout, mode, appSizes)
-	snap, err := m.homeScreens.SaveSnapshotAndApply(udid, label, organized)
-	if err != nil {
+	if err := m.homeScreens.ApplyPreviewLayout(udid, organized); err != nil {
 		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
 	}
-	return HomeScreenOrganizeResult{Layout: organized, Snapshot: snap}, nil
+	var baseSnap services.HomeScreenSnapshot
+	for _, s := range m.homeScreens.ListSnapshots(udid) {
+		if s.ID == "baseline-original" {
+			baseSnap = s
+			break
+		}
+	}
+	if baseSnap.ID == "" {
+		baseSnap = services.HomeScreenSnapshot{
+			ID:        "baseline-original",
+			Label:     "原始桌面布局（基线）",
+			CreatedAt: sourceLayout.UpdatedAt,
+			Layout:    sourceLayout,
+		}
+	}
+	return HomeScreenOrganizeResult{Layout: organized, Snapshot: baseSnap}, nil
 }
 
 func (m *Manager) handleHomeScreenSnapshots(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
