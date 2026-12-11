@@ -20,6 +20,7 @@ public struct PhotoLibraryView: View {
     private enum GallerySurfaceMode: String, CaseIterable, Identifiable {
         case timeline = "时间轴"
         case timeMachine = "时光机"
+        case duplicates = "智能去重"
         var id: String { rawValue }
     }
 
@@ -59,6 +60,9 @@ public struct PhotoLibraryView: View {
         case .all: _subFilter = State(initialValue: .all)
         case .photosOnly: _subFilter = State(initialValue: .photos)
         case .videosOnly, .largeVideos: _subFilter = State(initialValue: .videos)
+        case .duplicates:
+            _subFilter = State(initialValue: .all)
+            _surfaceMode = State(initialValue: .duplicates)
         }
     }
 
@@ -165,6 +169,10 @@ public struct PhotoLibraryView: View {
                             store.lightboxMediaPath = item.path
                         }
                     )
+                } else if surfaceMode == .duplicates {
+                    PhotoDuplicateReviewView(store: store) { remotePath in
+                        store.lightboxMediaPath = remotePath
+                    }
                 } else if filteredItems.isEmpty {
                     emptyFilterState
                 } else if subFilter == .videos {
@@ -184,9 +192,17 @@ public struct PhotoLibraryView: View {
         .animation(.easeOut(duration: 0.18), value: selectedPaths.isEmpty)
         .onChange(of: initialFilter) { _, newVal in
             switch newVal {
-            case .all: subFilter = .all
-            case .photosOnly: subFilter = .photos
-            case .videosOnly, .largeVideos: subFilter = .videos
+            case .all:
+                surfaceMode = .timeline
+                subFilter = .all
+            case .photosOnly:
+                surfaceMode = .timeline
+                subFilter = .photos
+            case .videosOnly, .largeVideos:
+                surfaceMode = .timeline
+                subFilter = .videos
+            case .duplicates:
+                surfaceMode = .duplicates
             }
         }
         .onKeyPress(.space) {
@@ -263,15 +279,23 @@ public struct PhotoLibraryView: View {
                     HStack(spacing: 2) {
                         ForEach(GallerySurfaceMode.allCases) { m in
                             let active = surfaceMode == m
+                            let dupCount = (store.scanSummary?.similarityGroups.count ?? 0)
                             Button {
                                 surfaceMode = m
                             } label: {
-                                Text(m.rawValue)
-                                    .font(active ? NestFont.captionMedium : NestFont.caption)
-                                    .foregroundStyle(active ? NestColors.textPrimary : NestColors.textSecondary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4.5)
-                                    .background(active ? NestColors.elevatedSurface(for: scheme) : .clear, in: Capsule())
+                                HStack(spacing: 4) {
+                                    Text(m.rawValue)
+                                        .font(active ? NestFont.captionMedium : NestFont.caption)
+                                    if m == .duplicates && dupCount > 0 {
+                                        Text("\(dupCount)")
+                                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                            .foregroundStyle(NestColors.persimmon)
+                                    }
+                                }
+                                .foregroundStyle(active ? NestColors.textPrimary : NestColors.textSecondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(active ? NestColors.elevatedSurface(for: scheme) : .clear, in: Capsule())
                             }
                             .buttonStyle(.plain)
                         }
@@ -320,9 +344,6 @@ public struct PhotoLibraryView: View {
                     .buttonStyle(.plain)
                     .help("管理 iCloud 同步删除 / 手机快捷指令通道")
                 }
-
-                // Unified "暗房去重" CTA (merges Vision Triage + Darkroom into ONE unmistakable entry!)
-                unifiedDarkroomButton
 
                 Button {
                     Task {
@@ -409,45 +430,6 @@ public struct PhotoLibraryView: View {
         .padding(.horizontal, 28)
         .padding(.top, 14)
         .padding(.bottom, 10)
-    }
-
-    @ViewBuilder
-    private var unifiedDarkroomButton: some View {
-        let groupCount = store.scanSummary?.similarityGroups.count ?? 0
-        let clutterCount = (store.scanSummary?.bucketItems[.blurryPhotos]?.count ?? 0)
-            + (store.scanSummary?.bucketItems[.oldScreenshots]?.count ?? 0)
-        let totalFindings = groupCount + clutterCount
-
-        if store.isRunningDeviceVisionTriage {
-            Button {
-                store.showCinemaReview = true
-            } label: {
-                HStack(spacing: 5) {
-                    ProgressView().controlSize(.mini)
-                    if let prog = store.deviceVisionProgress {
-                        Text("去重体检 \(prog.done)/\(prog.total)…").monospacedDigit()
-                    } else {
-                        Text("去重体检中…")
-                    }
-                }
-            }
-            .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-        } else {
-            Button {
-                store.showCinemaReview = true
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "sparkles").font(.system(size: 11))
-                    if totalFindings > 0 {
-                        Text("暗房待审 · \(groupCount > 0 ? "\(groupCount) 组相似" : "\(clutterCount) 张废片")")
-                            .monospacedDigit()
-                    } else {
-                        Text("暗房去重筛选")
-                    }
-                }
-            }
-            .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-        }
     }
 
     // MARK: - 2. Unified Bottom Floating Action Bar (Clear, Unmistakable Human Verbs!)

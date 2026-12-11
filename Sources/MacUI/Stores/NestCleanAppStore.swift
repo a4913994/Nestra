@@ -187,7 +187,6 @@ public final class NestCleanAppStore {
     public var showProgressPopover = false
     public var activeDrawer: RightDrawerKind?
     public var showCommandPalette = false
-    public var showCinemaReview = false
     public var showStandaloneMacCleaner = false
     public var showPhotoDeleteHandoffModal = false
     public var lightboxMediaPath: String?
@@ -930,7 +929,7 @@ public final class NestCleanAppStore {
                 && !triagedMediaPaths.contains($0.path)
         }
         guard !eligiblePhotos.isEmpty else {
-            showToast(.info, "本机全部可体检照片都已扫描完毕，可在暗房查看结果或点击「重置体检记录」重扫")
+            showToast(.info, "本机全部可体检照片都已扫描完毕，可在「智能去重」查看结果或点击「重新全库扫描」")
             return
         }
 
@@ -1988,6 +1987,8 @@ public final class NestCleanAppStore {
             }
         case "videos":
             router.navigate(to: .photos(.videosOnly))
+        case "duplicates", "cinema":
+            router.navigate(to: .photos(.duplicates))
         case "palette": showCommandPalette = true
         default: break
         }

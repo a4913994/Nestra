@@ -396,8 +396,8 @@ public struct SpaceTriageHomeView: View {
                     }
                 }
                 Spacer()
-                Button("暗房对比") {
-                    store.showCinemaReview = true
+                Button("智能去重") {
+                    store.router.navigate(to: .photos(.duplicates))
                 }
                 .buttonStyle(.plain)
                 .font(NestFont.captionMedium)

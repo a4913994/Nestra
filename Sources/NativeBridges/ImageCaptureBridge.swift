@@ -177,7 +177,7 @@ public final class ImageCaptureBridge: NSObject, ICDeviceBrowserDelegate, ICCame
                 deletedCount: 0,
                 lockedCount: filenames.count,
                 catalogCount: catalog.count,
-                message: "原图已无损归档并校验至 Mac；但检测到这台 iPhone 开启了「iCloud 照片」，苹果系统限制禁止通过 USB 从电脑直接删除原件（暗房已标记为已归档，如需释放手机空间请在 iPhone「照片」中删除）。"
+                message: "原图已无损归档并校验至 Mac；但检测到这台 iPhone 开启了「iCloud 照片」，苹果系统限制禁止通过 USB 从电脑直接删除原件（已从「智能去重」移出，如需释放手机空间请在 iPhone「照片」中删除）。"
             )
         }
 

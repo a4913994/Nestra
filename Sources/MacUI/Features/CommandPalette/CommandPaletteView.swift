@@ -71,7 +71,7 @@ public struct CommandPaletteView: View {
         CommandPaletteItem(id: "tab.media", title: "前往：照片", subtitle: "浏览照片墙、大视频、相似连拍与地点", symbol: "photo.on.rectangle", shortcut: "⌘2", keywords: ["photos", "media", "照片", "相册", "大视频"]),
         CommandPaletteItem(id: "tab.apps", title: "前往：应用", subtitle: "按体积排序卸载应用或整理主屏幕", symbol: "square.stack.3d.up", shortcut: "⌘3", keywords: ["apps", "uninstall", "应用", "主屏幕"]),
         CommandPaletteItem(id: "tab.vault", title: "前往：备份", subtitle: "设置外接盘加密备份与浏览设备文件", symbol: "externaldrive", shortcut: "⌘4", keywords: ["backup", "vault", "files", "备份", "外接盘", "文件"]),
-        CommandPaletteItem(id: "cinema", title: "逐张对比相似照片", subtitle: "全黑界面键盘快速筛选重复连拍", symbol: "rectangle.split.2x1", keywords: ["cinema", "compare", "对比", "相似", "连拍"]),
+        CommandPaletteItem(id: "cinema", title: "照片智能去重与废片筛选", subtitle: "在照片页内直接离线找出相似连拍与模糊图并批量处理", symbol: "sparkles.rectangle.stack", keywords: ["cinema", "compare", "duplicates", "去重", "对比", "相似", "连拍"]),
         CommandPaletteItem(id: "drawer.hardware", title: "查看设备信息与线缆速率", subtitle: "电池健康度、循环次数与 USB 传输速率", symbol: "info.circle", shortcut: "⌥⌘I", keywords: ["battery", "usb", "电池", "线缆", "硬件"]),
         CommandPaletteItem(id: "drawer.homescreen", title: "整理主屏幕", subtitle: "按类别自动整理并保存还原点", symbol: "apps.iphone", keywords: ["homescreen", "springboard", "主屏幕", "桌面"]),
         CommandPaletteItem(id: "toggle.theme", title: "切换深色 / 浅色外观", subtitle: "切换深色或浅色玻璃风格", symbol: "circle.lefthalf.filled", keywords: ["theme", "dark", "light", "浅色", "深色", "外观"]),
@@ -199,7 +199,7 @@ public struct CommandPaletteView: View {
         case "tab.vault":
             onSelectTab(.vault)
         case "cinema":
-            store.showCinemaReview = true
+            store.router.navigate(to: .photos(.duplicates))
         case "drawer.hardware":
             store.showHardwareReport = true
         case "drawer.homescreen":

@@ -136,12 +136,6 @@ public struct NestCleanRootView: View {
                 }
             }
 
-            if store.showCinemaReview {
-                CinemaReviewOverlayView(store: store) {
-                    store.showCinemaReview = false
-                }
-            }
-
             if let lbPath = store.lightboxMediaPath {
                 PhotoLightboxOverlayView(
                     store: store,
@@ -173,10 +167,6 @@ public struct NestCleanRootView: View {
             }
             if store.lightboxMediaPath != nil {
                 store.lightboxMediaPath = nil
-                return .handled
-            }
-            if store.showCinemaReview {
-                store.showCinemaReview = false
                 return .handled
             }
             if store.showProgressPopover {

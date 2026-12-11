@@ -6,6 +6,7 @@ public enum PhotoRouteFilter: String, Equatable, Hashable, CaseIterable, Sendabl
     case videosOnly = "视频"
     case largeVideos = "大视频"
     case photosOnly = "照片"
+    case duplicates = "智能去重"
 }
 
 public enum AppRouteFilter: String, Equatable, Hashable, CaseIterable, Sendable {
