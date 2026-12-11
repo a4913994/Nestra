@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -235,8 +236,16 @@ func (m *Manager) StartHotPlugMonitor(ctx context.Context, _ time.Duration) {
 			// Sync current snapshot immediately on (re)connect.
 			m.publishIfChanged(ctx)
 
-			err := m.mux.Listen(ctx, func(_ usbmux.ListenEvent) {
+			err := m.mux.Listen(ctx, func(ev usbmux.ListenEvent) {
 				backoff = time.Second
+				if ev.MessageType == "Attached" {
+					// Give iOS lockdownd ~250ms after raw USB enumeration before reading overview.
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(250 * time.Millisecond):
+					}
+				}
 				m.publishIfChanged(ctx)
 			})
 			if ctx.Err() != nil {
@@ -256,19 +265,48 @@ func (m *Manager) StartHotPlugMonitor(ctx context.Context, _ time.Duration) {
 	}()
 }
 
+func prioritizeUSBDevices(raw []usbmux.AttachedDevice) []usbmux.AttachedDevice {
+	// Prefer USB over Network when the same UDID is present on both transports (Wi-Fi Sync + USB cable).
+	byUDID := make(map[string]usbmux.AttachedDevice, len(raw))
+	order := make([]string, 0, len(raw))
+	for _, d := range raw {
+		existing, ok := byUDID[d.UDID]
+		if !ok {
+			byUDID[d.UDID] = d
+			order = append(order, d.UDID)
+			continue
+		}
+		if existing.ConnectionType != "USB" && d.ConnectionType == "USB" {
+			byUDID[d.UDID] = d
+		}
+	}
+	out := make([]usbmux.AttachedDevice, 0, len(order))
+	for _, udid := range order {
+		out = append(out, byUDID[udid])
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if (out[i].ConnectionType == "USB") != (out[j].ConnectionType == "USB") {
+			return out[i].ConnectionType == "USB"
+		}
+		return out[i].DeviceID < out[j].DeviceID
+	})
+	return out
+}
+
 func (m *Manager) publishIfChanged(ctx context.Context) {
-	attached, err := m.mux.ListDevices(ctx)
+	attachedRaw, err := m.mux.ListDevices(ctx)
 	if err != nil {
 		return
 	}
-	udids := make([]string, 0, len(attached))
+	attached := prioritizeUSBDevices(attachedRaw)
+	keys := make([]string, 0, len(attached))
 	for _, d := range attached {
-		udids = append(udids, d.UDID)
+		keys = append(keys, fmt.Sprintf("%d:%s:%s", d.DeviceID, d.UDID, d.ConnectionType))
 	}
 	m.mu.Lock()
-	changed := !reflect.DeepEqual(m.lastUDIDs, udids)
+	changed := !reflect.DeepEqual(m.lastUDIDs, keys)
 	if changed {
-		m.lastUDIDs = udids
+		m.lastUDIDs = keys
 	}
 	m.mu.Unlock()
 
@@ -279,8 +317,9 @@ func (m *Manager) publishIfChanged(ctx context.Context) {
 }
 
 func (m *Manager) resolveActiveDevice(ctx context.Context, udid string) (*usbmux.AttachedDevice, bool) {
-	attached, err := m.mux.ListDevices(ctx)
-	if err == nil && len(attached) > 0 {
+	attachedRaw, err := m.mux.ListDevices(ctx)
+	if err == nil && len(attachedRaw) > 0 {
+		attached := prioritizeUSBDevices(attachedRaw)
 		for i := range attached {
 			if udid == "" || attached[i].UDID == udid {
 				return &attached[i], true
@@ -305,7 +344,8 @@ func (m *Manager) listCurrent(ctx context.Context) (DeviceListResult, error) {
 	demo := m.demoMode
 	m.mu.RUnlock()
 
-	attached, err := m.mux.ListDevices(ctx)
+	attachedRaw, err := m.mux.ListDevices(ctx)
+	attached := prioritizeUSBDevices(attachedRaw)
 	devices := make([]services.DeviceSummary, 0, len(attached)+1)
 	if err == nil {
 		for _, dev := range attached {

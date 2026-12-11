@@ -167,6 +167,7 @@ public final class NestCleanAppStore {
     private let imageCaptureBridge = ImageCaptureBridge()
     private var notificationTask: Task<Void, Never>?
     private var trustPollTask: Task<Void, Never>?
+    private var lifecycleObservers: [NSObjectProtocol] = []
 
     public init(
         socketPath: String = DaemonProcessManager.defaultSocketPath(),
@@ -467,6 +468,7 @@ public final class NestCleanAppStore {
     // MARK: - Lifecycle Bootstrap & Daemon Supervision
 
     public func bootstrap() async {
+        setupEventDrivenHotPlugObservers()
         imageCaptureBridge.start()
         do {
             let pong = try await daemonManager.ensureRunning()
@@ -520,9 +522,61 @@ public final class NestCleanAppStore {
         }
     }
 
+    private func setupEventDrivenHotPlugObservers() {
+        guard lifecycleObservers.isEmpty else { return }
+
+        // 1. Native Apple ImageCaptureCore USB camera attach trigger (zero polling, 0% idle CPU).
+        imageCaptureBridge.onCamerasChanged = { [weak self] cameras in
+            guard let self else { return }
+            if !cameras.isEmpty && (self.handshakePhase != .ready || self.isSandboxPreview) {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(350))
+                    await self.evaluateConnectionState()
+                }
+            }
+        }
+
+        // 2. macOS Sleep/Wake recovery: re-probe connected USB iPhone cleanly after waking.
+        let wakeObs = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                await self?.evaluateConnectionState()
+            }
+        }
+
+        // 3. App activation recovery: when user plugs in iPhone and switches back to NestClean.
+        let activeObs = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.handshakePhase != .ready || self.isSandboxPreview {
+                    await self.evaluateConnectionState()
+                }
+            }
+        }
+        lifecycleObservers = [wakeObs, activeObs]
+    }
+
     public func evaluateConnectionState() async {
         isLoadingDevice = true
         defer { isLoadingDevice = false }
+
+        if !isDaemonConnected {
+            if let pong = try? await daemonManager.ensureRunning() {
+                try? await client.connect()
+                self.daemonPing = pong
+                self.isDaemonConnected = true
+                self.daemonErrorMessage = nil
+                startObservingDaemonEvents()
+            }
+        }
 
         let cables = (try? await usbProbe.probeConnectedAppleDevices()) ?? []
         self.usbCable = cables.first
