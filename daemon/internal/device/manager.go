@@ -147,6 +147,7 @@ type Manager struct {
 	appsScanning map[string]bool
 	mediaCache   map[string]cachedMediaEntry
 	iconFetcher  *services.AppIconFetcher
+	afcPool      *services.PersistentAFCSessionPool
 	cacheRoot    string
 }
 
@@ -182,6 +183,7 @@ func NewManagerWithStateDir(mux *usbmux.Client, server *ipc.Server, stateDir str
 		appsScanning: make(map[string]bool),
 		mediaCache:   make(map[string]cachedMediaEntry),
 		iconFetcher:  services.NewAppIconFetcher(stateDir),
+		afcPool:      services.NewPersistentAFCSessionPool(),
 		cacheRoot:    stateDir,
 	}
 }
@@ -312,6 +314,7 @@ func (m *Manager) publishIfChanged(ctx context.Context) {
 	m.mu.Unlock()
 
 	if changed {
+		m.afcPool.InvalidateAll()
 		res, _ := m.listCurrent(ctx)
 		m.server.Publish("event.device.changed", res)
 	}
@@ -683,7 +686,7 @@ func (m *Manager) handleMediaThumbnail(ctx context.Context, params json.RawMessa
 				cacheRoot = os.TempDir()
 			}
 		}
-		res, err := services.FetchAFCMediaToCache(ctx, m.mux, *dev, p.RemotePath, cacheRoot)
+		res, err := m.afcPool.FetchMediaToCache(ctx, m.mux, *dev, p.RemotePath, cacheRoot)
 		if err != nil {
 			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
 		}

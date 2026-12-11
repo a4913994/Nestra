@@ -212,6 +212,8 @@ public final class NestCleanAppStore {
     /// Remote `/DCIM/...` paths already moved to iOS/iCloud 30-day "Recently Deleted" (persisted per UDID on disk
     /// because iOS keeps files physically inside `/DCIM` until "Recently Deleted" is emptied or 30 days elapse).
     public private(set) var trashedMediaPaths: Set<String> = []
+    /// Remote `/DCIM/...` paths already archived & verified onto Mac (persisted per UDID so gallery shows "已备份" badge & "未备份" filter).
+    public private(set) var archivedMediaPaths: Set<String> = []
     public private(set) var lastMediaDeleteOutcome: SafeCameraDeleteOutcome?
     public private(set) var photoDeletionPreflight: PhotoDeletionPreflight = .checking
     public private(set) var lastCompanionDeleteBatch: CompanionDeleteBatchExport?
@@ -467,6 +469,52 @@ public final class NestCleanAppStore {
 
     public func isFavoritePhoto(_ item: DeviceMediaItem) -> Bool {
         photoKitMetadata(for: item)?.isFavorite ?? false
+    }
+
+    public func isLivePhoto(_ item: DeviceMediaItem) -> Bool {
+        photoKitMetadata(for: item)?.isLivePhoto ?? false
+    }
+
+    public func photoKitLocalIdentifier(for item: DeviceMediaItem) -> String? {
+        let id = photoKitMetadata(for: item)?.localIdentifier ?? ""
+        return id.isEmpty ? nil : id
+    }
+
+    public func aspectRatio(for item: DeviceMediaItem) -> CGFloat {
+        if let meta = photoKitMetadata(for: item), meta.pixelWidth > 0, meta.pixelHeight > 0 {
+            return max(0.62, min(1.85, CGFloat(meta.pixelWidth) / CGFloat(meta.pixelHeight)))
+        }
+        return item.kind == "video" ? 1.5 : 1.0
+    }
+
+    public func isArchivedOnMac(_ item: DeviceMediaItem) -> Bool {
+        archivedMediaPaths.contains(item.path)
+    }
+
+    private func archivedLedgerURL(for udid: String) -> URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let stateDir = appSupport.appendingPathComponent("com.nestclean.app/state", isDirectory: true)
+        try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
+        let safe = udid.replacingOccurrences(of: "/", with: "_")
+        return stateDir.appendingPathComponent("archived-media-\(safe).json")
+    }
+
+    private func loadArchivedMediaLedger(for udid: String) {
+        let url = archivedLedgerURL(for: udid)
+        guard let data = try? Data(contentsOf: url),
+              let paths = try? JSONDecoder().decode([String].self, from: data) else {
+            self.archivedMediaPaths = []
+            return
+        }
+        self.archivedMediaPaths = Set(paths)
+    }
+
+    private func saveArchivedMediaLedger(for udid: String) {
+        let url = archivedLedgerURL(for: udid)
+        if let data = try? JSONEncoder().encode(Array(archivedMediaPaths).sorted()) {
+            try? data.write(to: url, options: .atomic)
+        }
     }
 
     private func cachedThumbnailFileURL(udid: String, remotePath: String) -> URL? {
@@ -811,6 +859,14 @@ public final class NestCleanAppStore {
                     )
                     deleteOutcome = outcome
                     self.lastMediaDeleteOutcome = outcome
+                }
+            }
+
+            // Record verified archived remote paths persistently so gallery displays "已备份" badge & supports "未备份" incremental filter!
+            if !verifiedRemotePaths.isEmpty {
+                archivedMediaPaths.formUnion(verifiedRemotePaths)
+                if let udid = overview?.device.udid, !udid.isEmpty {
+                    saveArchivedMediaLedger(for: udid)
                 }
             }
 
@@ -1489,6 +1545,9 @@ public final class NestCleanAppStore {
         guard let udid = overview?.device.udid else { return }
         if trashedMediaPaths.isEmpty {
             loadTrashedMediaLedger(for: udid)
+        }
+        if archivedMediaPaths.isEmpty {
+            loadArchivedMediaLedger(for: udid)
         }
         isIndexingDeviceMedia = true
         defer { isIndexingDeviceMedia = false }

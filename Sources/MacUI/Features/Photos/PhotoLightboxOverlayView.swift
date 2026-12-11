@@ -23,6 +23,10 @@ public struct PhotoLightboxOverlayView: View {
     @State private var isLoadingMedia = false
     @State private var isDeletingCurrent = false
     @State private var loadError: String?
+    @State private var zoomScale: CGFloat = 1.0
+    @State private var panOffset: CGSize = .zero
+    @State private var dragStartOffset: CGSize = .zero
+    @State private var isVideoPlaying = true
 
     public init(
         store: NestCleanAppStore,
@@ -97,7 +101,41 @@ public struct PhotoLightboxOverlayView: View {
             player = nil
         }
         .onKeyPress(.escape) { onClose(); return .handled }
-        .onKeyPress(.space) { onClose(); return .handled }
+        .onKeyPress(.space) {
+            if let player, currentItem?.kind == "video" {
+                if isVideoPlaying {
+                    player.pause()
+                    isVideoPlaying = false
+                } else {
+                    player.play()
+                    isVideoPlaying = true
+                }
+                return .handled
+            }
+            onClose()
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "+=")) { _ in
+            guard currentItem?.kind != "video" else { return .ignored }
+            withAnimation(.easeOut(duration: 0.16)) { zoomScale = min(4.0, zoomScale + 0.5) }
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "-_")) { _ in
+            guard currentItem?.kind != "video" else { return .ignored }
+            withAnimation(.easeOut(duration: 0.16)) {
+                zoomScale = max(1.0, zoomScale - 0.5)
+                if zoomScale <= 1.01 { panOffset = .zero; dragStartOffset = .zero }
+            }
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "0")) { _ in
+            withAnimation(.easeOut(duration: 0.16)) {
+                zoomScale = 1.0
+                panOffset = .zero
+                dragStartOffset = .zero
+            }
+            return .handled
+        }
         .onKeyPress(.leftArrow) { step(-1); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }
         .onKeyPress(characters: CharacterSet(charactersIn: "iI")) { _ in
@@ -154,6 +192,30 @@ public struct PhotoLightboxOverlayView: View {
             }
 
             Spacer()
+
+            if let item = currentItem, item.kind != "video" {
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        if zoomScale > 1.05 {
+                            zoomScale = 1.0
+                            panOffset = .zero
+                            dragStartOffset = .zero
+                        } else {
+                            zoomScale = 2.2
+                        }
+                    }
+                } label: {
+                    Text(zoomScale > 1.05 ? "\(Int(zoomScale * 100))% · 复位" : "1:1 放大查对焦")
+                        .font(NestFont.captionMedium)
+                        .monospacedDigit()
+                        .foregroundStyle(zoomScale > 1.05 ? NestColors.persimmon : .white.opacity(0.85))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.13), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("双击照片或按 + / - / 0 缩放检查对焦清晰度")
+            }
 
             if let item = currentItem {
                 let staged = store.stagedMediaPaths.contains(item.path)
@@ -252,7 +314,33 @@ public struct PhotoLightboxOverlayView: View {
             Image(nsImage: fullImage)
                 .resizable()
                 .scaledToFit()
+                .scaleEffect(zoomScale)
+                .offset(panOffset)
                 .padding(24)
+                .gesture(
+                    DragGesture()
+                        .onChanged { val in
+                            guard zoomScale > 1.05 else { return }
+                            panOffset = CGSize(
+                                width: dragStartOffset.width + val.translation.width,
+                                height: dragStartOffset.height + val.translation.height
+                            )
+                        }
+                        .onEnded { _ in
+                            dragStartOffset = panOffset
+                        }
+                )
+                .onTapGesture(count: 2) {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        if zoomScale > 1.05 {
+                            zoomScale = 1.0
+                            panOffset = .zero
+                            dragStartOffset = .zero
+                        } else {
+                            zoomScale = 2.2
+                        }
+                    }
+                }
         } else {
             VStack(spacing: 12) {
                 Image(systemName: item.kind == "video" ? "play.rectangle" : "photo")
@@ -429,6 +517,10 @@ public struct PhotoLightboxOverlayView: View {
         exif = nil
         localURL = nil
         loadError = nil
+        zoomScale = 1.0
+        panOffset = .zero
+        dragStartOffset = .zero
+        isVideoPlaying = true
 
         guard let item = currentItem, let udid = store.overview?.device.udid else { return }
         let limit: Int64 = item.kind == "video" ? 80_000_000 : 25_000_000

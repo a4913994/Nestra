@@ -316,15 +316,34 @@ public struct PhotoDuplicateReviewView: View {
             .onTapGesture(count: 2) { onOpenLightbox(rp) }
             .onTapGesture(count: 1) { store.toggleStagedMedia(rp) }
 
-            HStack {
-                Text(isSelected ? "待淘汰" : (isBest ? "建议保留" : "保留"))
-                    .font(NestFont.captionMedium)
-                    .foregroundStyle(isSelected ? NestColors.persimmon : (isBest ? NestColors.celadon : NestColors.textSecondary))
-                Spacer()
-                Text(ByteFormat.gbString(item.asset.byteSize))
-                    .font(NestFont.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(NestColors.textTertiary)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(isSelected ? "待淘汰" : (isBest ? "建议保留" : "保留"))
+                        .font(NestFont.captionMedium)
+                        .foregroundStyle(isSelected ? NestColors.persimmon : (isBest ? NestColors.celadon : NestColors.textSecondary))
+                    Spacer()
+                    Text(ByteFormat.gbString(item.asset.byteSize))
+                        .font(NestFont.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(NestColors.textTertiary)
+                }
+
+                // Visual sharpness / composite quality score bar so users immediately see WHY best shot won!
+                let qualityPct = max(8, min(100, Int((item.qualityScore * 100.0).rounded())))
+                HStack(spacing: 6) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(NestColors.barTrack)
+                            Capsule()
+                                .fill(isBest ? NestColors.celadon : NestColors.systemSlate.opacity(0.65))
+                                .frame(width: max(4, geo.size.width * CGFloat(qualityPct) / 100.0))
+                        }
+                    }
+                    .frame(height: 3.5)
+                    Text("画质 \(qualityPct)")
+                        .font(.system(size: 9.5).monospacedDigit())
+                        .foregroundStyle(NestColors.textTertiary)
+                }
             }
         }
     }

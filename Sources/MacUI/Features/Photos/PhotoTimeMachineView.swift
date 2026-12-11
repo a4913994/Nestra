@@ -113,12 +113,17 @@ public struct PhotoTimeMachineView: View {
                 // 1. Editorial Memory Hero Triptych
                 memoryHeroSection
 
-                // 2. Monthly Shooting & Storage Heatmap
+                // 2. Media Composition Ribbon + Top 10 Largest Space Hogs Quick-Clean Strip
+                if !items.isEmpty {
+                    mediaCompositionAndTopHeavySection
+                }
+
+                // 3. Monthly Shooting & Storage Heatmap
                 if !monthHeatCells.isEmpty {
                     activityHeatmapSection
                 }
 
-                // 3. Year-in-Review Collage Cards
+                // 4. Year-in-Review Collage Cards
                 if !yearBuckets.isEmpty {
                     yearReviewSection
                 }
@@ -187,6 +192,111 @@ public struct PhotoTimeMachineView: View {
                 }
             }
         }
+    }
+
+    // MARK: - 1B. Media Composition Ribbon & Top 10 Heaviest Space Hogs
+
+    private var mediaCompositionAndTopHeavySection: some View {
+        let totalBytes = max(Int64(1), items.reduce(0) { $0 + $1.byteSize })
+        let videoBytes = items.filter { $0.kind == "video" }.reduce(Int64(0)) { $0 + $1.byteSize }
+        let shotBytes = items.filter { store.isTrueScreenshot($0) }.reduce(Int64(0)) { $0 + $1.byteSize }
+        let photoBytes = max(0, totalBytes - videoBytes - shotBytes)
+        let topHeavy = Array(items.sorted { $0.byteSize > $1.byteSize }.prefix(8))
+
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("相册空间构成")
+                        .font(NestFont.rowTitle)
+                        .foregroundStyle(NestColors.textPrimary)
+                    Spacer()
+                    Text("照片 \(ByteFormat.gbString(photoBytes)) · 视频 \(ByteFormat.gbString(videoBytes)) · 截屏 \(ByteFormat.gbString(shotBytes))")
+                        .font(NestFont.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(NestColors.textTertiary)
+                }
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    HStack(spacing: 2) {
+                        if photoBytes > 0 {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(NestColors.cobalt)
+                                .frame(width: max(4, w * CGFloat(Double(photoBytes) / Double(totalBytes))))
+                        }
+                        if videoBytes > 0 {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(NestColors.persimmon)
+                                .frame(width: max(4, w * CGFloat(Double(videoBytes) / Double(totalBytes))))
+                        }
+                        if shotBytes > 0 {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(NestColors.sand)
+                                .frame(width: max(4, w * CGFloat(Double(shotBytes) / Double(totalBytes))))
+                        }
+                    }
+                }
+                .frame(height: 7)
+                .clipShape(Capsule())
+            }
+
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Text("最占空间 Top \(topHeavy.count) 原片与视频")
+                        .font(NestFont.rowTitle)
+                        .foregroundStyle(NestColors.textPrimary)
+                    Spacer()
+                    Button("一键勾选这 \(topHeavy.count) 项") {
+                        for it in topHeavy { store.stagedMediaPaths.insert(it.path) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(NestFont.captionMedium)
+                    .foregroundStyle(NestColors.persimmon)
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(topHeavy) { item in
+                            let isSelected = store.stagedMediaPaths.contains(item.path)
+                            VStack(alignment: .leading, spacing: 5) {
+                                ZStack(alignment: .topTrailing) {
+                                    DeviceMediaThumbnailView(
+                                        item: item,
+                                        udid: store.overview?.device.udid,
+                                        photoKitLocalID: store.photoKitLocalIdentifier(for: item),
+                                        client: store.client,
+                                        height: 98
+                                    )
+                                    .frame(width: 146, height: 98)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(isSelected ? NestColors.persimmon : NestColors.hairline(for: scheme), lineWidth: isSelected ? 2 : 0.6)
+                                    )
+                                    NestCheckCircle(isSelected: isSelected)
+                                        .scaleEffect(0.88)
+                                        .padding(6)
+                                }
+                                HStack {
+                                    Text(item.filename)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(NestColors.textSecondary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(ByteFormat.gbString(item.byteSize))
+                                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(NestColors.persimmon)
+                                }
+                                .frame(width: 146)
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) { onOpenLightbox(item) }
+                            .onTapGesture(count: 1) { store.toggleStagedMedia(item.path) }
+                        }
+                    }
+                }
+            }
+        }
+        .nestBentoTile(cornerRadius: 12, padding: 14)
     }
 
     // MARK: - 2. Photo & Storage Monthly Activity Heatmap
