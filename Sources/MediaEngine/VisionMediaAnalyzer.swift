@@ -399,7 +399,8 @@ public final class VisionMediaAnalyzer: Sendable {
         avgFilter.setValue(CIVector(cgRect: edgesOut.extent), forKey: kCIInputExtentKey)
         guard let avgOut = avgFilter.outputImage else { return 0.5 }
 
-        let context = CIContext(options: [.useSoftwareRenderer: false])
+        let useSoftware = (MTLCreateSystemDefaultDevice() == nil || ProcessInfo.processInfo.environment["CI"] != nil)
+        let context = CIContext(options: [.useSoftwareRenderer: useSoftware])
         var pixel = [UInt8](repeating: 0, count: 4)
         context.render(
             avgOut,
