@@ -113,23 +113,24 @@ public struct PhotoTimeMachineView: View {
                 // 1. Editorial Memory Hero Triptych
                 memoryHeroSection
 
-                // 2. Media Composition Ribbon + Top 10 Largest Space Hogs Quick-Clean Strip
-                if !items.isEmpty {
+                // 2. Media Composition Ribbon + Top 8 Space Hogs (hidden when library has < 8 items to avoid triple duplication!)
+                if items.count >= 8 {
                     mediaCompositionAndTopHeavySection
                 }
 
                 // 3. Monthly Shooting & Storage Heatmap
-                if !monthHeatCells.isEmpty {
+                if monthHeatCells.count > 1 {
                     activityHeatmapSection
                 }
 
                 // 4. Year-in-Review Collage Cards
-                if !yearBuckets.isEmpty {
+                if items.count >= 8 && !yearBuckets.isEmpty {
                     yearReviewSection
                 }
             }
             .padding(.horizontal, 40)
-            .padding(.vertical, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 88)
         }
     }
 
@@ -157,6 +158,8 @@ public struct PhotoTimeMachineView: View {
                             DeviceMediaThumbnailView(
                                 item: item,
                                 udid: store.overview?.device.udid,
+                                photoKitLocalID: store.photoKitLocalIdentifier(for: item),
+                                knownDuration: store.knownVideoDuration(for: item),
                                 client: store.client,
                                 height: 210
                             )
@@ -175,7 +178,7 @@ public struct PhotoTimeMachineView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(String(item.modifiedAt.prefix(10)))
+                                Text(store.effectiveYearMonth(for: item))
                                     .font(NestFont.captionMedium)
                                     .monospacedDigit()
                                     .foregroundStyle(.white)
@@ -263,6 +266,7 @@ public struct PhotoTimeMachineView: View {
                                         item: item,
                                         udid: store.overview?.device.udid,
                                         photoKitLocalID: store.photoKitLocalIdentifier(for: item),
+                                        knownDuration: store.knownVideoDuration(for: item),
                                         client: store.client,
                                         height: 98
                                     )
@@ -380,6 +384,8 @@ public struct PhotoTimeMachineView: View {
                                 DeviceMediaThumbnailView(
                                     item: item,
                                     udid: store.overview?.device.udid,
+                                    photoKitLocalID: store.photoKitLocalIdentifier(for: item),
+                                    knownDuration: store.knownVideoDuration(for: item),
                                     client: store.client,
                                     height: 112
                                 )

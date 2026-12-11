@@ -467,6 +467,34 @@ public final class NestCleanAppStore {
         self.photoKitMetadataByPath = catalog.metadataByPath
         self.photoKitDurationsByPath = catalog.durationsByPath
 
+        // 3. Quietly hydrate real original filenames & exact byte sizes in background (zero scroll stutter!)
+        let idsToHydrate = catalog.items.compactMap { MacPhotoLibraryBridge.localIdentifier(fromPath: $0.path) }
+        if !idsToHydrate.isEmpty {
+            Task { @MainActor [weak self] in
+                let hydrated = await MacPhotoLibraryBridge.hydrateRealResourceMetadata(localIdentifiers: idsToHydrate)
+                guard let self, !hydrated.isEmpty else { return }
+                var updated = self.fullPhotoLibraryItems
+                for i in updated.indices {
+                    if let pkID = MacPhotoLibraryBridge.localIdentifier(fromPath: updated[i].path),
+                       let real = hydrated[pkID] {
+                        let cur = updated[i]
+                        let newName = real.filename.isEmpty ? cur.filename : real.filename
+                        let newSize = real.byteSize > 0 ? real.byteSize : cur.byteSize
+                        updated[i] = DeviceMediaItem(
+                            path: cur.path,
+                            filename: newName,
+                            folder: cur.folder,
+                            kind: cur.kind,
+                            byteSize: newSize,
+                            modifiedAt: cur.modifiedAt,
+                            isLargeVideo: cur.kind == "video" && newSize >= 100_000_000
+                        )
+                    }
+                }
+                self.fullPhotoLibraryItems = updated
+            }
+        }
+
         // 2. Also refresh filename index in background when /DCIM still has local items to enrich.
         if !(deviceMediaIndex?.items.isEmpty ?? true) {
             let index = await MacPhotoLibraryBridge.buildFilenameMetadataIndex()
@@ -1113,15 +1141,43 @@ public final class NestCleanAppStore {
         return (deviceMediaIndex?.items ?? []).filter { !trashedMediaPaths.contains($0.path) }
     }
 
-    /// Count of items already moved to 30-day "Recently Deleted" that still physically occupy `/DCIM` on iPhone until emptied.
+    /// Items currently hidden from the gallery because they were moved to 30-day "Recently Deleted"
+    /// and still physically remain in `/DCIM` until emptied in Apple Photos.
+    public var recentlyDeletedPendingItems: [DeviceMediaItem] {
+        guard let items = deviceMediaIndex?.items else { return [] }
+        return items.filter { trashedMediaPaths.contains($0.path) }
+    }
+
     public var recentlyDeletedPendingEmptyCount: Int {
-        guard let items = deviceMediaIndex?.items else { return 0 }
-        return items.filter { trashedMediaPaths.contains($0.path) }.count
+        recentlyDeletedPendingItems.count
     }
 
     public var recentlyDeletedPendingEmptyBytes: Int64 {
-        guard let items = deviceMediaIndex?.items else { return 0 }
-        return items.filter { trashedMediaPaths.contains($0.path) }.reduce(0) { $0 + $1.byteSize }
+        recentlyDeletedPendingItems.reduce(0) { $0 + $1.byteSize }
+    }
+
+    /// Refreshes /DCIM, PhotoKit, and storage overview after the user empties "Recently Deleted" in Apple Photos.
+    public func refreshRecentlyDeletedStatus() async {
+        await refreshDeviceMediaIndex(forceRefresh: true)
+        await refreshPhotoKitMetadataIndex()
+        if let udid = overview?.device.udid, let freshOv = try? await client.deviceOverview(udid: udid) {
+            self.overview = freshOv
+        }
+        if recentlyDeletedPendingEmptyCount == 0 {
+            showToast(.success, "「最近删除」已同步清空，可用空间已刷新")
+        } else {
+            showToast(.info, "手机端仍有 \(recentlyDeletedPendingEmptyCount) 项留在 30 天「最近删除」中")
+        }
+    }
+
+    /// Clears the local hidden ledger so any files still physically in /DCIM become visible in the gallery again.
+    public func restoreHiddenRecentlyDeletedLedger() {
+        trashedMediaPaths.removeAll()
+        if let udid = overview?.device.udid, !udid.isEmpty {
+            saveTrashedMediaLedger(for: udid)
+        }
+        rebuildMissionPlan()
+        showToast(.info, "已恢复在图库中显示未清空的本机文件")
     }
 
     private func trashedLedgerURL(for udid: String) -> URL {

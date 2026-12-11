@@ -306,6 +306,45 @@ public enum MacPhotoLibraryBridge {
         }.value
     }
 
+    /// Low-priority background hydration of real `originalFilename` and exact `fileSize` for PhotoKit catalog items
+    /// (runs in 250-item chunks with `Task.yield()` after the initial <80ms fast load so UI stays at 120fps).
+    public static func hydrateRealResourceMetadata(
+        localIdentifiers: [String]
+    ) async -> [String: (filename: String, byteSize: Int64)] {
+        guard !localIdentifiers.isEmpty else { return [:] }
+        let state = authorizationState()
+        guard state == .authorized || state == .limited else { return [:] }
+
+        return await Task.detached(priority: .background) {
+            var out: [String: (String, Int64)] = [:]
+            out.reserveCapacity(localIdentifiers.count)
+            let chunkSize = 250
+            var offset = 0
+            while offset < localIdentifiers.count {
+                if Task.isCancelled { break }
+                let end = min(localIdentifiers.count, offset + chunkSize)
+                let slice = Array(localIdentifiers[offset..<end])
+                let fetched = PHAsset.fetchAssets(withLocalIdentifiers: slice, options: nil)
+                fetched.enumerateObjects { asset, _, _ in
+                    let resources = PHAssetResource.assetResources(for: asset)
+                    let chosen = resources.first(where: {
+                        $0.type == .photo || $0.type == .video || $0.type == .fullSizePhoto || $0.type == .fullSizeVideo
+                    }) ?? resources.first
+                    if let res = chosen {
+                        let name = res.originalFilename
+                        let sz = (res.value(forKey: "fileSize") as? NSNumber)?.int64Value ?? 0
+                        if !name.isEmpty || sz > 0 {
+                            out[asset.localIdentifier] = (name, sz)
+                        }
+                    }
+                }
+                offset = end
+                await Task.yield()
+            }
+            return out
+        }.value
+    }
+
     /// 100.0% exact deletion by PHAsset.localIdentifier (moves cleanly to 30-day "Recently Deleted" & syncs to iPhone via iCloud!).
     public static func deleteByLocalIdentifiers(_ localIDs: [String]) async -> MacPhotoDeleteOutcome {
         guard !localIDs.isEmpty else {

@@ -160,17 +160,19 @@ public struct PhotoLightboxOverlayView: View {
     private func deleteCurrentPhotoAndAdvance(_ item: DeviceMediaItem) {
         isDeletingCurrent = true
         let deletedPath = item.path
+        let prevCount = items.count
         Task {
             let outcome = await store.deleteMediaDirectlyToRecentlyDeleted(remotePaths: [deletedPath])
             isDeletingCurrent = false
             if (outcome?.deletedCount ?? 0) > 0 {
-                // Advance smoothly to next photo (or close if none left).
-                if items.count <= 1 {
+                // Parent `items` array removes the deleted element in-place, so staying at `currentIndex`
+                // naturally lands on the very next photo without skipping one!
+                let remaining = max(0, prevCount - 1)
+                if remaining == 0 {
                     onClose()
-                } else if currentIndex >= items.count - 1 {
-                    currentIndex = max(0, currentIndex - 1)
                 } else {
-                    currentIndex += 1
+                    currentIndex = min(currentIndex, remaining - 1)
+                    await loadCurrentMedia()
                 }
             }
         }

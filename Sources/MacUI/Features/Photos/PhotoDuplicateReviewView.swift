@@ -150,7 +150,8 @@ public struct PhotoDuplicateReviewView: View {
                     .foregroundStyle(NestColors.persimmon)
                 }
             } else if !store.triagedMediaPaths.isEmpty {
-                Text("已检 \(store.triagedMediaPaths.count) 张")
+                let totalPhotos = max(store.triagedMediaPaths.count, store.activeDeviceMediaItems.filter { $0.kind == "photo" }.count)
+                Text("已检 \(store.triagedMediaPaths.count) / \(totalPhotos) 张")
                     .font(NestFont.caption)
                     .monospacedDigit()
                     .foregroundStyle(NestColors.textTertiary)
@@ -174,20 +175,20 @@ public struct PhotoDuplicateReviewView: View {
 
             if !store.isRunningDeviceVisionTriage {
                 if store.untriagedPhotoCount > 0 {
-                    Button("续扫剩余 (\(store.untriagedPhotoCount))") {
-                        Task { await store.runDevicePhotoVisionTriage(scanAllRemaining: true) }
+                    Button("继续扫描下一批 (+\(min(160, store.untriagedPhotoCount)))") {
+                        Task { await store.runDevicePhotoVisionTriage(batchSize: 160, scanAllRemaining: false) }
                     }
                     .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                 } else {
-                    Button("重新全库扫描") {
+                    Button("重新扫描") {
                         store.resetDevicePhotoVisionTriage()
-                        Task { await store.runDevicePhotoVisionTriage(scanAllRemaining: true) }
+                        Task { await store.runDevicePhotoVisionTriage(batchSize: 160, scanAllRemaining: false) }
                     }
                     .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                 }
             }
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 40)
         .padding(.vertical, 10)
     }
 
@@ -251,7 +252,7 @@ public struct PhotoDuplicateReviewView: View {
                     .nestBentoTile(cornerRadius: 12, padding: 14)
                 }
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 40)
             .padding(.top, 14)
             .padding(.bottom, 88)
         }
@@ -269,7 +270,7 @@ public struct PhotoDuplicateReviewView: View {
                     duplicateTile(item: item, isBest: false)
                 }
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 40)
             .padding(.top, 14)
             .padding(.bottom, 88)
         }
@@ -323,10 +324,14 @@ public struct PhotoDuplicateReviewView: View {
                 }
             }
             .scaleEffect(isSelected ? 0.97 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isSelected)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) { onOpenLightbox(rp) }
-            .onTapGesture(count: 1) { store.toggleStagedMedia(rp) }
+            .onTapGesture { store.toggleStagedMedia(rp) }
+            .contextMenu {
+                Button("灯箱查看高清原图") { onOpenLightbox(rp) }
+                Divider()
+                Button(isSelected ? "取消勾选" : "勾选待淘汰") { store.toggleStagedMedia(rp) }
+            }
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {

@@ -76,6 +76,7 @@ public struct PhotoLibraryView: View {
     @State private var isExecutingAction = false
     @State private var showConfirmDirectDelete = false
     @State private var showConfirmArchiveDelete = false
+    @State private var showRecentlyDeletedPopover = false
     @State private var pendingScrollTargetMonth: String?
     @State private var hoveredScrubberMonth: String?
     @State private var gallery = CachedGalleryModel()
@@ -467,7 +468,7 @@ public struct PhotoLibraryView: View {
                         HStack(spacing: 8) {
                             if store.recentlyDeletedPendingEmptyCount > 0 {
                                 Button {
-                                    NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Photos.app"))
+                                    showRecentlyDeletedPopover.toggle()
                                 } label: {
                                     HStack(spacing: 5) {
                                         Circle().fill(NestColors.cobalt).frame(width: 6, height: 6)
@@ -481,7 +482,9 @@ public struct PhotoLibraryView: View {
                                     .nestLiquidGlassCapsule(interactive: true)
                                 }
                                 .buttonStyle(.plain)
-                                .help("点击打开 Mac「照片」彻底清空 30 天最近删除以立即释放空间")
+                                .popover(isPresented: $showRecentlyDeletedPopover, arrowEdge: .bottom) {
+                                    recentlyDeletedPopoverContent
+                                }
                             }
 
                             if let pill = compactChannelPill {
@@ -812,6 +815,30 @@ public struct PhotoLibraryView: View {
                             .padding(.trailing, sections.count > 1 ? 24 : 0)
                         }
                     }
+                } else if sortOrder == .largest {
+                    // Unsegmented global descending size-ranked wall (never fragmented by year/month!)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            LazyVGrid(
+                                columns: [GridItem(.adaptive(minimum: minCol, maximum: minCol + 42), spacing: 4)],
+                                spacing: 4
+                            ) {
+                                ForEach(gallery.filteredItems) { item in
+                                    makeCellView(
+                                        item: item,
+                                        udid: udid,
+                                        height: rowHeight,
+                                        orderedPaths: orderedPaths,
+                                        alwaysShowSizePill: true
+                                    )
+                                }
+                            }
+                            galleryQuietFooter
+                        }
+                        .padding(.horizontal, 40)
+                        .padding(.top, 14)
+                        .padding(.bottom, 88)
+                    }
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 24) {
@@ -868,7 +895,8 @@ public struct PhotoLibraryView: View {
         item: DeviceMediaItem,
         udid: String?,
         height: CGFloat,
-        orderedPaths: [String]
+        orderedPaths: [String],
+        alwaysShowSizePill: Bool = false
     ) -> some View {
         GalleryPhotoCellView(
             item: item,
@@ -882,6 +910,7 @@ public struct PhotoLibraryView: View {
             isFavorite: store.isFavoritePhoto(item),
             isLivePhoto: store.isLivePhoto(item),
             isArchived: store.isArchivedOnMac(item),
+            alwaysShowSizePill: alwaysShowSizePill,
             onSelectTap: {
                 focusedPath = item.path
                 handleTileSelectionTap(path: item.path, orderedPaths: orderedPaths)
@@ -973,6 +1002,99 @@ public struct PhotoLibraryView: View {
         .padding(.vertical, 10)
         .padding(.top, 8)
         .background(headerBg)
+    }
+
+    /// Clear, honest Popover explaining Apple's 30-day "Recently Deleted" behavior instead of abruptly launching Photos.app!
+    private var recentlyDeletedPopoverContent: some View {
+        let items = store.recentlyDeletedPendingItems
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("30 天「最近删除」中的项目")
+                    .font(NestFont.rowTitle)
+                    .foregroundStyle(NestColors.textPrimary)
+                Spacer()
+                Text("\(items.count) 项 · \(ByteFormat.gbString(store.recentlyDeletedPendingEmptyBytes))")
+                    .font(NestFont.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+
+            Text("这些文件已移入苹果 30 天「最近删除」，30 天后会自动清除。受苹果隐私保护限制，如需立刻彻底清空以释放空间，请前往系统「照片」操作。")
+                .font(NestFont.caption)
+                .foregroundStyle(NestColors.textSecondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !items.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(items.prefix(6).enumerated()), id: \.element.id) { idx, it in
+                        HStack {
+                            Image(systemName: it.kind == "video" ? "film" : "photo")
+                                .font(.system(size: 11))
+                                .foregroundStyle(NestColors.textTertiary)
+                                .frame(width: 16)
+                            Text(it.filename)
+                                .font(NestFont.captionMedium)
+                                .foregroundStyle(NestColors.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(ByteFormat.gbString(it.byteSize))
+                                .font(NestFont.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(NestColors.textTertiary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        if idx < min(items.count, 6) - 1 {
+                            Rectangle()
+                                .fill(NestColors.hairline(for: scheme))
+                                .frame(height: 0.5)
+                                .padding(.horizontal, 10)
+                        }
+                    }
+                    if items.count > 6 {
+                        Text("另有 \(items.count - 6) 项…")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(NestColors.textTertiary)
+                            .padding(.vertical, 6)
+                    }
+                }
+                .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.5))
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    showRecentlyDeletedPopover = false
+                    NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Photos.app"))
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("前往系统「照片」清空")
+                        Image(systemName: "arrow.up.forward.app").font(.system(size: 10.5))
+                    }
+                }
+                .buttonStyle(NestPrimaryButtonStyle(compact: true))
+
+                Button("刷新状态") {
+                    Task { await store.refreshRecentlyDeletedStatus() }
+                }
+                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+            }
+
+            HStack {
+                Spacer()
+                Button("重新在图库中显示这些文件") {
+                    showRecentlyDeletedPopover = false
+                    store.restoreHiddenRecentlyDeletedLedger()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11))
+                .underline()
+                .foregroundStyle(NestColors.textTertiary)
+            }
+        }
+        .padding(16)
+        .frame(width: 332)
     }
 
     /// Whisper-quiet Apple Photos-style centered footer (zero box, zero border, zero visual intrusion).
@@ -1194,6 +1316,7 @@ private struct GalleryPhotoCellView: View {
     let isFavorite: Bool
     let isLivePhoto: Bool
     let isArchived: Bool
+    let alwaysShowSizePill: Bool
     let onSelectTap: () -> Void
     let onOpenLightbox: () -> Void
     let onExportSingle: () -> Void
@@ -1224,7 +1347,7 @@ private struct GalleryPhotoCellView: View {
                     )
             )
 
-            if isSelected || isHovered || isFavorite || isLivePhoto || isArchived {
+            if isSelected || isHovered || isFavorite || isLivePhoto || isArchived || alwaysShowSizePill {
                 VStack {
                     HStack(spacing: 4) {
                         if isHovered {
@@ -1269,7 +1392,7 @@ private struct GalleryPhotoCellView: View {
 
                     Spacer()
 
-                    if isHovered && item.kind != "video" {
+                    if (isHovered || alwaysShowSizePill) && item.kind != "video" {
                         HStack {
                             Text(isArchived ? "\(ext) · 已备份" : (ext.isEmpty ? "PHOTO" : ext))
                                 .font(.system(size: 9.5, weight: .semibold))
@@ -1283,7 +1406,7 @@ private struct GalleryPhotoCellView: View {
                         .background(Color.black.opacity(0.55))
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
         }
         .scaleEffect(isSelected ? 0.965 : 1.0)
