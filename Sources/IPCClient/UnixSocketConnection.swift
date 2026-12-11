@@ -228,8 +228,9 @@ public actor UnixSocketConnection {
                         let line = Data(buffer[..<newlineIndex])
                         buffer.removeSubrange(...newlineIndex)
                         guard !line.isEmpty else { continue }
+                        let conn = self
                         Task {
-                            await self?.handleIncomingLine(line)
+                            await conn?.handleIncomingLine(line)
                         }
                     }
                 } else if n == 0 {
@@ -242,8 +243,9 @@ public actor UnixSocketConnection {
                 }
             }
 
+            let conn = self
             Task {
-                await self?.handleReadLoopEnded(fd: fd)
+                await conn?.handleReadLoopEnded(fd: fd)
             }
         }
     }
