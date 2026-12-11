@@ -253,17 +253,19 @@ func classifyAppCategory(bundleID, name string) string {
 		return false
 	}
 	switch {
-	case matchAny("tencent.xin", "tencent.ww", "dingtalk", "ding", "telegram", "tweetie", "xingin.discover", "weibo", "whatsapp", "slack", "lark", "feishu", "discord", "微信", "钉", "小红书", "知乎", "zhihu"):
+	case matchAny("tencent.xin", "tencent.ww", "tencent.mqq", "dingtalk", "ding", "telegram", "tweetie", "xingin.discover", "weibo", "whatsapp", "slack", "lark", "feishu", "discord", "facebook", "messenger", "picaboo", "snapchat", "reddit", "linkedin", "signal", "viber", "kakaotalk", "pinterest", "instagram", "barcelona", "line", "douban", "tieba", "微信", "钉", "小红书", "知乎", "zhihu"):
 		return "社交与通讯"
-	case matchAny("aweme", "douyin", "tiktok", "huya", "bilibili", "youtube", "netflix", "iqiyi", "youku", "spotify", "music", "vlc", "infuse", "抖音", "虎牙", "直播", "视频"):
+	case matchAny("aweme", "douyin", "tiktok", "musically", "huya", "douyu", "bilibili", "youtube", "netflix", "disney", "hbo", "hulu", "twitch", "aivapp", "iqiyi", "youku", "hunantv", "spotify", "soundcloud", "audible", "plex", "vimeo", "music", "vlc", "infuse", "podcast", "ximalaya", "iting", "抖音", "快手", "虎牙", "直播", "视频"):
 		return "影音与直播"
-	case matchAny("taobao", "alipay", "jingdong", "jd.", "pinduoduo", "meituan", "bank", "pingan", "cmb", "icbc", "wallet", "淘宝", "支付宝", "京东", "银行", "美团"):
+	case matchAny("taobao", "alipay", "jingdong", "jd.", "pinduoduo", "meituan", "eleme", "dianping", "fleamarket", "duapp", "hippo", "amazon.amazon", "ebay", "temu", "zzkko", "shein", "ubereats", "doordash", "paypal", "ppclient", "squareup.cash", "venmo", "revolut", "bank", "pingan", "cmb", "icbc", "unionpay", "wallet", "淘宝", "支付宝", "京东", "银行", "美团"):
 		return "购物与金融"
-	case matchAny("openai", "chatgpt", "gemini", "deepseek", "grok", "anthropic", "claude", "chrome", "gmail", "notion", "github", "vscode", "wps", "office", "drive", "mindnode", "rex", "shadowrocket", "ai"):
+	case matchAny("openai", "chatgpt", "gemini", "deepseek", "grok", "anthropic", "claude", "doubao", "larus.nova", "moonshot", "kimi", "chrome", "msedge", "firefox", "gmail", "outlook", "zoom", "teams", "dropbox", "obsidian", "evernote", "figma", "canva", "notion", "github", "vscode", "wps", "office", "drive", "skydrive", "netdisk", "smartdrive", "ucweb", "mindnode", "rex", "shadowrocket", "lemon.lv", "retouch", "meitu", "lrmobile"):
 		return "AI 与效率"
-	case matchAny("xiaopeng", "xpeng", "tesla", "mijia", "xiaomi", "midea", "amap", "autonavi", "didi", "ctrip", "12306", "小鹏", "米家", "美的", "日历", "出行", "任行"):
+	case matchAny("xiaopeng", "xpeng", "tesla", "mijia", "xiaomi", "midea", "amap", "autonavi", "baidu.map", "google.maps", "waze", "uber", "lyft", "zimride", "airbnb", "booking", "expedia", "strava", "didi", "ctrip", "12306", "cainiao", "小鹏", "米家", "美的", "日历", "出行", "任行"):
 		return "出行与生活"
-	case matchAny("qidian", "weread", "kindle", "book", "game", "mihoyo", "genshin", "steam", "起点", "读书", "游戏", "新概念"):
+	case matchAny("smoba", "pubgm", "tencent.ig", "mihoyo", "yuanshen", "hkrpg", "jkchess", "lolm", "netease.party", "roblox", "minecraft", "pokemongo", "supercell", "callofduty", "steam", "game", "游戏"):
+		return "游戏"
+	case matchAny("qidian", "weread", "dragon.read", "kindle", "lassen", "book", "起点", "读书", "小说", "新概念"):
 		return "阅读与学习"
 	default:
 		return "实用工具"

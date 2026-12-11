@@ -1044,6 +1044,603 @@ public enum LocalAppKnowledgeBase {
             playbookStepsZH: "在游戏「设置 → 清理缓存」中清空历史游玩过的乐园地图缓存。",
             playbookStepsEN: "Open Settings → Clear Cache to remove cached custom maps."
         ),
+
+        // MARK: - 全球热门社交与通讯 (Global Social & Messaging)
+        .init(
+            bundleID: "com.zhiliaoapp.musically", nameZH: "TikTok", nameEN: "TikTok",
+            categoryZH: "影音与直播", categoryEN: "Video & Music",
+            developerZH: "ByteDance", developerEN: "ByteDance",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "For You 短视频预加载缓存、滤镜特效与离线下载",
+            bloatReasonEN: "For You video preloads, effect packs & offline downloads",
+            playbookTitleZH: "TikTok 极速瘦身指引", playbookTitleEN: "TikTok Quick Storage Cleanup",
+            playbookStepsZH: "打开 TikTok →「Profile」→ 右上角「≡」→「Settings and privacy」→「Free up space」→ 分别点击清除 Cache 与 Downloads（注意检查未发布的本地 Drafts）。",
+            playbookStepsEN: "Open TikTok → Profile → Menu (≡) → Settings and privacy → Free up space → Clear Cache and Downloads (keep an eye on unpublished local Drafts)."
+        ),
+        .init(
+            bundleID: "com.facebook.Facebook", nameZH: "Facebook", nameEN: "Facebook",
+            categoryZH: "社交与通讯", categoryEN: "Social & Messaging",
+            developerZH: "Meta", developerEN: "Meta",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "内置浏览器缓存、Reels 视频流与图片缓存",
+            bloatReasonEN: "In-app browser cache, Reels video preloads & feed media",
+            playbookTitleZH: "Facebook 瘦身指引", playbookTitleEN: "Facebook Cleanup Guide",
+            playbookStepsZH: "打开 Facebook →「Menu」→「Settings & privacy」→「Settings」→「Browser」→ 清除浏览数据；若体积仍超 1.5 GB，直接卸载重装最彻底。",
+            playbookStepsEN: "Open Facebook → Menu → Settings → Browser → Clear browsing data; or reinstall cleanly to flush all cached feed media."
+        ),
+        .init(
+            bundleID: "com.facebook.Messenger", nameZH: "Messenger", nameEN: "Messenger",
+            categoryZH: "社交与通讯", categoryEN: "Social & Messaging",
+            developerZH: "Meta", developerEN: "Meta",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "聊天照片、语音与动图贴纸缓存", bloatReasonEN: "Chat media, voice clips & sticker caches",
+            playbookTitleZH: "Messenger 瘦身指引", playbookTitleEN: "Messenger Cleanup Guide",
+            playbookStepsZH: "聊天记录均同步至 Meta 账号云端，缓存偏大时直接卸载重装即可安全释放空间。",
+            playbookStepsEN: "Chats sync to your Meta account — reinstall anytime to clear accumulated media cache."
+        ),
+        .init(
+            bundleID: "com.toyopagroup.picaboo", nameZH: "Snapchat", nameEN: "Snapchat",
+            categoryZH: "社交与通讯", categoryEN: "Social & Messaging",
+            developerZH: "Snap Inc.", developerEN: "Snap Inc.",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "AR Lenses 滤镜包、Stories 与 Spotlight 视频缓存",
+            bloatReasonEN: "AR Lenses, Stories & Spotlight video caches",
+            playbookTitleZH: "Snapchat 瘦身指引", playbookTitleEN: "Snapchat Cleanup Guide",
+            playbookStepsZH: "打开 Snapchat → 头像 → 右上角齿轮「Settings」→ 滑到底部「Clear Data」→ 点击「Clear Cache」（不会删除 Memories 云端记忆）。",
+            playbookStepsEN: "Open Snapchat → Profile → Settings → Clear Data → Clear Cache (Memories stay safely in the cloud)."
+        ),
+        .init(
+            bundleID: "com.reddit.Reddit", nameZH: "Reddit", nameEN: "Reddit",
+            categoryZH: "社交与通讯", categoryEN: "Social & Messaging",
+            developerZH: "Reddit Inc.", developerEN: "Reddit",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "子版块高清图片、GIF 与视频流缓存",
+            bloatReasonEN: "Subreddit high-res images, GIFs & video feed caches",
+            playbookTitleZH: "Reddit 瘦身指引", playbookTitleEN: "Reddit Cleanup Guide",
+            playbookStepsZH: "打开 Reddit → 右上角头像 →「Settings」→ 底部点击「Clear local history」；或直接卸载重装立即清零数 GB 媒体缓存。",
+            playbookStepsEN: "Open Reddit → Avatar → Settings → Clear local history, or reinstall cleanly to flush multi-GB media cache."
+        ),
+        .init(
+            bundleID: "com.linkedin.LinkedIn", nameZH: "LinkedIn (领英)", nameEN: "LinkedIn",
+            categoryZH: "社交与通讯", categoryEN: "Social & Messaging",
+            developerZH: "Microsoft / LinkedIn", developerEN: "LinkedIn",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "职场动态视频、PDF 幻灯片与头像缓存",
+            bloatReasonEN: "Feed videos, document carousels & profile image caches",
+            playbookTitleZH: "LinkedIn 瘦身指引", playbookTitleEN: "LinkedIn Cleanup Guide",
+            playbookStepsZH: "所有简历、人脉与消息全在云端，缓存超过 1 GB 时直接卸载重装完全安全。",
+            playbookStepsEN: "100% cloud synced — reinstall anytime if cached media exceeds 1 GB."
+        ),
+        .init(
+            bundleID: "org.whispersystems.signal", nameZH: "Signal", nameEN: "Signal",
+            categoryZH: "社交与通讯", categoryEN: "Social & Messaging",
+            developerZH: "Signal Messenger", developerEN: "Signal Foundation",
+            dataSafety: .localOnly, reinstallSafe: false,
+            bloatReasonZH: "端到端加密本地聊天媒体与附件（无云端聊天备份！）",
+            bloatReasonEN: "End-to-end encrypted local media & attachments (no cloud chat backup!)",
+            playbookTitleZH: "Signal 安全瘦身指引（严禁直接卸载！）", playbookTitleEN: "Signal Safe Cleanup (Do NOT Uninstall!)",
+            playbookStepsZH: "Signal 不在云端保存聊天记录！打开 Signal → 头像 →「Settings」→「Data Usage」→「Storage」→ 按体积清理大视频与旧图片附件。",
+            playbookStepsEN: "Signal stores messages ONLY on device! Open Signal → Settings → Data Usage → Storage → Review and delete large media attachments."
+        ),
+        .init(
+            bundleID: "com.viber", nameZH: "Viber", nameEN: "Viber",
+            categoryZH: "社交与通讯", categoryEN: "Social & Messaging",
+            developerZH: "Rakuten Viber", developerEN: "Rakuten Viber",
+            dataSafety: .mixed, reinstallSafe: false,
+            bloatReasonZH: "群聊图片视频与贴纸包", bloatReasonEN: "Chat media & sticker packs",
+            playbookTitleZH: "Viber 安全瘦身指引", playbookTitleEN: "Viber Safe Cleanup Guide",
+            playbookStepsZH: "打开 Viber →「More」→「Settings」→「Storage」→ 清理缓存与不需要的大视频，卸载前请先确认 iCloud 备份。",
+            playbookStepsEN: "Open Viber → More → Settings → Storage → Clear cache; confirm iCloud backup before uninstalling."
+        ),
+        .init(
+            bundleID: "com.iwilab.KakaoTalk", nameZH: "KakaoTalk", nameEN: "KakaoTalk",
+            categoryZH: "社交与通讯", categoryEN: "Social & Messaging",
+            developerZH: "Kakao Corp.", developerEN: "Kakao",
+            dataSafety: .localOnly, reinstallSafe: false,
+            bloatReasonZH: "聊天照片、视频与表情包本地缓存", bloatReasonEN: "Chat photos, videos & emoticon caches",
+            playbookTitleZH: "KakaoTalk 安全瘦身指引（先清缓存）", playbookTitleEN: "KakaoTalk Safe Cleanup Guide",
+            playbookStepsZH: "打开 KakaoTalk →「Settings」→「App Management」→「Storage」→ 点击「Clear Cache Data」（不影响文字聊天记录）。",
+            playbookStepsEN: "Open KakaoTalk → Settings → App Management → Storage → Clear Cache Data (preserves chat history)."
+        ),
+        .init(
+            bundleID: "com.pinterest", nameZH: "Pinterest", nameEN: "Pinterest",
+            categoryZH: "社交与通讯", categoryEN: "Social & Messaging",
+            developerZH: "Pinterest, Inc.", developerEN: "Pinterest",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "海量高清灵感图集与 Idea Pins 视频缓存",
+            bloatReasonEN: "High-res pin boards & Idea Pins video caches",
+            playbookTitleZH: "Pinterest 瘦身指引", playbookTitleEN: "Pinterest Cleanup Guide",
+            playbookStepsZH: "打开 Pinterest → 头像 →「Settings」→「Account management」→「Clear app cache」，所有图板均在云端。",
+            playbookStepsEN: "Open Pinterest → Profile → Settings → Account management → Clear app cache."
+        ),
+
+        // MARK: - 全球热门影音与流媒体 (Global Streaming & Audio)
+        .init(
+            bundleID: "com.disney.disneyplus", nameZH: "Disney+", nameEN: "Disney+",
+            categoryZH: "影音与直播", categoryEN: "Video & Music",
+            developerZH: "Disney", developerEN: "Disney",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "离线下载的高清电影与剧集", bloatReasonEN: "Offline downloaded movies & series",
+            playbookTitleZH: "Disney+ 瘦身指引", playbookTitleEN: "Disney+ Cleanup Guide",
+            playbookStepsZH: "打开 Disney+ → 底部「Downloads」→ 删除已看完的离线电影或剧集。",
+            playbookStepsEN: "Open Disney+ → Downloads tab → Delete watched movies and episodes."
+        ),
+        .init(
+            bundleID: "com.amazon.aiv.AIVApp", nameZH: "Prime Video", nameEN: "Amazon Prime Video",
+            categoryZH: "影音与直播", categoryEN: "Video & Music",
+            developerZH: "Amazon", developerEN: "Amazon",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "离线剧集与自动下载缓存", bloatReasonEN: "Offline episodes & auto-downloads",
+            playbookTitleZH: "Prime Video 瘦身指引", playbookTitleEN: "Prime Video Cleanup Guide",
+            playbookStepsZH: "打开 Prime Video →「Downloads」删除已看剧集，并在 Settings → Stream & Download 中调整下载画质。",
+            playbookStepsEN: "Open Prime Video → Downloads → Delete watched titles."
+        ),
+        .init(
+            bundleID: "com.hbo.hbonow", nameZH: "Max (HBO)", nameEN: "Max",
+            categoryZH: "影音与直播", categoryEN: "Video & Music",
+            developerZH: "Warner Bros. Discovery", developerEN: "Warner Bros. Discovery",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "离线 1080p/4K 剧集下载", bloatReasonEN: "Offline HD/4K downloaded series",
+            playbookTitleZH: "Max 瘦身指引", playbookTitleEN: "Max Cleanup Guide",
+            playbookStepsZH: "打开 Max →「Downloads」清理已观看的剧集即可立腾数 GB。",
+            playbookStepsEN: "Open Max → Downloads → Remove watched series."
+        ),
+        .init(
+            bundleID: "com.hulu.plus", nameZH: "Hulu", nameEN: "Hulu",
+            categoryZH: "影音与直播", categoryEN: "Video & Music",
+            developerZH: "Hulu / Disney", developerEN: "Hulu",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "离线下载剧集与缓存", bloatReasonEN: "Offline episodes & buffer cache",
+            playbookTitleZH: "Hulu 瘦身指引", playbookTitleEN: "Hulu Cleanup Guide",
+            playbookStepsZH: "打开 Hulu →「Downloads」删除旧下载剧集。",
+            playbookStepsEN: "Open Hulu → Downloads → Delete watched episodes."
+        ),
+        .init(
+            bundleID: "tv.twitch", nameZH: "Twitch", nameEN: "Twitch",
+            categoryZH: "影音与直播", categoryEN: "Video & Music",
+            developerZH: "Twitch / Amazon", developerEN: "Twitch",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "直播回放 VOD 切片与表情动图缓存",
+            bloatReasonEN: "VOD clips, channel emotes & stream buffer caches",
+            playbookTitleZH: "Twitch 瘦身指引", playbookTitleEN: "Twitch Cleanup Guide",
+            playbookStepsZH: "账号订阅全在云端，缓存较大时直接卸载重装最快捷。",
+            playbookStepsEN: "All follows & subs are cloud synced — reinstall cleanly if cache balloons."
+        ),
+        .init(
+            bundleID: "com.soundcloud.TouchApp", nameZH: "SoundCloud", nameEN: "SoundCloud",
+            categoryZH: "影音与直播", categoryEN: "Video & Music",
+            developerZH: "SoundCloud", developerEN: "SoundCloud",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "离线曲库与高码率音频流缓存", bloatReasonEN: "Offline tracks & audio stream cache",
+            playbookTitleZH: "SoundCloud 瘦身指引", playbookTitleEN: "SoundCloud Cleanup Guide",
+            playbookStepsZH: "打开 SoundCloud →「Library」→「Settings」→「Offline Listening」管理已下载曲目或清除缓存。",
+            playbookStepsEN: "Open SoundCloud → Library → Settings → Offline Listening → Clear cache."
+        ),
+        .init(
+            bundleID: "com.google.ios.youtubemusic", nameZH: "YouTube Music", nameEN: "YouTube Music",
+            categoryZH: "影音与直播", categoryEN: "Video & Music",
+            developerZH: "Google", developerEN: "Google",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "Smart Downloads 自动离线缓存歌单与 MV",
+            bloatReasonEN: "Smart Downloads offline playlists & music videos",
+            playbookTitleZH: "YouTube Music 瘦身指引", playbookTitleEN: "YouTube Music Cleanup Guide",
+            playbookStepsZH: "打开 YouTube Music → 头像 →「Settings」→「Downloads & storage」→ 调低 Smart Downloads 歌曲上限或清除下载。",
+            playbookStepsEN: "Open YouTube Music → Avatar → Settings → Downloads & storage → Clear downloads or lower Smart Downloads cap."
+        ),
+        .init(
+            bundleID: "com.audible.iphone", nameZH: "Audible", nameEN: "Audible",
+            categoryZH: "影音与直播", categoryEN: "Video & Music",
+            developerZH: "Amazon / Audible", developerEN: "Audible",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "已下载的高音质长篇有声书（每本 300 MB–1 GB）",
+            bloatReasonEN: "Downloaded high-quality audiobooks (300 MB–1 GB each)",
+            playbookTitleZH: "Audible 瘦身指引", playbookTitleEN: "Audible Cleanup Guide",
+            playbookStepsZH: "打开 Audible →「Library」→ 对已听完的有声书点「⋯」→「Remove from Device」（书库永久保留在亚马逊云端，随时可重新下载）。",
+            playbookStepsEN: "Open Audible → Library → Tap '⋯' on finished titles → 'Remove from Device' (always stays in your cloud library)."
+        ),
+        .init(
+            bundleID: "com.plexapp.plex", nameZH: "Plex", nameEN: "Plex",
+            categoryZH: "影音与直播", categoryEN: "Video & Music",
+            developerZH: "Plex, Inc.", developerEN: "Plex",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "从家庭 NAS 离线同步的高码率电影与海报缓存",
+            bloatReasonEN: "Synced offline movies from home server & poster cache",
+            playbookTitleZH: "Plex 瘦身指引", playbookTitleEN: "Plex Cleanup Guide",
+            playbookStepsZH: "打开 Plex →「Downloads」删除已看完的本地同步影片，并在 Settings → Advanced 清理图片缓存。",
+            playbookStepsEN: "Open Plex → Downloads → Delete watched synced media; Settings → Advanced → Clear image cache."
+        ),
+        .init(
+            bundleID: "com.vimeo.Vimeo", nameZH: "Vimeo", nameEN: "Vimeo",
+            categoryZH: "影音与直播", categoryEN: "Video & Music",
+            developerZH: "Vimeo", developerEN: "Vimeo",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "离线高清视频与播放缓存", bloatReasonEN: "Offline HD videos & playback cache",
+            playbookTitleZH: "Vimeo 瘦身指引", playbookTitleEN: "Vimeo Cleanup Guide",
+            playbookStepsZH: "在 Vimeo 清理已下载的离线视频，云端作品库不受影响。",
+            playbookStepsEN: "Remove offline videos in Vimeo; cloud library remains intact."
+        ),
+
+        // MARK: - 全球热门电商、外卖与金融 (Global Shopping, Delivery & Finance)
+        .init(
+            bundleID: "com.amazon.Amazon", nameZH: "Amazon", nameEN: "Amazon Shopping",
+            categoryZH: "购物与金融", categoryEN: "Shopping & Finance",
+            developerZH: "Amazon", developerEN: "Amazon",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "商品高清图、AR 预览模型与直播缓存",
+            bloatReasonEN: "Product galleries, AR previews & live video caches",
+            playbookTitleZH: "Amazon 瘦身指引", playbookTitleEN: "Amazon Shopping Cleanup Guide",
+            playbookStepsZH: "所有订单与购物车全在亚马逊云端，若缓存超过 1 GB 直接卸载重装即可瞬间瘦身。",
+            playbookStepsEN: "Orders & cart are 100% cloud synced — reinstall cleanly if cached images exceed 1 GB."
+        ),
+        .init(
+            bundleID: "com.ebay.iphone", nameZH: "eBay", nameEN: "eBay",
+            categoryZH: "购物与金融", categoryEN: "Shopping & Finance",
+            developerZH: "eBay Inc.", developerEN: "eBay",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "浏览商品高清图片缓存", bloatReasonEN: "Browsed listing image cache",
+            playbookTitleZH: "eBay 瘦身指引", playbookTitleEN: "eBay Cleanup Guide",
+            playbookStepsZH: "账户数据全在云端，占用偏高时可安全卸载重装。",
+            playbookStepsEN: "Fully cloud synced — safe to reinstall anytime."
+        ),
+        .init(
+            bundleID: "com.einnovation.temu", nameZH: "Temu", nameEN: "Temu",
+            categoryZH: "购物与金融", categoryEN: "Shopping & Finance",
+            developerZH: "Whaleco / Temu", developerEN: "Temu",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "商品流图片、互动游戏素材与促销缓存",
+            bloatReasonEN: "Product feed imagery, mini-game assets & promo caches",
+            playbookTitleZH: "Temu 瘦身指引", playbookTitleEN: "Temu Cleanup Guide",
+            playbookStepsZH: "打开 Temu →「You」→「Settings」→「Clear cache」，或直接卸载重装。",
+            playbookStepsEN: "Open Temu → You → Settings → Clear cache, or reinstall safely."
+        ),
+        .init(
+            bundleID: "com.zzkko", nameZH: "SHEIN", nameEN: "SHEIN",
+            categoryZH: "购物与金融", categoryEN: "Shopping & Finance",
+            developerZH: "SHEIN", developerEN: "SHEIN",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "海量服饰高清图与买家秀图片缓存",
+            bloatReasonEN: "Fashion lookbook & review photo caches",
+            playbookTitleZH: "SHEIN 瘦身指引", playbookTitleEN: "SHEIN Cleanup Guide",
+            playbookStepsZH: "打开 SHEIN →「Me」→「Settings」→「Clear Cache」。",
+            playbookStepsEN: "Open SHEIN → Me → Settings → Clear Cache."
+        ),
+        .init(
+            bundleID: "com.ubercab.UberEats", nameZH: "Uber Eats", nameEN: "Uber Eats",
+            categoryZH: "购物与金融", categoryEN: "Shopping & Finance",
+            developerZH: "Uber Technologies", developerEN: "Uber",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "餐厅菜单图片与地图缓存", bloatReasonEN: "Menu photos & map caches",
+            playbookTitleZH: "Uber Eats 瘦身指引", playbookTitleEN: "Uber Eats Cleanup Guide",
+            playbookStepsZH: "订单与账户均在云端，缓存较大时可安全卸载重装。",
+            playbookStepsEN: "Fully cloud synced — safe to reinstall anytime."
+        ),
+        .init(
+            bundleID: "doordash.DoorDashConsumer", nameZH: "DoorDash", nameEN: "DoorDash",
+            categoryZH: "购物与金融", categoryEN: "Shopping & Finance",
+            developerZH: "DoorDash, Inc.", developerEN: "DoorDash",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "商家菜品高清图缓存", bloatReasonEN: "Restaurant menu image cache",
+            playbookTitleZH: "DoorDash 瘦身指引", playbookTitleEN: "DoorDash Cleanup Guide",
+            playbookStepsZH: "所有订单与 DashPass 均在云端，可安全卸载重装清缓存。",
+            playbookStepsEN: "Cloud synced — safe to reinstall to clear cache."
+        ),
+        .init(
+            bundleID: "com.yourcompany.PPClient", nameZH: "PayPal", nameEN: "PayPal",
+            categoryZH: "购物与金融", categoryEN: "Shopping & Finance",
+            developerZH: "PayPal, Inc.", developerEN: "PayPal",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "WebView 账单与活动页缓存", bloatReasonEN: "WebView & offer caches",
+            playbookTitleZH: "PayPal 瘦身指引", playbookTitleEN: "PayPal Cleanup Guide",
+            playbookStepsZH: "资产与账单全在云端，如占用异常偏高可安全重装。",
+            playbookStepsEN: "All balances & history live in the cloud — safe to reinstall."
+        ),
+        .init(
+            bundleID: "com.squareup.cash", nameZH: "Cash App", nameEN: "Cash App",
+            categoryZH: "购物与金融", categoryEN: "Shopping & Finance",
+            developerZH: "Block, Inc.", developerEN: "Block",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "交易视图与卡片资源缓存", bloatReasonEN: "Card & transaction UI caches",
+            playbookTitleZH: "Cash App 瘦身指引", playbookTitleEN: "Cash App Cleanup Guide",
+            playbookStepsZH: "账户与余额均在云端保存，重装前确认已绑定邮箱/手机号即可。",
+            playbookStepsEN: "Cloud synced — confirm recovery email/phone before reinstalling."
+        ),
+        .init(
+            bundleID: "net.kortina.labs.Venmo", nameZH: "Venmo", nameEN: "Venmo",
+            categoryZH: "购物与金融", categoryEN: "Shopping & Finance",
+            developerZH: "PayPal / Venmo", developerEN: "Venmo",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "社交转账流头像与表情缓存", bloatReasonEN: "Social feed avatar & media caches",
+            playbookTitleZH: "Venmo 瘦身指引", playbookTitleEN: "Venmo Cleanup Guide",
+            playbookStepsZH: "余额与账单全在云端，可安全卸载重装释放缓存。",
+            playbookStepsEN: "Cloud synced — safe to reinstall to clear cache."
+        ),
+        .init(
+            bundleID: "com.revolut.revolut", nameZH: "Revolut", nameEN: "Revolut",
+            categoryZH: "购物与金融", categoryEN: "Shopping & Finance",
+            developerZH: "Revolut Ltd", developerEN: "Revolut",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "金融仪表盘与旅行/商城模块缓存", bloatReasonEN: "Financial dashboard & web asset caches",
+            playbookTitleZH: "Revolut 瘦身指引", playbookTitleEN: "Revolut Cleanup Guide",
+            playbookStepsZH: "所有账户与卡片信息均在云端，必要时可安全重装。",
+            playbookStepsEN: "All accounts & cards live in Revolut Cloud — safe to reinstall."
+        ),
+
+        // MARK: - 全球热门出行与导航 (Global Maps, Travel & Fitness)
+        .init(
+            bundleID: "com.google.Maps", nameZH: "Google Maps", nameEN: "Google Maps",
+            categoryZH: "出行与生活", categoryEN: "Travel & Lifestyle",
+            developerZH: "Google", developerEN: "Google",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "已下载的离线地图区域、街景与商家照片缓存",
+            bloatReasonEN: "Downloaded Offline Maps, Street View & place photo caches",
+            playbookTitleZH: "Google Maps 瘦身指引", playbookTitleEN: "Google Maps Cleanup Guide",
+            playbookStepsZH: "1. 打开 Google Maps → 头像 →「Offline maps」删除不再需要的旧离线区域；\n2. 进入「Settings」→「About, terms & privacy」→「Clear application data」。",
+            playbookStepsEN: "1. Open Google Maps → Avatar → Offline maps → Delete unused regions;\n2. Go to Settings → About, terms & privacy → Clear application data."
+        ),
+        .init(
+            bundleID: "com.waze.iphone", nameZH: "Waze", nameEN: "Waze",
+            categoryZH: "出行与生活", categoryEN: "Travel & Lifestyle",
+            developerZH: "Google / Waze", developerEN: "Waze",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "导航语音包与地图切片缓存", bloatReasonEN: "Navigation voice packs & map tiles",
+            playbookTitleZH: "Waze 瘦身指引", playbookTitleEN: "Waze Cleanup Guide",
+            playbookStepsZH: "常用地点均同步至 Waze 账号，缓存偏大时可直接卸载重装。",
+            playbookStepsEN: "Saved places sync to your Waze account — safe to reinstall."
+        ),
+        .init(
+            bundleID: "com.ubercab.UberClient", nameZH: "Uber", nameEN: "Uber",
+            categoryZH: "出行与生活", categoryEN: "Travel & Lifestyle",
+            developerZH: "Uber Technologies", developerEN: "Uber",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "地图图层与叫车模块资源缓存", bloatReasonEN: "Map tiles & ride UI caches",
+            playbookTitleZH: "Uber 瘦身指引", playbookTitleEN: "Uber Cleanup Guide",
+            playbookStepsZH: "行程与支付方式全在云端，缓存偏大时可安全卸载重装。",
+            playbookStepsEN: "Fully cloud synced — safe to reinstall anytime."
+        ),
+        .init(
+            bundleID: "com.zimride.instant", nameZH: "Lyft", nameEN: "Lyft",
+            categoryZH: "出行与生活", categoryEN: "Travel & Lifestyle",
+            developerZH: "Lyft, Inc.", developerEN: "Lyft",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "地图瓦片缓存", bloatReasonEN: "Map tile cache",
+            playbookTitleZH: "Lyft 瘦身指引", playbookTitleEN: "Lyft Cleanup Guide",
+            playbookStepsZH: "账户数据全在云端，可安全卸载重装释放缓存。",
+            playbookStepsEN: "Cloud synced — safe to reinstall anytime."
+        ),
+        .init(
+            bundleID: "com.airbnb.app", nameZH: "Airbnb", nameEN: "Airbnb",
+            categoryZH: "出行与生活", categoryEN: "Travel & Lifestyle",
+            developerZH: "Airbnb, Inc.", developerEN: "Airbnb",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "大量房源高清实景图缓存", bloatReasonEN: "High-res listing photo caches",
+            playbookTitleZH: "Airbnb 瘦身指引", playbookTitleEN: "Airbnb Cleanup Guide",
+            playbookStepsZH: "订单、心愿单与房东消息全在云端，缓存较大时直接卸载重装即可清空。",
+            playbookStepsEN: "Trips, wishlists & messages live in the cloud — reinstall safely to flush photo cache."
+        ),
+        .init(
+            bundleID: "com.booking.BookingApp", nameZH: "Booking.com", nameEN: "Booking.com",
+            categoryZH: "出行与生活", categoryEN: "Travel & Lifestyle",
+            developerZH: "Booking Holdings", developerEN: "Booking.com",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "酒店房型图片与行程缓存", bloatReasonEN: "Hotel gallery & trip caches",
+            playbookTitleZH: "Booking.com 瘦身指引", playbookTitleEN: "Booking.com Cleanup Guide",
+            playbookStepsZH: "订单均在云端保存，占用偏高时可安全重装。",
+            playbookStepsEN: "Cloud synced — safe to reinstall anytime."
+        ),
+        .init(
+            bundleID: "com.strava.stravaride", nameZH: "Strava", nameEN: "Strava",
+            categoryZH: "出行与生活", categoryEN: "Travel & Lifestyle",
+            developerZH: "Strava, Inc.", developerEN: "Strava",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "骑行/跑步路线地图切片与社区照片缓存",
+            bloatReasonEN: "Route map tiles & activity feed photo caches",
+            playbookTitleZH: "Strava 瘦身指引", playbookTitleEN: "Strava Cleanup Guide",
+            playbookStepsZH: "确认最近的运动记录已同步至云端后，卸载重装即可清除地图与图片缓存。",
+            playbookStepsEN: "Ensure latest workouts are synced, then reinstall to clear map & photo caches."
+        ),
+
+        // MARK: - 全球热门效率、办公与设计 (Global Productivity, Cloud & Design)
+        .init(
+            bundleID: "com.google.Gmail", nameZH: "Gmail", nameEN: "Gmail",
+            categoryZH: "AI 与效率", categoryEN: "AI & Productivity",
+            developerZH: "Google", developerEN: "Google",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "邮件附件预览与离线邮件缓存", bloatReasonEN: "Email attachment previews & offline mail cache",
+            playbookTitleZH: "Gmail 瘦身指引", playbookTitleEN: "Gmail Cleanup Guide",
+            playbookStepsZH: "所有邮件与附件均永久保存在 Google 云端；若文稿超过 1 GB，直接卸载重装立即清零本地缓存。",
+            playbookStepsEN: "All mail & attachments stay safely in Google Cloud — reinstall cleanly to flush local cache."
+        ),
+        .init(
+            bundleID: "com.microsoft.Office.Outlook", nameZH: "Microsoft Outlook", nameEN: "Microsoft Outlook",
+            categoryZH: "AI 与效率", categoryEN: "AI & Productivity",
+            developerZH: "Microsoft", developerEN: "Microsoft",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "企业邮箱本地离线副本与大附件缓存", bloatReasonEN: "Cached work emails & large attachments",
+            playbookTitleZH: "Outlook 瘦身指引", playbookTitleEN: "Outlook Cleanup Guide",
+            playbookStepsZH: "打开 Outlook → 头像 →「Settings」→ 点击邮箱账号 →「Reset Account」重置本地缓存（云端邮件毫发无损）。",
+            playbookStepsEN: "Open Outlook → Avatar → Settings → select account → 'Reset Account' to rebuild clean cache."
+        ),
+        .init(
+            bundleID: "us.zoom.videomeetings", nameZH: "Zoom", nameEN: "Zoom Workplace",
+            categoryZH: "AI 与效率", categoryEN: "AI & Productivity",
+            developerZH: "Zoom Video", developerEN: "Zoom",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "虚拟背景资源、会议聊天附件与客户端缓存",
+            bloatReasonEN: "Virtual backgrounds, chat attachments & client cache",
+            playbookTitleZH: "Zoom 瘦身指引", playbookTitleEN: "Zoom Cleanup Guide",
+            playbookStepsZH: "账户与日程均在云端，缓存较大时可安全卸载重装。",
+            playbookStepsEN: "Cloud synced — safe to reinstall to reclaim cache."
+        ),
+        .init(
+            bundleID: "com.microsoft.skype.teams", nameZH: "Microsoft Teams", nameEN: "Microsoft Teams",
+            categoryZH: "AI 与效率", categoryEN: "AI & Productivity",
+            developerZH: "Microsoft", developerEN: "Microsoft",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "频道文件预览、会议媒体与图片缓存",
+            bloatReasonEN: "Channel file previews, meeting media & image caches",
+            playbookTitleZH: "Microsoft Teams 瘦身指引", playbookTitleEN: "Microsoft Teams Cleanup Guide",
+            playbookStepsZH: "打开 Teams → 头像 →「Settings」→「Data and storage」→ 点击「Clear app data」清空缓存（所有聊天与 OneDrive 文件均在云端）。",
+            playbookStepsEN: "Open Teams → Avatar → Settings → Data and storage → Clear app data."
+        ),
+        .init(
+            bundleID: "com.getdropbox.Dropbox", nameZH: "Dropbox", nameEN: "Dropbox",
+            categoryZH: "AI 与效率", categoryEN: "AI & Productivity",
+            developerZH: "Dropbox, Inc.", developerEN: "Dropbox",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "离线可用文件与大文件预览缓存", bloatReasonEN: "Offline files & document preview cache",
+            playbookTitleZH: "Dropbox 瘦身指引", playbookTitleEN: "Dropbox Cleanup Guide",
+            playbookStepsZH: "打开 Dropbox →「Account」→「Settings」→ 点击「Clear Cache」（云端原文件安全无忧）。",
+            playbookStepsEN: "Open Dropbox → Account → Settings → Clear Cache (cloud files untouched)."
+        ),
+        .init(
+            bundleID: "md.obsidian", nameZH: "Obsidian", nameEN: "Obsidian",
+            categoryZH: "AI 与效率", categoryEN: "AI & Productivity",
+            developerZH: "Dynalist / Obsidian", developerEN: "Obsidian",
+            dataSafety: .localOnly, reinstallSafe: false,
+            bloatReasonZH: "本地 Markdown 知识库附件、图片与 PDF（核心个人笔记！）",
+            bloatReasonEN: "Local Markdown vault attachments, images & PDFs (personal notes!)",
+            playbookTitleZH: "Obsidian 安全提醒（严禁直接卸载！）", playbookTitleEN: "Obsidian Safety Notice (Do NOT Uninstall!)",
+            playbookStepsZH: "Obsidian 笔记库直接存在本机或 iCloud Drive！切勿直接卸载，建议通过上方「共享文档」或 iCloud 确认全部 `.md` 笔记已备份。",
+            playbookStepsEN: "Obsidian vaults live on-device or in iCloud Drive! Confirm full backup before ever uninstalling."
+        ),
+        .init(
+            bundleID: "com.evernote.iPhone.Evernote", nameZH: "Evernote", nameEN: "Evernote",
+            categoryZH: "AI 与效率", categoryEN: "AI & Productivity",
+            developerZH: "Bending Spoons / Evernote", developerEN: "Evernote",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "离线笔记本与 PDF 附件缓存", bloatReasonEN: "Offline notebooks & PDF attachment caches",
+            playbookTitleZH: "Evernote 瘦身指引", playbookTitleEN: "Evernote Cleanup Guide",
+            playbookStepsZH: "打开 Evernote →「Settings」→「Notebooks」关闭不需要离线保存的笔记本（云端笔记安全保留）。",
+            playbookStepsEN: "Open Evernote → Settings → Notebooks → Disable offline download for large notebooks."
+        ),
+        .init(
+            bundleID: "com.canva.canvaeditor", nameZH: "Canva 可画", nameEN: "Canva",
+            categoryZH: "摄影与创作", categoryEN: "Photo & Video Editing",
+            developerZH: "Canva Pty Ltd", developerEN: "Canva",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "字体包、模板素材与高清设计图缓存", bloatReasonEN: "Font packs, templates & design export caches",
+            playbookTitleZH: "Canva 瘦身指引", playbookTitleEN: "Canva Cleanup Guide",
+            playbookStepsZH: "所有设计作品均自动保存在 Canva 云端，占用过大时直接卸载重装最快捷。",
+            playbookStepsEN: "All designs auto-save to Canva Cloud — reinstall safely to clear local cache."
+        ),
+        .init(
+            bundleID: "com.figma.mirror", nameZH: "Figma", nameEN: "Figma",
+            categoryZH: "AI 与效率", categoryEN: "AI & Productivity",
+            developerZH: "Figma, Inc.", developerEN: "Figma",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "原型预览与设计稿渲染缓存", bloatReasonEN: "Prototype & canvas rendering caches",
+            playbookTitleZH: "Figma 瘦身指引", playbookTitleEN: "Figma Cleanup Guide",
+            playbookStepsZH: "所有设计文件全在云端，缓存较大时可安全卸载重装。",
+            playbookStepsEN: "100% cloud synced — safe to reinstall anytime."
+        ),
+        .init(
+            bundleID: "com.github.stormcolor", nameZH: "GitHub", nameEN: "GitHub",
+            categoryZH: "AI 与效率", categoryEN: "AI & Productivity",
+            developerZH: "GitHub / Microsoft", developerEN: "GitHub",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "代码仓库与 PR 图片缓存", bloatReasonEN: "Repo & PR media caches",
+            playbookTitleZH: "GitHub 瘦身指引", playbookTitleEN: "GitHub Cleanup Guide",
+            playbookStepsZH: "全部代码与通知均在云端，需要时可安全重装。",
+            playbookStepsEN: "100% cloud synced — safe to reinstall anytime."
+        ),
+        .init(
+            bundleID: "com.amazon.Lassen", nameZH: "Kindle", nameEN: "Amazon Kindle",
+            categoryZH: "摄影与阅读", categoryEN: "Reading & Media",
+            developerZH: "Amazon", developerEN: "Amazon",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "已下载的电子书、漫画与杂志（漫画单卷 100–500 MB）",
+            bloatReasonEN: "Downloaded ebooks, manga & magazines (100–500 MB per manga volume)",
+            playbookTitleZH: "Kindle 瘦身指引", playbookTitleEN: "Kindle Cleanup Guide",
+            playbookStepsZH: "打开 Kindle →「Library」→ 长按已读完的图书/漫画 →「Remove Download」（已购书籍与标注永久保存在亚马逊云端）。",
+            playbookStepsEN: "Open Kindle → Library → Long-press finished books/manga → 'Remove Download' (purchases & highlights stay in Amazon Cloud)."
+        ),
+
+        // MARK: - 全球热门手游 (Global Top Mobile Games)
+        .init(
+            bundleID: "com.roblox.robloxmobile", nameZH: "Roblox", nameEN: "Roblox",
+            categoryZH: "游戏", categoryEN: "Games",
+            developerZH: "Roblox Corporation", developerEN: "Roblox",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "游玩过的各个 3D 体验地图模型与贴图缓存",
+            bloatReasonEN: "Cached 3D experiences, meshes & textures",
+            playbookTitleZH: "Roblox 瘦身指引", playbookTitleEN: "Roblox Cleanup Guide",
+            playbookStepsZH: "账号、角色装扮与 Robux 全在云端，直接卸载重装即可彻底清空旧地图缓存。",
+            playbookStepsEN: "Avatar, progress & Robux live in Roblox Cloud — reinstall cleanly to purge cached experience assets."
+        ),
+        .init(
+            bundleID: "com.mojang.minecraftpe", nameZH: "Minecraft (我的世界)", nameEN: "Minecraft",
+            categoryZH: "游戏", categoryEN: "Games",
+            developerZH: "Mojang / Microsoft", developerEN: "Mojang Studios",
+            dataSafety: .localOnly, reinstallSafe: false,
+            bloatReasonZH: "本地存档世界（Worlds）与材质行为包（严禁盲目卸载！）",
+            bloatReasonEN: "Local saved Worlds & resource packs (Do NOT blindly uninstall!)",
+            playbookTitleZH: "Minecraft 安全瘦身指引（本地存档极重要！）", playbookTitleEN: "Minecraft Safe Cleanup (Protect Local Worlds!)",
+            playbookStepsZH: "1. Minecraft 存档默认保存在本机！卸载会直接删除本地世界；\n2. 优先在上方「共享文档目录」把整个 games/com.mojang 存档导出备份到 Mac，再在游戏 Settings → Storage 清理旧缓存包。",
+            playbookStepsEN: "1. Local Worlds are stored ON-DEVICE — uninstalling erases them!\n2. Export your Worlds from Shared Documents above first, then remove unused packs in Settings → Storage."
+        ),
+        .init(
+            bundleID: "com.nianticlabs.pokemongo", nameZH: "Pokémon GO", nameEN: "Pokémon GO",
+            categoryZH: "游戏", categoryEN: "Games",
+            developerZH: "Niantic", developerEN: "Niantic",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "全世代宝可梦 3D 资源包与地图贴图",
+            bloatReasonEN: "Downloaded 3D Pokémon assets & map data",
+            playbookTitleZH: "Pokémon GO 瘦身指引", playbookTitleEN: "Pokémon GO Cleanup Guide",
+            playbookStepsZH: "全部宝可梦与图鉴均保存在 Niantic 服务器，缓存异常膨胀时可直接卸载重装。",
+            playbookStepsEN: "All Pokémon & Pokédex data live on Niantic servers — safe to reinstall."
+        ),
+        .init(
+            bundleID: "com.supercell.magic", nameZH: "部落冲突 (Clash of Clans)", nameEN: "Clash of Clans",
+            categoryZH: "游戏", categoryEN: "Games",
+            developerZH: "Supercell", developerEN: "Supercell",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "场景皮肤与更新包缓存", bloatReasonEN: "Scenery assets & update bundles",
+            playbookTitleZH: "部落冲突瘦身指引", playbookTitleEN: "Clash of Clans Cleanup Guide",
+            playbookStepsZH: "确认已绑定 Supercell ID 后，卸载重装即可释放冗余旧版本缓存。",
+            playbookStepsEN: "Confirm Supercell ID is linked, then reinstall cleanly to free legacy cache."
+        ),
+        .init(
+            bundleID: "com.supercell.scroll", nameZH: "皇室战争 (Clash Royale)", nameEN: "Clash Royale",
+            categoryZH: "游戏", categoryEN: "Games",
+            developerZH: "Supercell", developerEN: "Supercell",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "竞技场资源与表情动画缓存", bloatReasonEN: "Arena & emote asset caches",
+            playbookTitleZH: "皇室战争瘦身指引", playbookTitleEN: "Clash Royale Cleanup Guide",
+            playbookStepsZH: "确认绑定 Supercell ID 后可安全卸载重装。",
+            playbookStepsEN: "Confirm Supercell ID is linked — safe to reinstall."
+        ),
+        .init(
+            bundleID: "com.supercell.laser", nameZH: "荒野乱斗 (Brawl Stars)", nameEN: "Brawl Stars",
+            categoryZH: "游戏", categoryEN: "Games",
+            developerZH: "Supercell", developerEN: "Supercell",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "赛季皮肤与活动地图资源", bloatReasonEN: "Season skins & event map assets",
+            playbookTitleZH: "荒野乱斗瘦身指引", playbookTitleEN: "Brawl Stars Cleanup Guide",
+            playbookStepsZH: "确认绑定 Supercell ID 后可安全卸载重装。",
+            playbookStepsEN: "Confirm Supercell ID is linked — safe to reinstall."
+        ),
+        .init(
+            bundleID: "com.activision.callofduty.shooter", nameZH: "Call of Duty: Mobile", nameEN: "Call of Duty: Mobile",
+            categoryZH: "游戏", categoryEN: "Games",
+            developerZH: "Activision / TiMi", developerEN: "Activision",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "海量多人/大逃杀高清地图、武器与角色皮肤包（常达 20–30 GB！）",
+            bloatReasonEN: "HD maps, weapon & operator skin packs (often 20–30 GB!)",
+            playbookTitleZH: "使命召唤手游瘦身指引（清资源包立省 10+ GB！）", playbookTitleEN: "COD Mobile Cleanup Guide (Save 10+ GB!)",
+            playbookStepsZH: "打开游戏大厅 → 点击「Download Manager（下载管理器）」→ 右上角垃圾桶图标删除不常玩的地图与高清武器皮肤包。",
+            playbookStepsEN: "Open Download Manager in lobby → tap the Trash icon to delete unused maps & HD weapon/operator packs."
+        ),
+        .init(
+            bundleID: "com.tencent.ig", nameZH: "PUBG MOBILE (国际服)", nameEN: "PUBG MOBILE",
+            categoryZH: "游戏", categoryEN: "Games",
+            developerZH: "Level Infinite / Krafton", developerEN: "Level Infinite",
+            dataSafety: .cloudSafe, reinstallSafe: true,
+            bloatReasonZH: "多张经典地图、赛季资源包与语音包（常达 15–25 GB）",
+            bloatReasonEN: "Multiple maps, season packs & voice packs (15–25 GB)",
+            playbookTitleZH: "PUBG MOBILE 瘦身指引", playbookTitleEN: "PUBG MOBILE Cleanup Guide",
+            playbookStepsZH: "进入游戏大厅「Download Center」→ 删除不常玩的地图与旧赛季服饰包，账号资产全在云端。",
+            playbookStepsEN: "Open Download Center in lobby → Delete unused maps & old resource packs (account is cloud synced)."
+        ),
     ]
 
     private static let byExactBundleID: [String: LocalAppKnowledge] = {

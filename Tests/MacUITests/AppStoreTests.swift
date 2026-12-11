@@ -236,7 +236,7 @@ final class AppStoreTests: XCTestCase {
     }
 
     func testLocalAppKnowledgeBaseCoverageAndBilingualPlaybooks() {
-        XCTAssertGreaterThanOrEqual(LocalAppKnowledgeBase.entries.count, 65)
+        XCTAssertGreaterThanOrEqual(LocalAppKnowledgeBase.entries.count, 120)
 
         let wechat = LocalAppKnowledgeBase.lookup(bundleID: "com.tencent.xin")
         XCTAssertNotNil(wechat)
@@ -256,6 +256,15 @@ final class AppStoreTests: XCTestCase {
         let telegram = LocalAppKnowledgeBase.lookup(bundleID: "ph.telegra.Telegraph")
         XCTAssertNotNil(telegram)
         XCTAssertEqual(telegram?.dataSafety, .cloudSafe)
+
+        // Verify major global apps coverage
+        XCTAssertEqual(LocalAppKnowledgeBase.lookup(bundleID: "com.zhiliaoapp.musically")?.nameEN, "TikTok")
+        XCTAssertEqual(LocalAppKnowledgeBase.lookup(bundleID: "org.whispersystems.signal")?.dataSafety, .localOnly)
+        XCTAssertEqual(LocalAppKnowledgeBase.lookup(bundleID: "md.obsidian")?.dataSafety, .localOnly)
+        XCTAssertEqual(LocalAppKnowledgeBase.lookup(bundleID: "com.mojang.minecraftpe")?.dataSafety, .localOnly)
+        XCTAssertEqual(LocalAppKnowledgeBase.lookup(bundleID: "com.roblox.robloxmobile")?.categoryEN, "Games")
+        XCTAssertEqual(LocalAppKnowledgeBase.lookup(bundleID: "com.google.Maps")?.dataSafety, .cloudSafe)
+        XCTAssertEqual(LocalAppKnowledgeBase.lookup(bundleID: "com.activision.callofduty.shooter")?.categoryEN, "Games")
     }
 
     func testLiveLanguageSwitchingZHAndEN() {
