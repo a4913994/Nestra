@@ -46,6 +46,7 @@ public struct AppManagerView: View {
     }
 
     @State private var surfaceMode: AppSurfaceMode = .list
+    @State private var homeScreenInspectedBundleID: String?
     @State private var subFilter: AppSubFilter = .all
     @State private var selectedCategory: String = "全部分类"
     @State private var sortKey: SortKey = .total
@@ -140,18 +141,37 @@ public struct AppManagerView: View {
         !filteredApps.isEmpty && filteredApps.allSatisfy { store.stagedBundleIDs.contains($0.bundleID) }
     }
 
+    private var activeInspectorApp: InstalledApp? {
+        if surfaceMode == .homeScreen {
+            guard let id = homeScreenInspectedBundleID else { return nil }
+            return store.apps.first { $0.bundleID == id }
+        }
+        return inspectedApp
+    }
+
     public var body: some View {
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
                 compactTwoRowHeader
                 NestHairlineDivider()
 
-                // Master-Detail Split View (Shared 360pt Inspector across BOTH 应用列表 and 主屏布局!)
+                // Master-Detail Split in List mode; 100% Full-Width Canvas in Home Screen mode (Inspector slides in on demand!)
                 HStack(spacing: 0) {
                     if surfaceMode == .homeScreen {
-                        HomeScreenWorkspaceView(store: store)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .transition(.opacity)
+                        HomeScreenWorkspaceView(
+                            store: store,
+                            inspectedBundleID: homeScreenInspectedBundleID
+                        ) { tappedBundleID in
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90)) {
+                                if homeScreenInspectedBundleID == tappedBundleID {
+                                    homeScreenInspectedBundleID = nil
+                                } else {
+                                    homeScreenInspectedBundleID = tappedBundleID
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.opacity)
                     } else if filteredApps.isEmpty {
                         emptyFilterView
                     } else {
@@ -177,16 +197,27 @@ public struct AppManagerView: View {
                         }
                     }
 
-                    // Right: 360pt Liquid-Glass-Spec Inset Inspector
-                    if let current = inspectedApp {
+                    // Right: 360pt Liquid-Glass-Spec Inset Inspector (Permanent in List mode; On-Demand with `×` in Home Screen mode!)
+                    if let current = activeInspectorApp {
                         NestHairlineDivider(vertical: true)
-                        AppDetailInspectorView(app: current, store: store) { target in
-                            pendingSingleUninstallApp = target
-                        }
+                        AppDetailInspectorView(
+                            app: current,
+                            store: store,
+                            onRequestUninstall: { target in
+                                pendingSingleUninstallApp = target
+                            },
+                            onDismiss: surfaceMode == .homeScreen ? {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.92)) {
+                                    homeScreenInspectedBundleID = nil
+                                }
+                            } : nil
+                        )
                         .frame(width: 360)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: surfaceMode)
+                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90), value: homeScreenInspectedBundleID)
             }
 
             // Unified Bottom 44pt Liquid Glass Batch Uninstall Bar (only in List mode)
@@ -216,6 +247,10 @@ public struct AppManagerView: View {
         }
         .onChange(of: initialSurfaceMode) { _, newMode in
             surfaceMode = newMode
+            homeScreenInspectedBundleID = nil
+        }
+        .onChange(of: surfaceMode) { _, _ in
+            homeScreenInspectedBundleID = nil
         }
         .onChange(of: store.highlightedHomeScreenBundleID) { _, newVal in
             if newVal != nil && surfaceMode != .homeScreen {
@@ -252,6 +287,12 @@ public struct AppManagerView: View {
             return .ignored
         }
         .onKeyPress(.escape) {
+            if surfaceMode == .homeScreen && homeScreenInspectedBundleID != nil {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.92)) {
+                    homeScreenInspectedBundleID = nil
+                }
+                return .handled
+            }
             if isSearchFocused || !query.isEmpty || showSearch {
                 query = ""
                 showSearch = false
@@ -387,43 +428,45 @@ public struct AppManagerView: View {
                 // Optical Glass Group (`GlassEffectContainer(spacing: 10)`)
                 NestGlassGroup(spacing: 10) {
                     HStack(spacing: 10) {
-                        if showSearch || !query.isEmpty {
-                            HStack(spacing: 6) {
-                                Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(NestColors.textTertiary)
-                                TextField("搜索应用 / 分类 (⌘F)", text: $query)
-                                    .textFieldStyle(.plain)
-                                    .focused($isSearchFocused)
-                                    .font(NestFont.caption)
-                                    .frame(width: 136)
-                                Button {
-                                    query = ""
-                                    showSearch = false
-                                    isSearchFocused = false
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 11))
+                        if surfaceMode == .list {
+                            if showSearch || !query.isEmpty {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 10.5))
                                         .foregroundStyle(NestColors.textTertiary)
+                                    TextField("搜索应用 / 分类 (⌘F)", text: $query)
+                                        .textFieldStyle(.plain)
+                                        .focused($isSearchFocused)
+                                        .font(NestFont.caption)
+                                        .frame(width: 136)
+                                    Button {
+                                        query = ""
+                                        showSearch = false
+                                        isSearchFocused = false
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(NestColors.textTertiary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(height: NestControlHeight.sm)
+                                .nestLiquidGlassCapsule(darkOverlay: scheme == .dark)
+                            } else {
+                                Button {
+                                    showSearch = true
+                                    DispatchQueue.main.async { isSearchFocused = true }
+                                } label: {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(NestColors.textSecondary)
+                                        .frame(width: NestControlHeight.sm, height: NestControlHeight.sm)
+                                        .nestLiquidGlassCircle(interactive: true)
                                 }
                                 .buttonStyle(.plain)
+                                .help("搜索应用（⌘F）")
                             }
-                            .padding(.horizontal, 10)
-                            .frame(height: NestControlHeight.sm)
-                            .nestLiquidGlassCapsule(darkOverlay: scheme == .dark)
-                        } else {
-                            Button {
-                                showSearch = true
-                                DispatchQueue.main.async { isSearchFocused = true }
-                            } label: {
-                                Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(NestColors.textSecondary)
-                                    .frame(width: NestControlHeight.sm, height: NestControlHeight.sm)
-                                    .nestLiquidGlassCircle(interactive: true)
-                            }
-                            .buttonStyle(.plain)
-                            .help("搜索应用（⌘F）")
                         }
 
                         // Status Pill with `components.md §2` glowing 6×6 dot
@@ -448,17 +491,19 @@ public struct AppManagerView: View {
                         .buttonStyle(.plain)
                         .help("配置远程 nestclean-server 获取下架预警、热更新清理攻略与 Pro 授权")
 
-                        Button {
-                            Task { await store.refreshAppsList() }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(NestColors.textSecondary)
-                                .frame(width: NestControlHeight.sm, height: NestControlHeight.sm)
-                                .nestLiquidGlassCircle(interactive: true)
+                        if surfaceMode == .list {
+                            Button {
+                                Task { await store.refreshAppsList() }
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(NestColors.textSecondary)
+                                    .frame(width: NestControlHeight.sm, height: NestControlHeight.sm)
+                                    .nestLiquidGlassCircle(interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .help("刷新应用列表")
                         }
-                        .buttonStyle(.plain)
-                        .help("刷新应用列表")
                     }
                 }
             }

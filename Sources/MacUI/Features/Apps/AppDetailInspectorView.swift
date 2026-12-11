@@ -16,6 +16,7 @@ public struct AppDetailInspectorView: View {
     let app: InstalledApp
     let store: NestCleanAppStore
     let onRequestUninstall: (InstalledApp) -> Void
+    let onDismiss: (() -> Void)?
 
     @State private var pendingDeleteFile: DeviceFileEntry?
     @State private var isTechSpecsExpanded = false
@@ -24,11 +25,13 @@ public struct AppDetailInspectorView: View {
     public init(
         app: InstalledApp,
         store: NestCleanAppStore,
-        onRequestUninstall: @escaping (InstalledApp) -> Void
+        onRequestUninstall: @escaping (InstalledApp) -> Void,
+        onDismiss: (() -> Void)? = nil
     ) {
         self.app = app
         self.store = store
         self.onRequestUninstall = onRequestUninstall
+        self.onDismiss = onDismiss
     }
 
     private var dataRatioPct: Int {
@@ -108,6 +111,19 @@ public struct AppDetailInspectorView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                        }
+
+                        if let onDismiss {
+                            Spacer(minLength: 4)
+                            Button(action: onDismiss) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(NestColors.textSecondary)
+                                    .frame(width: NestControlHeight.sm, height: NestControlHeight.sm)
+                                    .nestLiquidGlassCircle(interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .help("关闭详情，返回全宽主屏（Esc）")
                         }
                     }
 
@@ -317,24 +333,26 @@ public struct AppDetailInspectorView: View {
             NestHairlineDivider()
             NestGlassGroup(spacing: 10) {
                 HStack(spacing: 8) {
-                    if isVisibleOnHomeScreen {
-                        Button {
-                            store.focusAppOnHomeScreen(app.bundleID)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "apps.iphone").font(.system(size: 10.5))
-                                Text("主屏定位")
+                    if onDismiss == nil {
+                        if isVisibleOnHomeScreen {
+                            Button {
+                                store.focusAppOnHomeScreen(app.bundleID)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "apps.iphone").font(.system(size: 10.5))
+                                    Text("主屏定位")
+                                }
                             }
+                            .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                            .help("跳转到「主屏」并高亮定位此应用")
+                        } else {
+                            Button {} label: {
+                                Text("位于资源库")
+                            }
+                            .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                            .disabled(true)
+                            .help("此应用已从主屏幕隐藏，仅保存在 App 资源库中")
                         }
-                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                        .help("跳转到「主屏」并高亮定位此应用")
-                    } else {
-                        Button {} label: {
-                            Text("位于资源库")
-                        }
-                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                        .disabled(true)
-                        .help("此应用已从主屏幕隐藏，仅保存在 App 资源库中")
                     }
 
                     Button {

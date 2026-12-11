@@ -13,6 +13,7 @@ public struct HomeScreenWorkspaceView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let store: NestCleanAppStore
+    let inspectedBundleID: String?
     let onSelectApp: ((String) -> Void)?
 
     @State private var isRefreshing = false
@@ -32,8 +33,13 @@ public struct HomeScreenWorkspaceView: View {
         OrganizeAction(id: "flatten", title: "平铺展开文件夹", subtitle: "拆开零散文件夹，直观查找每个应用", icon: "square.grid.3x3"),
     ]
 
-    public init(store: NestCleanAppStore, onSelectApp: ((String) -> Void)? = nil) {
+    public init(
+        store: NestCleanAppStore,
+        inspectedBundleID: String? = nil,
+        onSelectApp: ((String) -> Void)? = nil
+    ) {
         self.store = store
+        self.inspectedBundleID = inspectedBundleID
         self.onSelectApp = onSelectApp
     }
 
@@ -359,7 +365,7 @@ public struct HomeScreenWorkspaceView: View {
     private func appIconTile(_ item: HomeScreenNode) -> some View {
         let bid = item.bundleID
         let isHighlighted = bid != nil && bid == store.highlightedHomeScreenBundleID
-        let isSelected = bid != nil && bid == store.selectedAppBundleID
+        let isSelected = bid != nil && bid == inspectedBundleID
         let sizeBytes = bid.flatMap { appSizesByBundleID[$0] } ?? 0
 
         return Button {
