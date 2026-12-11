@@ -177,6 +177,8 @@ public final class NestCleanAppStore {
     public private(set) var apps: [InstalledApp] = []
     public private(set) var appsScanProgress: (scanned: Int, total: Int)?
     public private(set) var homeScreenLayout: HomeScreenLayout?
+    public private(set) var homeScreenPreviewLayout: HomeScreenLayout?
+    public private(set) var homeScreenPreviewMode: String?
     public private(set) var homeScreenSnapshots: [HomeScreenSnapshot] = []
     public private(set) var currentFilePath = "/"
     public private(set) var fileEntries: [DeviceFileEntry] = []
@@ -2252,41 +2254,60 @@ public final class NestCleanAppStore {
         }
     }
 
-    public func organizeHomeScreen(mode: String = "category") async {
+    /// Generates a non-destructive preview proposal WITHOUT overwriting the true real-device `homeScreenLayout`.
+    public func previewHomeScreenOrganization(mode: String) async {
+        if mode == "original" {
+            exitHomeScreenPreview()
+            return
+        }
         do {
             let res = try await client.organizeHomeScreen(udid: overview?.device.udid, mode: mode)
-            self.homeScreenLayout = res.layout
-            if mode != "save_snapshot" {
-                self.activeHomeScreenMode = mode
-            }
-            if let snaps = try? await client.listHomeScreenSnapshots(udid: overview?.device.udid) {
-                self.homeScreenSnapshots = snaps.snapshots
-            }
-            let msg: String
-            switch mode {
-            case "original": msg = "已切换回手机原始多页主屏基线"
-            case "heavy_first": msg = "推演预览：按占用大户靠前重排（Dock 与小组件锁定不动）"
-            case "flatten": msg = "推演预览：平铺展开全部文件夹（Dock 与小组件锁定不动）"
-            case "save_snapshot": msg = "已将当前主屏推演保存至还原点"
-            default: msg = "推演预览：已按中文分类智能收纳（不修改物理手机小组件）"
-            }
-            showToast(.info, msg)
+            self.homeScreenPreviewLayout = res.layout
+            self.homeScreenPreviewMode = mode
+            self.activeHomeScreenMode = mode
         } catch {
             showToast(.error, "主屏幕推演失败：\(error.localizedDescription)")
         }
     }
 
+    /// Instantly returns to the pure real-device Home Screen in 0ms.
+    public func exitHomeScreenPreview() {
+        homeScreenPreviewLayout = nil
+        homeScreenPreviewMode = nil
+        activeHomeScreenMode = "original"
+    }
+
+    public func saveCurrentHomeScreenPreview() async {
+        guard let mode = homeScreenPreviewMode else { return }
+        do {
+            _ = try await client.organizeHomeScreen(udid: overview?.device.udid, mode: "save_\(mode)")
+            if let snaps = try? await client.listHomeScreenSnapshots(udid: overview?.device.udid) {
+                self.homeScreenSnapshots = snaps.snapshots
+            }
+            showToast(.success, "已将当前整理方案保存至还原点")
+        } catch {
+            showToast(.error, "保存方案失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func organizeHomeScreen(mode: String = "category") async {
+        await previewHomeScreenOrganization(mode: mode)
+    }
+
     public func organizeHomeScreenByCategory() async {
-        await organizeHomeScreen(mode: "category")
+        await previewHomeScreenOrganization(mode: "category")
     }
 
     public func restoreOriginalHomeScreen() async {
-        await organizeHomeScreen(mode: "original")
+        exitHomeScreenPreview()
+        showToast(.info, "已退回手机真实主屏布局")
     }
 
     public func refreshHomeScreenFromDevice() async {
         do {
             self.homeScreenLayout = try await client.getHomeScreenLayout(udid: overview?.device.udid, forceRefresh: true)
+            self.homeScreenPreviewLayout = nil
+            self.homeScreenPreviewMode = nil
             self.activeHomeScreenMode = "original"
             if let snaps = try? await client.listHomeScreenSnapshots(udid: overview?.device.udid) {
                 self.homeScreenSnapshots = snaps.snapshots
@@ -2298,14 +2319,19 @@ public final class NestCleanAppStore {
     }
 
     public func rollbackHomeScreen(snapshotID: String) async {
+        if snapshotID == "baseline-original" {
+            exitHomeScreenPreview()
+            showToast(.info, "已返回真机原始主屏布局")
+            return
+        }
         do {
-            self.homeScreenLayout = try await client.rollbackHomeScreen(snapshotID: snapshotID, udid: overview?.device.udid)
-            if snapshotID == "baseline-original" {
-                self.activeHomeScreenMode = "original"
-            }
-            showToast(.info, "已恢复到所选主屏幕布局")
+            let restored = try await client.rollbackHomeScreen(snapshotID: snapshotID, udid: overview?.device.udid)
+            self.homeScreenPreviewLayout = restored
+            self.homeScreenPreviewMode = "snapshot"
+            self.activeHomeScreenMode = "snapshot"
+            showToast(.info, "已载入所选历史还原点方案（预览态）")
         } catch {
-            showToast(.error, "恢复失败：\(error.localizedDescription)")
+            showToast(.error, "载入还原点失败：\(error.localizedDescription)")
         }
     }
 

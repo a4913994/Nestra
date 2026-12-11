@@ -767,9 +767,16 @@ func (m *Manager) handleHomeScreenGet(ctx context.Context, params json.RawMessag
 				return hydrated, nil
 			}
 		}
+		// Always return the true real-device baseline on normal load (never an abandoned preview!).
+		if base, hasBase := m.homeScreens.GetBaseline(dev.UDID); hasBase {
+			return services.HydrateHomeScreenMetadata(base, cachedApps), nil
+		}
 		return services.HydrateHomeScreenMetadata(m.homeScreens.GetLayout(dev.UDID), cachedApps), nil
 	}
 	udid := m.effectiveUDID(ctx, p.UDID)
+	if base, hasBase := m.homeScreens.GetBaseline(udid); hasBase {
+		return services.HydrateHomeScreenMetadata(base, m.cachedAppsFor(udid)), nil
+	}
 	return services.HydrateHomeScreenMetadata(m.homeScreens.GetLayout(udid), m.cachedAppsFor(udid)), nil
 }
 
@@ -823,23 +830,33 @@ func (m *Manager) handleHomeScreenOrganize(ctx context.Context, params json.RawM
 		mode = "category"
 	}
 
-	// Pure non-destructive sandbox preview: ensure a permanent "baseline-original" rollback point exists
-	// and return it in Snapshot (never spams duplicate snapshots when toggling presets!).
-	if mode == "save_snapshot" {
-		snap, err := m.homeScreens.SaveSnapshotAndApply(udid, "手动保存的主屏方案", m.homeScreens.GetLayout(udid))
+	// Explicit user-triggered snapshot save (e.g. "save_category" | "save_heavy_first" | "save_flatten" | "save_snapshot").
+	if strings.HasPrefix(mode, "save_") {
+		targetMode := strings.TrimPrefix(mode, "save_")
+		labelMap := map[string]string{
+			"category":    "已保存方案：按分类自动收纳",
+			"heavy_first": "已保存方案：按占用大户靠前",
+			"flatten":     "已保存方案：平铺展开文件夹",
+		}
+		label := labelMap[targetMode]
+		if label == "" {
+			label = "手动保存的主屏方案"
+			targetMode = "category"
+		}
+		computed := services.OrganizeByMode(sourceLayout, targetMode, appSizes)
+		snap, err := m.homeScreens.SaveSnapshotAndApply(udid, label, computed)
 		if err != nil {
 			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
 		}
-		return HomeScreenOrganizeResult{Layout: m.homeScreens.GetLayout(udid), Snapshot: snap}, nil
+		return HomeScreenOrganizeResult{Layout: computed, Snapshot: snap}, nil
 	}
 
+	// Pure in-memory non-destructive proposal computation:
+	// Ensure permanent "baseline-original" exists, and NEVER overwrite the true real-device baseline!
 	if _, hasBase := m.homeScreens.GetBaseline(udid); !hasBase {
 		m.homeScreens.SeedRealBaseline(udid, sourceLayout, true)
 	}
 	organized := services.OrganizeByMode(sourceLayout, mode, appSizes)
-	if err := m.homeScreens.ApplyPreviewLayout(udid, organized); err != nil {
-		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
-	}
 	var baseSnap services.HomeScreenSnapshot
 	for _, s := range m.homeScreens.ListSnapshots(udid) {
 		if s.ID == "baseline-original" {
