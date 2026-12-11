@@ -209,6 +209,10 @@ public struct PhotoKitExportReceipt: Sendable, Equatable {
 
 /// Scheme 1 Engine: Uses Apple's official macOS PhotoKit (PHPhotoLibrary) to read the complete iCloud Photo Library,
 /// export originals, play/preview in HD Lightbox, and move verified items cleanly into 30-day "Recently Deleted".
+private struct SendableBox<T>: @unchecked Sendable {
+    let value: T
+}
+
 public enum MacPhotoLibraryBridge {
     public static let photoKitPathPrefix = "photokit://"
 
@@ -453,7 +457,7 @@ public enum MacPhotoLibraryBridge {
         let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
         guard let asset = fetched.firstObject else { return nil }
 
-        return await withCheckedContinuation { cont in
+        let boxed: SendableBox<NSImage?> = await withCheckedContinuation { cont in
             let opts = PHImageRequestOptions()
             opts.deliveryMode = .highQualityFormat
             opts.resizeMode = .fast
@@ -472,9 +476,10 @@ public enum MacPhotoLibraryBridge {
                 defer { lock.unlock() }
                 guard !resumed else { return }
                 resumed = true
-                cont.resume(returning: img)
+                cont.resume(returning: SendableBox(value: img))
             }
         }
+        return boxed.value
     }
 
     /// Loads a playable AVPlayerItem directly from PhotoKit for native Lightbox video playback (supports iCloud streaming!).
@@ -483,7 +488,7 @@ public enum MacPhotoLibraryBridge {
         let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
         guard let asset = fetched.firstObject, asset.mediaType == .video else { return nil }
 
-        return await withCheckedContinuation { cont in
+        let boxed: SendableBox<AVPlayerItem?> = await withCheckedContinuation { cont in
             let opts = PHVideoRequestOptions()
             opts.deliveryMode = .automatic
             opts.isNetworkAccessAllowed = true
@@ -494,9 +499,10 @@ public enum MacPhotoLibraryBridge {
                 defer { lock.unlock() }
                 guard !resumed else { return }
                 resumed = true
-                cont.resume(returning: item)
+                cont.resume(returning: SendableBox(value: item))
             }
         }
+        return boxed.value
     }
 
     /// Fetches real EXIF + exact original filename & file size for a single PHAsset in Lightbox EXIF Inspector.
@@ -748,10 +754,10 @@ public enum MacPhotoLibraryBridge {
         let state = authorizationState()
         guard state == .authorized || state == .limited else { return nil }
 
-        return await withCheckedContinuation { cont in
+        let boxed: SendableBox<NSImage?> = await withCheckedContinuation { cont in
             let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
             guard let asset = fetched.firstObject else {
-                cont.resume(returning: nil)
+                cont.resume(returning: SendableBox(value: nil))
                 return
             }
             let opts = PHImageRequestOptions()
@@ -774,9 +780,10 @@ public enum MacPhotoLibraryBridge {
                 defer { lock.unlock() }
                 guard !resumed else { return }
                 resumed = true
-                cont.resume(returning: img)
+                cont.resume(returning: SendableBox(value: img))
             }
         }
+        return boxed.value
     }
 
     /// Moves junk/duplicate/screenshot photos directly to Apple's reversible 30-day "Recently Deleted"
