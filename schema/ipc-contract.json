@@ -16,6 +16,7 @@
     "apps.shared_file_delete",
     "homescreen.get",
     "homescreen.organize",
+    "homescreen.apply",
     "homescreen.snapshots",
     "homescreen.rollback",
     "files.list",

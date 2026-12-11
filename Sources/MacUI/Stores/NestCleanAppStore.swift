@@ -187,6 +187,7 @@ public final class NestCleanAppStore {
     public private(set) var homeScreenUndoStack: [HomeScreenLayout] = []
     public var canUndoHomeScreenEdit: Bool { !homeScreenUndoStack.isEmpty }
     public private(set) var homeScreenJustSavedPulse = false
+    public private(set) var isApplyingHomeScreen = false
     public private(set) var homeScreenSnapshots: [HomeScreenSnapshot] = []
     public private(set) var currentFilePath = "/"
     public private(set) var fileEntries: [DeviceFileEntry] = []
@@ -2366,6 +2367,33 @@ public final class NestCleanAppStore {
             return true
         } catch {
             showToast(.error, "保存方案失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    @discardableResult
+    public func applyHomeScreenLayoutToDevice(_ layout: HomeScreenLayout) async -> Bool {
+        guard !isApplyingHomeScreen else { return false }
+        isApplyingHomeScreen = true
+        defer { isApplyingHomeScreen = false }
+        do {
+            let res = try await client.applyHomeScreenLayout(layout, udid: overview?.device.udid)
+            if res.applied {
+                self.homeScreenLayout = res.layout
+                self.homeScreenPreviewLayout = nil
+                self.homeScreenPreviewMode = nil
+                self.homeScreenUndoStack.removeAll()
+                self.activeHomeScreenMode = "original"
+                if let snaps = try? await client.listHomeScreenSnapshots(udid: overview?.device.udid) {
+                    self.homeScreenSnapshots = snaps.snapshots
+                }
+                showToast(.success, res.note.isEmpty ? "已应用到 iPhone 主屏（已自动备份原布局）" : res.note)
+                return true
+            }
+            showToast(.error, "iPhone 未接受主屏写入，请解锁屏幕后重试")
+            return false
+        } catch {
+            showToast(.error, "应用到 iPhone 失败：\(error.localizedDescription)")
             return false
         }
     }

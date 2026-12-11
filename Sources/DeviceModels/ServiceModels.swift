@@ -171,6 +171,18 @@ public struct HomeScreenOrganizeResult: Codable, Sendable, Equatable {
     public let snapshot: HomeScreenSnapshot
 }
 
+public struct HomeScreenApplyResult: Codable, Sendable, Equatable {
+    public let applied: Bool
+    public let layout: HomeScreenLayout
+    public let backupSnapshot: HomeScreenSnapshot?
+    public let note: String
+
+    enum CodingKeys: String, CodingKey {
+        case applied, layout, note
+        case backupSnapshot = "backup_snapshot"
+    }
+}
+
 public struct HomeScreenSnapshotsResult: Codable, Sendable, Equatable {
     public let snapshots: [HomeScreenSnapshot]
 }

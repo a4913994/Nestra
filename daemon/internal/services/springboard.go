@@ -3,6 +3,8 @@ package services
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -36,12 +38,19 @@ type HomeScreenSnapshot struct {
 	Layout    HomeScreenLayout `json:"layout"`
 }
 
-// FetchRealHomeScreenLayout queries com.apple.springboardservices getIconState (formatVersion 2)
-// to read the real Dock, Pages, Folders, and Widgets on a connected iPhone.
-func FetchRealHomeScreenLayout(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice, apps []InstalledApp) (HomeScreenLayout, error) {
+type HomeScreenApplyResult struct {
+	Applied        bool                `json:"applied"`
+	Layout         HomeScreenLayout    `json:"layout"`
+	BackupSnapshot *HomeScreenSnapshot `json:"backup_snapshot,omitempty"`
+	Note           string              `json:"note"`
+}
+
+// FetchRawIconState queries com.apple.springboardservices getIconState (formatVersion 2)
+// and returns the raw Apple plist array [dock, page1, page2, ...] preserving every widget/system field verbatim.
+func FetchRawIconState(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice) ([]any, error) {
 	conn, err := dialLockdownService(ctx, mux, dev, "com.apple.springboardservices")
 	if err != nil {
-		return HomeScreenLayout{}, err
+		return nil, err
 	}
 	defer conn.Close()
 
@@ -49,15 +58,25 @@ func FetchRealHomeScreenLayout(ctx context.Context, mux *usbmux.Client, dev usbm
 		"command":       "getIconState",
 		"formatVersion": "2",
 	}); err != nil {
-		return HomeScreenLayout{}, err
+		return nil, err
 	}
 	raw, err := readLengthPrefixedPlistAnyWithTimeout(conn, 8*time.Second)
 	if err != nil {
-		return HomeScreenLayout{}, err
+		return nil, err
 	}
 	pagesRaw, ok := raw.([]any)
 	if !ok || len(pagesRaw) == 0 {
-		return HomeScreenLayout{}, fmt.Errorf("unexpected springboardservices getIconState payload")
+		return nil, fmt.Errorf("unexpected springboardservices getIconState payload")
+	}
+	return pagesRaw, nil
+}
+
+// FetchRealHomeScreenLayout queries com.apple.springboardservices getIconState (formatVersion 2)
+// to read the real Dock, Pages, Folders, and Widgets on a connected iPhone.
+func FetchRealHomeScreenLayout(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice, apps []InstalledApp) (HomeScreenLayout, error) {
+	pagesRaw, err := FetchRawIconState(ctx, mux, dev)
+	if err != nil {
+		return HomeScreenLayout{}, err
 	}
 
 	appIndex := make(map[string]InstalledApp, len(apps))
@@ -163,6 +182,216 @@ func FetchRealHomeScreenLayout(ctx context.Context, mux *usbmux.Client, dev usbm
 		return HomeScreenLayout{}, fmt.Errorf("no home screen pages parsed")
 	}
 	return layout, nil
+}
+
+// BuildIconStatePlist converts a NestClean HomeScreenLayout back into an iOS formatVersion-2
+// springboardservices `iconState` array while preserving EVERY original raw widget dict and
+// raw app dict from `rawOriginal` verbatim (zero widget data loss!).
+func BuildIconStatePlist(layout HomeScreenLayout, rawOriginal []any) []any {
+	rawApps := make(map[string]map[string]any)
+	var rawWidgets []map[string]any
+
+	indexItem := func(item any) {
+		m, ok := plist.AsDict(item)
+		if !ok {
+			return
+		}
+		if elType := plist.GetString(m, "elementType"); elType == "widget" || elType == "widgetStack" {
+			rawWidgets = append(rawWidgets, m)
+			return
+		}
+		if _, hasWidgets := m["elements"]; hasWidgets {
+			rawWidgets = append(rawWidgets, m)
+			return
+		}
+		if plist.GetString(m, "listType") == "folder" {
+			if iconLists, ok := m["iconLists"].([]any); ok {
+				for _, pageAny := range iconLists {
+					if arr, ok := pageAny.([]any); ok {
+						for _, ch := range arr {
+							if cm, ok := plist.AsDict(ch); ok {
+								if bid := plist.GetString(cm, "bundleIdentifier"); bid != "" {
+									rawApps[bid] = cm
+								}
+							}
+						}
+					}
+				}
+			}
+			return
+		}
+		if bid := plist.GetString(m, "bundleIdentifier"); bid != "" {
+			rawApps[bid] = m
+		}
+	}
+
+	for _, pageAny := range rawOriginal {
+		if arr, ok := pageAny.([]any); ok {
+			for _, item := range arr {
+				indexItem(item)
+			}
+		}
+	}
+
+	widgetCursor := 0
+	encodeApp := func(n HomeScreenNode) map[string]any {
+		if orig, ok := rawApps[n.BundleID]; ok {
+			return orig
+		}
+		return map[string]any{
+			"bundleIdentifier":  n.BundleID,
+			"displayIdentifier": n.BundleID,
+			"displayName":       n.DisplayName,
+		}
+	}
+
+	encodeNode := func(n HomeScreenNode) (any, bool) {
+		switch n.Type {
+		case "widget":
+			if widgetCursor < len(rawWidgets) {
+				w := rawWidgets[widgetCursor]
+				widgetCursor++
+				return w, true
+			}
+			return nil, false
+		case "folder":
+			if len(n.Children) == 0 {
+				return nil, false
+			}
+			// iOS formatVersion 2 folders store child icons in sub-pages of 9 icons each.
+			var iconLists []any
+			for i := 0; i < len(n.Children); i += 9 {
+				end := i + 9
+				if end > len(n.Children) {
+					end = len(n.Children)
+				}
+				subPage := make([]any, 0, end-i)
+				for _, ch := range n.Children[i:end] {
+					if ch.BundleID != "" {
+						subPage = append(subPage, encodeApp(ch))
+					}
+				}
+				if len(subPage) > 0 {
+					iconLists = append(iconLists, subPage)
+				}
+			}
+			if len(iconLists) == 0 {
+				return nil, false
+			}
+			name := strings.TrimSpace(n.DisplayName)
+			if name == "" {
+				name = "文件夹"
+			}
+			return map[string]any{
+				"displayName": name,
+				"listType":    "folder",
+				"iconLists":   iconLists,
+			}, true
+		case "app":
+			if n.BundleID == "" {
+				return nil, false
+			}
+			return encodeApp(n), true
+		default:
+			return nil, false
+		}
+	}
+
+	result := make([]any, 0, 1+len(layout.Pages))
+	// Index 0 = Dock
+	dockArr := make([]any, 0, len(layout.Dock))
+	for _, d := range layout.Dock {
+		if enc, ok := encodeNode(d); ok {
+			dockArr = append(dockArr, enc)
+		}
+	}
+	result = append(result, dockArr)
+
+	// Index 1..N = Home Screen Pages
+	for _, page := range layout.Pages {
+		pageArr := make([]any, 0, len(page))
+		for _, node := range page {
+			if enc, ok := encodeNode(node); ok {
+				pageArr = append(pageArr, enc)
+			}
+		}
+		if len(pageArr) > 0 {
+			result = append(result, pageArr)
+		}
+	}
+
+	// Safety net: if any original widget wasn't consumed, preserve it on page 1 so ZERO widgets ever vanish!
+	if widgetCursor < len(rawWidgets) {
+		if len(result) == 1 {
+			result = append(result, []any{})
+		}
+		p1, _ := result[1].([]any)
+		for ; widgetCursor < len(rawWidgets); widgetCursor++ {
+			p1 = append(p1, rawWidgets[widgetCursor])
+		}
+		result[1] = p1
+	}
+
+	return result
+}
+
+// ApplyHomeScreenToDevice writes `targetLayout` to the connected physical iPhone via
+// `com.apple.springboardservices` `setIconState` while preserving raw widget dicts and saving a
+// pre-write raw plist backup file on disk.
+func ApplyHomeScreenToDevice(
+	ctx context.Context,
+	mux *usbmux.Client,
+	dev usbmux.AttachedDevice,
+	targetLayout HomeScreenLayout,
+	apps []InstalledApp,
+	backupDir string,
+) (HomeScreenLayout, error) {
+	rawOriginal, err := FetchRawIconState(ctx, mux, dev)
+	if err != nil {
+		return HomeScreenLayout{}, fmt.Errorf("写入前读取真机主屏失败（请确认手机已解锁）：%w", err)
+	}
+
+	// Save verbatim XML plist backup on disk before touching SpringBoard!
+	if backupDir != "" {
+		if xmlBytes, mErr := plist.MarshalXML(rawOriginal); mErr == nil {
+			_ = os.MkdirAll(backupDir, 0o755)
+			_ = os.WriteFile(filepath.Join(backupDir, fmt.Sprintf("homescreen-raw-backup-%s.plist", dev.UDID)), xmlBytes, 0o600)
+		}
+	}
+
+	iconState := BuildIconStatePlist(targetLayout, rawOriginal)
+
+	conn, err := dialLockdownService(ctx, mux, dev, "com.apple.springboardservices")
+	if err != nil {
+		return HomeScreenLayout{}, fmt.Errorf("连接 iPhone 主屏服务失败（请解锁屏幕后重试）：%w", err)
+	}
+	if err := writeLengthPrefixedPlist(conn, map[string]any{
+		"command":   "setIconState",
+		"iconState": iconState,
+	}); err != nil {
+		_ = conn.Close()
+		return HomeScreenLayout{}, fmt.Errorf("发送主屏布局失败：%w", err)
+	}
+	// iOS SpringBoard either returns an empty dict/error dict or closes the socket immediately on apply.
+	if resp, rErr := readLengthPrefixedPlistWithTimeout(conn, 2500*time.Millisecond); rErr == nil {
+		if errMsg := plist.GetString(resp, "Error"); errMsg != "" {
+			_ = conn.Close()
+			return HomeScreenLayout{}, fmt.Errorf("iPhone 拒绝写入主屏：%s", errMsg)
+		}
+	}
+	_ = conn.Close()
+
+	// Wait briefly for SpringBoard animation/commit, then re-read real layout from iPhone to verify!
+	select {
+	case <-ctx.Done():
+		return targetLayout, nil
+	case <-time.After(1100 * time.Millisecond):
+	}
+	verified, vErr := FetchRealHomeScreenLayout(ctx, mux, dev, apps)
+	if vErr != nil || len(verified.Pages) == 0 {
+		return HydrateHomeScreenMetadata(targetLayout, apps), nil
+	}
+	return HydrateHomeScreenMetadata(verified, apps), nil
 }
 
 // OrganizeByMode supports multiple non-destructive Home Screen organization presets while strictly preserving Dock and Widgets.

@@ -111,6 +111,11 @@ private struct HomeScreenRollbackParams: Encodable, Sendable {
     }
 }
 
+private struct HomeScreenApplyParams: Encodable, Sendable {
+    let udid: String?
+    let layout: HomeScreenLayout
+}
+
 private struct FilesListParams: Encodable, Sendable {
     let udid: String?
     let path: String
@@ -342,6 +347,15 @@ public actor NestCleanClient {
             method: "homescreen.rollback",
             params: HomeScreenRollbackParams(udid: udid, snapshotID: snapshotID),
             as: HomeScreenLayout.self
+        )
+    }
+
+    public func applyHomeScreenLayout(_ layout: HomeScreenLayout, udid: String? = nil) async throws -> HomeScreenApplyResult {
+        try await connection.call(
+            method: "homescreen.apply",
+            params: HomeScreenApplyParams(udid: udid, layout: layout),
+            timeoutSeconds: 20.0,
+            as: HomeScreenApplyResult.self
         )
     }
 

@@ -31,6 +31,8 @@ public struct HomeScreenWorkspaceView: View {
     @State private var showSaveSchemePopover = false
     @State private var saveSchemeNameInput = ""
     @State private var isSavingScheme = false
+    @State private var pendingApplyLayout: HomeScreenLayout?
+    @State private var pendingApplyTitle = ""
 
     // Drop target visual feedback states
     @State private var dropTargetedPage: Int?
@@ -180,6 +182,24 @@ public struct HomeScreenWorkspaceView: View {
             if store.homeScreenLayout == nil {
                 await store.refreshHomeScreenFromDevice()
             }
+        }
+        .alert("将「\(pendingApplyTitle)」应用到真机？", isPresented: Binding(
+            get: { pendingApplyLayout != nil },
+            set: { if !$0 { pendingApplyLayout = nil } }
+        )) {
+            Button("取消", role: .cancel) { pendingApplyLayout = nil }
+            Button("立即应用到 iPhone") {
+                if let target = pendingApplyLayout {
+                    pendingApplyLayout = nil
+                    openedFolderTarget = nil
+                    tooltipBundleID = nil
+                    selectedBundleIDs.removeAll()
+                    Task { _ = await store.applyHomeScreenLayoutToDevice(target) }
+                }
+            }
+        } message: {
+            let devName = store.overview?.device.name ?? "iPhone"
+            Text("即将通过 USB 将新布局写入「\(devName)」主屏幕：\n1. 写入前会自动在「还原点」留存一份当前真机布局与小组件原始备份；\n2. 请确保 iPhone 屏幕处于解锁状态，写入后几秒内桌面会实时重排；\n3. 随时可在「还原点」点「写回 iPhone」一键恢复原貌。")
         }
     }
 
@@ -482,25 +502,45 @@ public struct HomeScreenWorkspaceView: View {
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(NestColors.celadon)
                             }
-                            Text(store.homeScreenJustSavedPulse ? "已保存" : "保存方案")
+                            Text(store.homeScreenJustSavedPulse ? "已保存" : "存为方案")
                                 .foregroundStyle(store.homeScreenJustSavedPulse ? NestColors.celadon : NestColors.textPrimary)
                         }
                     }
                     .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                     .fixedSize()
-                    .disabled(isSavingScheme)
+                    .disabled(isSavingScheme || store.isApplyingHomeScreen)
                     .popover(isPresented: $showSaveSchemePopover, arrowEdge: .top) {
                         saveSchemePopoverContent
                     }
                 }
 
-                Button("放弃并回真机") {
+                Button("放弃") {
                     openedFolderTarget = nil
                     selectedBundleIDs.removeAll()
                     store.exitHomeScreenPreview()
                 }
+                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                .fixedSize()
+                .disabled(store.isApplyingHomeScreen)
+
+                Button {
+                    if let target = displayedLayout {
+                        pendingApplyTitle = modeLabel
+                        pendingApplyLayout = target
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if store.isApplyingHomeScreen {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "iphone.and.arrow.forward").font(.system(size: 10.5))
+                        }
+                        Text(store.isApplyingHomeScreen ? "正在写入…" : "应用到 iPhone")
+                    }
+                }
                 .buttonStyle(NestPrimaryButtonStyle(compact: true))
                 .fixedSize()
+                .disabled(store.isApplyingHomeScreen)
             }
             .padding(.horizontal, 16)
             .frame(height: NestControlHeight.lg)
@@ -1134,12 +1174,24 @@ public struct HomeScreenWorkspaceView: View {
                                         .foregroundStyle(NestColors.textTertiary)
                                 }
                                 Spacer()
-                                Button(snap.id == "baseline-original" ? "回真机" : "载入") {
-                                    showSnapshotsPopover = false
-                                    openedFolderTarget = nil
-                                    Task { await store.rollbackHomeScreen(snapshotID: snap.id) }
+                                HStack(spacing: 6) {
+                                    Button(snap.id == "baseline-original" ? "看原貌" : "预览") {
+                                        showSnapshotsPopover = false
+                                        openedFolderTarget = nil
+                                        Task { await store.rollbackHomeScreen(snapshotID: snap.id) }
+                                    }
+                                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                                    .fixedSize()
+
+                                    Button("写回真机") {
+                                        showSnapshotsPopover = false
+                                        openedFolderTarget = nil
+                                        pendingApplyTitle = snap.label
+                                        pendingApplyLayout = snap.layout
+                                    }
+                                    .buttonStyle(NestPrimaryButtonStyle(compact: true))
+                                    .fixedSize()
                                 }
-                                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                             }
                             .padding(.vertical, 8)
                             if idx < min(store.homeScreenSnapshots.count, 8) - 1 {
@@ -1152,7 +1204,7 @@ public struct HomeScreenWorkspaceView: View {
             }
         }
         .padding(16)
-        .frame(width: 340)
+        .frame(width: 392)
     }
 
     // MARK: - Compact Save Scheme & Single-Click App Metadata Tooltip Popovers

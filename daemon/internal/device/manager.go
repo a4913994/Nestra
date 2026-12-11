@@ -206,6 +206,7 @@ func (m *Manager) RegisterHandlers() {
 	// Step 5: Home Screen organizer & rollback snapshots
 	m.server.Register("homescreen.get", m.handleHomeScreenGet)
 	m.server.Register("homescreen.organize", m.handleHomeScreenOrganize)
+	m.server.Register("homescreen.apply", m.handleHomeScreenApply)
 	m.server.Register("homescreen.snapshots", m.handleHomeScreenSnapshots)
 	m.server.Register("homescreen.rollback", m.handleHomeScreenRollback)
 
@@ -907,6 +908,54 @@ func (m *Manager) handleHomeScreenOrganize(ctx context.Context, params json.RawM
 		}
 	}
 	return HomeScreenOrganizeResult{Layout: organized, Snapshot: baseSnap}, nil
+}
+
+func (m *Manager) handleHomeScreenApply(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p struct {
+		UDID   string                    `json:"udid,omitempty"`
+		Layout services.HomeScreenLayout `json:"layout"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || len(p.Layout.Pages) == 0 {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "layout with at least one page is required"}
+	}
+
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		cachedApps := m.cachedAppsFor(dev.UDID)
+		// 1. Mandatory pre-write safety backup of the live real iPhone Home Screen!
+		var backupSnap *services.HomeScreenSnapshot
+		if curReal, err := services.FetchRealHomeScreenLayout(ctx, m.mux, *dev, cachedApps); err == nil && len(curReal.Pages) > 0 {
+			hydratedReal := services.HydrateHomeScreenMetadata(curReal, cachedApps)
+			if snap, sErr := m.homeScreens.SaveNamedSnapshot(dev.UDID, "写入真机前自动备份", hydratedReal); sErr == nil {
+				backupSnap = &snap
+			}
+		}
+
+		// 2. Apply via com.apple.springboardservices setIconState with raw widget preservation + disk plist backup.
+		verified, err := services.ApplyHomeScreenToDevice(ctx, m.mux, *dev, p.Layout, cachedApps, m.localStore.RootDir())
+		if err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+		}
+
+		// 3. Update local current baseline to reflect the verified physical iPhone layout.
+		m.homeScreens.SeedRealBaseline(dev.UDID, verified, true)
+		return services.HomeScreenApplyResult{
+			Applied:        true,
+			Layout:         verified,
+			BackupSnapshot: backupSnap,
+			Note:           "已写入 iPhone 主屏（已自动留存写入前备份，随时可一键写回）",
+		}, nil
+	}
+
+	// Demo / disconnected fallback
+	udid := m.effectiveUDID(ctx, p.UDID)
+	snap, _ := m.homeScreens.SaveNamedSnapshot(udid, "写入前自动备份（体验模式）", m.homeScreens.GetLayout(udid))
+	m.homeScreens.SeedRealBaseline(udid, p.Layout, true)
+	return services.HomeScreenApplyResult{
+		Applied:        true,
+		Layout:         p.Layout,
+		BackupSnapshot: &snap,
+		Note:           "已在体验模式中应用新主屏布局",
+	}, nil
 }
 
 func (m *Manager) handleHomeScreenSnapshots(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {

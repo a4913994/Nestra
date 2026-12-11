@@ -127,6 +127,64 @@ func TestSaveNamedSnapshotPreservesCustomLayout(t *testing.T) {
 	}
 }
 
+func TestBuildIconStatePlistPreservesRawWidgetsAndFolderChunks(t *testing.T) {
+	rawWidget := map[string]any{
+		"elementType":               "widget",
+		"widgetIdentifier":          "com.apple.weather.widget",
+		"extensionBundleIdentifier": "com.apple.weather.widget",
+		"gridSize":                  "medium",
+		"displayName":               "天气",
+	}
+	rawOriginal := []any{
+		[]any{
+			map[string]any{"bundleIdentifier": "com.apple.mobilephone", "displayName": "电话", "iconModDate": "2026-01-01"},
+		},
+		[]any{
+			rawWidget,
+			map[string]any{"bundleIdentifier": "com.app.1", "displayName": "App1"},
+		},
+	}
+
+	// Create a folder with 11 apps to verify 9-per-inner-page chunking!
+	children := make([]HomeScreenNode, 0, 11)
+	for i := 1; i <= 11; i++ {
+		children = append(children, HomeScreenNode{
+			Type: "app", BundleID: "com.app." + string(rune('a'+i)), DisplayName: "App",
+		})
+	}
+	target := HomeScreenLayout{
+		UDID: "TEST-PLIST",
+		Dock: []HomeScreenNode{{Type: "app", BundleID: "com.apple.mobilephone", DisplayName: "电话"}},
+		Pages: [][]HomeScreenNode{{
+			{Type: "widget", DisplayName: "天气"},
+			{Type: "folder", DisplayName: "大文件夹", Children: children},
+		}},
+	}
+
+	built := BuildIconStatePlist(target, rawOriginal)
+	if len(built) != 2 {
+		t.Fatalf("expected 2 entries [dock, page1], got %d", len(built))
+	}
+	// Verify raw app dict field iconModDate preserved on dock
+	dockArr := built[0].([]any)
+	dockApp := dockArr[0].(map[string]any)
+	if dockApp["iconModDate"] != "2026-01-01" {
+		t.Fatalf("expected raw app field iconModDate preserved, got %+v", dockApp)
+	}
+	// Verify raw widget fields preserved verbatim on page 1
+	p1 := built[1].([]any)
+	wDict := p1[0].(map[string]any)
+	if wDict["widgetIdentifier"] != "com.apple.weather.widget" || wDict["gridSize"] != "medium" {
+		t.Fatalf("raw widget fields lost: %+v", wDict)
+	}
+	// Verify 11-app folder split cleanly into 2 inner pages (9 + 2)
+	fDict := p1[1].(map[string]any)
+	iconLists := fDict["iconLists"].([]any)
+	if len(iconLists) != 2 || len(iconLists[0].([]any)) != 9 || len(iconLists[1].([]any)) != 2 {
+		t.Fatalf("expected folder chunked as 9+2, got %d pages", len(iconLists))
+	}
+}
+
 func TestExternalBackupConfigAndIncrementalRecord(t *testing.T) {
 	tmp := t.TempDir()
 	st := store.NewLocalStore(filepath.Join(tmp, "state"))
