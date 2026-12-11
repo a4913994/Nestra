@@ -109,6 +109,36 @@ public struct MacPhotoDeleteOutcome: Sendable, Equatable {
     }
 }
 
+/// Lightweight native PHPhotoLibraryChangeObserver (0% idle CPU) that fires whenever the user
+/// deletes or empties "Recently Deleted" in macOS Photos or syncs deletions from iPhone over iCloud.
+public final class MacPhotoLibraryObserver: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sendable {
+    private let onChange: @Sendable () -> Void
+    private var isRegistered = false
+
+    public init(onChange: @escaping @Sendable () -> Void) {
+        self.onChange = onChange
+        super.init()
+    }
+
+    public func startIfAuthorized() {
+        guard !isRegistered else { return }
+        let state = MacPhotoLibraryBridge.authorizationState()
+        guard state == .authorized || state == .limited else { return }
+        PHPhotoLibrary.shared().register(self)
+        isRegistered = true
+    }
+
+    public func stop() {
+        guard isRegistered else { return }
+        PHPhotoLibrary.shared().unregisterChangeObserver(self)
+        isRegistered = false
+    }
+
+    public func photoLibraryDidChange(_ changeInstance: PHChange) {
+        onChange()
+    }
+}
+
 /// Scheme 1 Engine: Uses Apple's official macOS PhotoKit (PHPhotoLibrary) to safely move
 /// Mac-verified archived photos into iCloud's 30-day "Recently Deleted" album so iCloud-enabled iPhones sync deletions automatically.
 public enum MacPhotoLibraryBridge {

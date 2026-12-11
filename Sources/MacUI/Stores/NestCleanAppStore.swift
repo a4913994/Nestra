@@ -206,6 +206,8 @@ public final class NestCleanAppStore {
     private let analyzer = VisionMediaAnalyzer()
     private let keychainStore = KeychainBackupStore()
     private let imageCaptureBridge = ImageCaptureBridge()
+    private var photoLibraryObserver: MacPhotoLibraryObserver?
+    private var lastMediaRefreshAt: Date = .distantPast
     private var notificationTask: Task<Void, Never>?
     private var trustPollTask: Task<Void, Never>?
     private var visionTriageTask: Task<Void, Never>?
@@ -344,11 +346,29 @@ public final class NestCleanAppStore {
         let state = await MacPhotoLibraryBridge.requestAuthorization()
         if state == .authorized || state == .limited {
             photoDeletionPreflight = .iCloudMacPhotoKitReady
+            startPhotoLibraryLiveObserverIfAuthorized()
             showToast(.success, "已授权本机照片库：后续归档核对后将自动移入 iCloud 30 天「最近删除」")
         } else {
             photoDeletionPreflight = .iCloudNeedsSetup(macAuth: state)
             showToast(.warning, "未获得本机「照片」权限，可前往系统设置开启或直接使用方案 2「手机快捷指令」")
         }
+    }
+
+    private func startPhotoLibraryLiveObserverIfAuthorized() {
+        if photoLibraryObserver == nil {
+            photoLibraryObserver = MacPhotoLibraryObserver { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.handshakePhase == .ready, !(self.overview?.device.isDemo ?? true) else { return }
+                    // Debounce rapid iCloud batch updates (minimum 4s between forced /DCIM refreshes).
+                    guard Date().timeIntervalSince(self.lastMediaRefreshAt) >= 4.0 else { return }
+                    await self.refreshDeviceMediaIndex(forceRefresh: true)
+                    if let udid = self.overview?.device.udid, let freshOv = try? await self.client.deviceOverview(udid: udid) {
+                        self.overview = freshOv
+                    }
+                }
+            }
+        }
+        photoLibraryObserver?.startIfAuthorized()
     }
 
     @discardableResult
@@ -1021,7 +1041,9 @@ public final class NestCleanAppStore {
             }
         }
 
-        // 3. App activation recovery: when user plugs in iPhone and switches back to NestClean.
+        // 3. App activation recovery:
+        //    - If waiting for cable, re-check connection immediately.
+        //    - If connected to a real iPhone and returning from Photos.app / Finder, auto force-refresh /DCIM & storage so freed counts update immediately!
         let activeObs = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification,
             object: nil,
@@ -1031,10 +1053,19 @@ public final class NestCleanAppStore {
                 guard let self else { return }
                 if self.handshakePhase != .ready || self.isSandboxPreview {
                     await self.evaluateConnectionState()
+                } else if !(self.overview?.device.isDemo ?? true) {
+                    let elapsed = Date().timeIntervalSince(self.lastMediaRefreshAt)
+                    if self.recentlyDeletedPendingEmptyCount > 0 || elapsed >= 8.0 {
+                        await self.refreshDeviceMediaIndex(forceRefresh: true)
+                        if let udid = self.overview?.device.udid, let freshOv = try? await self.client.deviceOverview(udid: udid) {
+                            self.overview = freshOv
+                        }
+                    }
                 }
             }
         }
         lifecycleObservers = [wakeObs, activeObs]
+        startPhotoLibraryLiveObserverIfAuthorized()
     }
 
     public func evaluateConnectionState() async {
@@ -1167,6 +1198,7 @@ public final class NestCleanAppStore {
         isIndexingDeviceMedia = true
         defer { isIndexingDeviceMedia = false }
         if let idx = try? await client.indexDeviceMedia(udid: udid, forceRefresh: forceRefresh) {
+            self.lastMediaRefreshAt = Date()
             self.deviceMediaIndex = idx
             // Auto-clean trashed ledger once iOS physically removes emptied "Recently Deleted" files from /DCIM!
             let livePaths = Set(idx.items.map(\.path))
