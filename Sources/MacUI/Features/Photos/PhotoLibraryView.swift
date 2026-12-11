@@ -224,12 +224,6 @@ public struct PhotoLibraryView: View {
             VStack(spacing: 0) {
                 cleanTwoRowTopBar
 
-                if needsExpandedPreflightBanner {
-                    expandedPreflightBanner
-                        .padding(.horizontal, 40)
-                        .padding(.bottom, 10)
-                }
-
                 NestHairlineDivider()
 
                 ZStack {
@@ -457,22 +451,28 @@ public struct PhotoLibraryView: View {
                                 .help("点击打开 Mac「照片」彻底清空 30 天最近删除以立即释放空间")
                             }
 
-                            if !needsExpandedPreflightBanner, let pillText = compactReadyChannelLabel {
+                            if let pill = compactChannelPill {
                                 Button {
-                                    store.showPhotoDeleteHandoffModal = true
+                                    if pill.needsSetup && MacPhotoLibraryBridge.authorizationState() == .notDetermined {
+                                        Task { await store.requestMacPhotoLibraryAccessForDeletion() }
+                                    } else {
+                                        store.showPhotoDeleteHandoffModal = true
+                                    }
                                 } label: {
                                     HStack(spacing: 5) {
-                                        Circle().fill(NestColors.celadon).frame(width: 6, height: 6)
-                                        Text(pillText)
+                                        Circle()
+                                            .fill(pill.dotColor)
+                                            .frame(width: 6, height: 6)
+                                        Text(pill.label)
                                             .font(NestFont.caption)
-                                            .foregroundStyle(NestColors.textSecondary)
+                                            .foregroundStyle(pill.needsSetup ? NestColors.textPrimary : NestColors.textSecondary)
                                     }
                                     .padding(.horizontal, 10)
                                     .frame(height: NestControlHeight.sm)
                                     .nestLiquidGlassCapsule(interactive: true)
                                 }
                                 .buttonStyle(.plain)
-                                .help("管理照片删除通道")
+                                .help(pill.tooltip)
                             }
 
                             if surfaceMode == .timeline {
@@ -769,10 +769,8 @@ public struct PhotoLibraryView: View {
                                     }
                                     .id(sec.yearMonth)
                                 }
-                                if gallery.filteredItems.count <= 6 {
-                                    sparseLibraryFooter
-                                        .padding(.horizontal, 40)
-                                }
+                                galleryQuietFooter
+                                    .padding(.horizontal, 40)
                             }
                             .padding(.top, 8)
                             .padding(.bottom, 88)
@@ -804,9 +802,7 @@ public struct PhotoLibraryView: View {
                                 }
                             }
 
-                            if gallery.filteredItems.count <= 6 {
-                                sparseLibraryFooter
-                            }
+                            galleryQuietFooter
                         }
                         .padding(.horizontal, 40)
                         .padding(.top, 8)
@@ -943,38 +939,28 @@ public struct PhotoLibraryView: View {
         .background(headerBg)
     }
 
-    private var sparseLibraryFooter: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "checkmark.seal")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(NestColors.celadon)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("当前图库十分清爽（仅 \(gallery.filteredItems.count) 项 · \(ByteFormat.gbString(gallery.activeTotalBytes))）")
-                    .font(NestFont.bodyMedium)
-                    .monospacedDigit()
-                    .foregroundStyle(NestColors.textPrimary)
-                Text("已归档到本机的原图均安全存放在「\(store.archiveDirectory.lastPathComponent)」中，随时可在访达查看。")
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textTertiary)
-            }
+    /// Whisper-quiet Apple Photos-style centered footer (zero box, zero border, zero visual intrusion).
+    private var galleryQuietFooter: some View {
+        HStack(spacing: 6) {
             Spacer()
-            Button("打开归档目录 ›") {
+            Text("共 \(gallery.filteredItems.count) 项 · \(ByteFormat.gbString(gallery.filteredItems.reduce(0) { $0 + $1.byteSize }))")
+                .font(NestFont.caption)
+                .monospacedDigit()
+                .foregroundStyle(NestColors.textTertiary)
+            Text("·")
+                .font(NestFont.caption)
+                .foregroundStyle(NestColors.textTertiary.opacity(0.6))
+            Button("查看本机归档目录") {
                 NSWorkspace.shared.open(store.archiveDirectory)
             }
             .buttonStyle(.plain)
-            .font(NestFont.captionMedium)
-            .foregroundStyle(NestColors.persimmon)
+            .font(NestFont.caption)
+            .underline()
+            .foregroundStyle(NestColors.textSecondary)
+            Spacer()
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(NestColors.bentoTileFill(for: scheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.5)
-        )
+        .padding(.top, 24)
+        .padding(.bottom, 12)
     }
 
     private func handleTileSelectionTap(path: String, orderedPaths: [String]) {
@@ -1124,52 +1110,21 @@ public struct PhotoLibraryView: View {
         }
     }
 
-    // MARK: - Compact Preflight & Helpers
+    // MARK: - Unified Compact 28pt Liquid Glass Channel Pill (Zero Full-Width Banner Clutter!)
 
-    private var needsExpandedPreflightBanner: Bool {
+    private var compactChannelPill: (label: String, dotColor: Color, needsSetup: Bool, tooltip: String)? {
         switch store.photoDeletionPreflight {
-        case .iCloudNeedsSetup, .deviceLocked: return true
-        case .unavailable: return store.overview?.device.isDemo == false
-        default: return false
-        }
-    }
-
-    private var compactReadyChannelLabel: String? {
-        switch store.photoDeletionPreflight {
-        case .usbDirectReady: return "USB 直删就绪"
-        case .iCloudMacPhotoKitReady: return "iCloud 同步删就绪"
-        case .checking: return "检测通道…"
-        default: return nil
-        }
-    }
-
-    @ViewBuilder
-    private var expandedPreflightBanner: some View {
-        switch store.photoDeletionPreflight {
-        case .iCloudNeedsSetup, .deviceLocked, .unavailable:
-            HStack(spacing: 10) {
-                Circle().fill(NestColors.amber).frame(width: 7, height: 7)
-                Text(store.photoDeletionPreflight == .deviceLocked
-                     ? "提前提示：iPhone 处于锁屏状态，请解锁或授权本机照片库以启用同步删除与极速缩略图："
-                     : "提前提示：手机开启了「iCloud 照片」，建议先授权本机照片库（解锁真实多年时间轴 + 极速缩略图 + 直接删入最近删除）：")
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textPrimary)
-                    .lineLimit(1)
-                Spacer()
-                Button("授权本机照片库（推荐）") {
-                    Task { await store.requestMacPhotoLibraryAccessForDeletion() }
-                }
-                .buttonStyle(NestPrimaryButtonStyle(compact: true))
-                Button("手机快捷指令") {
-                    store.showPhotoDeleteHandoffModal = true
-                }
-                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(NestColors.amber.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        default:
-            EmptyView()
+        case .usbDirectReady:
+            return ("USB 直删就绪", NestColors.celadon, false, "支持归档核对后通过 USB 直接删除手机原件")
+        case .iCloudMacPhotoKitReady:
+            return ("iCloud 同步删", NestColors.celadon, false, "已授权本机照片库，删除将自动同步移入 30 天「最近删除」")
+        case .iCloudNeedsSetup, .unavailable:
+            guard store.overview?.device.isDemo == false else { return nil }
+            return ("授权照片库", NestColors.amber, true, "手机开启了 iCloud 照片；点击一键授权本机照片库，解锁同步删除、真实多年时间轴与极速缩略图")
+        case .deviceLocked:
+            return ("解锁以检测", NestColors.amber, true, "iPhone 处于锁屏状态，请解锁屏幕或点击授权本机照片库")
+        case .checking:
+            return nil
         }
     }
 
