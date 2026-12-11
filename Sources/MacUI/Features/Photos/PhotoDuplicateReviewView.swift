@@ -6,6 +6,8 @@ import SwiftUI
 /// Shares the exact same `store.stagedMediaPaths`, Bottom Floating Action Bar, and HD Lightbox as Timeline & Time Machine.
 public struct PhotoDuplicateReviewView: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var dupCatNS
     let store: NestCleanAppStore
     let onOpenLightbox: (String) -> Void
 
@@ -103,7 +105,9 @@ public struct PhotoDuplicateReviewView: View {
                     let active = category == cat
                     let count = cat == .similar ? groups.count : clutterItems.count
                     Button {
-                        category = cat
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84)) {
+                            category = cat
+                        }
                     } label: {
                         HStack(spacing: 4) {
                             Text(cat.rawValue)
@@ -114,12 +118,20 @@ public struct PhotoDuplicateReviewView: View {
                         }
                         .foregroundStyle(active ? NestColors.textPrimary : NestColors.textSecondary)
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 4.5)
-                        .background(active ? NestColors.selectionFill(for: scheme) : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .frame(height: NestControlHeight.sm)
+                        .background {
+                            if active {
+                                Capsule(style: .continuous)
+                                    .fill(NestColors.selectionFill(for: scheme))
+                                    .matchedGeometryEffect(id: "dupCatThumb", in: dupCatNS)
+                            }
+                        }
+                        .contentShape(Capsule(style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
             }
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84), value: category)
 
             if store.isRunningDeviceVisionTriage {
                 HStack(spacing: 7) {

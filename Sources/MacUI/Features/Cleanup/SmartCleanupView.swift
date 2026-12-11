@@ -8,6 +8,8 @@ import SwiftUI
 /// - Mac side: Mole-inspired 6-layer path validation + Dry-Run preview + /usr/bin/trash reversible cleanup (old iOS backups, .ipsw, Xcode symbols, safe caches).
 public struct SmartCleanupView: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var cleanupScopeNS
     let store: NestCleanAppStore
     @State private var activeScope: CleanupScopeTab = .all
     @State private var showConfirmExecute = false
@@ -118,24 +120,35 @@ public struct SmartCleanupView: View {
 
             Spacer()
 
-            HStack(spacing: 4) {
+            HStack(spacing: 2) {
                 ForEach(CleanupScopeTab.allCases) { tab in
                     let active = activeScope == tab
                     Button {
-                        activeScope = tab
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82)) {
+                            activeScope = tab
+                        }
                     } label: {
                         Text(tab.rawValue)
                             .font(active ? NestFont.captionMedium : NestFont.caption)
                             .foregroundStyle(active ? NestColors.textPrimary : NestColors.textSecondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(active ? NestColors.elevatedSurface(for: scheme) : .clear, in: Capsule())
+                            .padding(.horizontal, 11)
+                            .frame(height: NestControlHeight.sm - 4)
+                            .background {
+                                if active {
+                                    Capsule(style: .continuous)
+                                        .fill(NestColors.elevatedSurface(for: scheme))
+                                        .matchedGeometryEffect(id: "cleanupScopeThumb", in: cleanupScopeNS)
+                                }
+                            }
+                            .contentShape(Capsule(style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(3)
-            .background(NestColors.bentoTileFill(for: scheme), in: Capsule())
+            .padding(2)
+            .frame(height: NestControlHeight.sm)
+            .nestLiquidGlassCapsule()
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: activeScope)
 
             Button {
                 Task { await store.scanDualCleanup() }

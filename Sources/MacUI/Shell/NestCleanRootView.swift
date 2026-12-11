@@ -20,6 +20,8 @@ public extension FocusedValues {
 /// - Native ‹ / › (⌘[ / ⌘]) navigation history, Safari-style task progress Popover, and centered Hardware Diagnostics modal sheet
 public struct NestCleanRootView: View {
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var topTabNamespace
     @State private var store: NestCleanAppStore
     @State private var hoveredTab: WorkspaceTab?
 
@@ -75,8 +77,13 @@ public struct NestCleanRootView: View {
                     VStack(spacing: 0) {
                         topNavigationBar
                         NestHairlineDivider()
-                        activeRouteView
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        ZStack {
+                            activeRouteView
+                                .id(store.router.current)
+                                .transition(.opacity)
+                        }
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.router.current)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
 
                     // Cross-page floating Staging Tray (hidden on Photos tab where Photos has its own dedicated Bottom Action Bar!)
@@ -275,33 +282,59 @@ public struct NestCleanRootView: View {
                 }
                 .padding(.trailing, 18)
 
-                // Original 4-view precision navigation with signature 4.5pt Signal Persimmon active dot
-                HStack(spacing: 24) {
+                // Fluid Spring-Gliding Workspace Tabs (matchedGeometryEffect pill + Signal Persimmon dot)
+                HStack(spacing: 4) {
                     ForEach(WorkspaceTab.allCases) { tab in
                         let isSelected = activeTab == tab
+                        let isHovered = hoveredTab == tab
                         Button {
-                            store.router.switchTab(tab)
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
+                                store.router.switchTab(tab)
+                            }
                         } label: {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 5.5) {
                                 Text(tab.title)
-                                    .font(isSelected ? NestFont.rowTitle : NestFont.body)
+                                    .font(isSelected ? NestFont.bodyMedium : NestFont.body)
                                     .foregroundStyle(
                                         isSelected
                                             ? NestColors.textPrimary
-                                            : (hoveredTab == tab ? NestColors.textPrimary.opacity(0.82) : NestColors.textSecondary)
+                                            : (isHovered ? NestColors.textPrimary.opacity(0.84) : NestColors.textSecondary)
                                     )
-                                Circle()
-                                    .fill(isSelected ? NestColors.persimmon : Color.clear)
-                                    .frame(width: 4.5, height: 4.5)
+                                if isSelected {
+                                    Circle()
+                                        .fill(NestColors.persimmon)
+                                        .frame(width: 4.5, height: 4.5)
+                                        .matchedGeometryEffect(id: "topTabDot", in: topTabNamespace)
+                                }
                             }
-                            .frame(height: 48)
-                            .contentShape(Rectangle())
+                            .padding(.horizontal, 12)
+                            .frame(height: NestControlHeight.sm)
+                            .background {
+                                if isSelected {
+                                    Capsule(style: .continuous)
+                                        .fill(NestColors.elevatedSurface(for: resolvedScheme))
+                                        .overlay(
+                                            Capsule(style: .continuous)
+                                                .strokeBorder(NestColors.hairline(for: resolvedScheme), lineWidth: 0.5)
+                                        )
+                                        .matchedGeometryEffect(id: "topTabPill", in: topTabNamespace)
+                                } else if isHovered {
+                                    Capsule(style: .continuous)
+                                        .fill(NestColors.hoverFill(for: resolvedScheme))
+                                }
+                            }
+                            .contentShape(Capsule(style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        .onHover { h in hoveredTab = h ? tab : (hoveredTab == tab ? nil : hoveredTab) }
+                        .onHover { h in
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                                hoveredTab = h ? tab : (hoveredTab == tab ? nil : hoveredTab)
+                            }
+                        }
                         .keyboardShortcut(KeyEquivalent(tab.shortcutDigit), modifiers: .command)
                     }
                 }
+                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: activeTab)
 
                 Spacer(minLength: 16)
 

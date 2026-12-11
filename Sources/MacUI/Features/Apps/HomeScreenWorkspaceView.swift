@@ -8,6 +8,8 @@ import SwiftUI
 /// - Non-destructive multi-strategy organizer: 原始多页 · 按分类收纳 · 大户靠前 · 平铺展开 + Rollback Timeline
 public struct HomeScreenWorkspaceView: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var hsStrategyNS
     let store: NestCleanAppStore
     @State private var isRefreshing = false
 
@@ -98,25 +100,37 @@ public struct HomeScreenWorkspaceView: View {
 
             Spacer()
 
-            // Strategy segmented bar
-            HStack(spacing: 3) {
+            // Strategy segmented bar with spring sliding thumb
+            HStack(spacing: 2) {
                 ForEach(strategies) { st in
                     let active = store.activeHomeScreenMode == st.id
                     Button {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
+                            store.activeHomeScreenMode = st.id
+                        }
                         Task { await store.organizeHomeScreen(mode: st.id) }
                     } label: {
                         Text(st.label)
                             .font(active ? NestFont.captionMedium : NestFont.caption)
                             .foregroundStyle(active ? NestColors.textPrimary : NestColors.textSecondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(active ? NestColors.elevatedSurface(for: scheme) : .clear, in: Capsule())
+                            .padding(.horizontal, 11)
+                            .frame(height: NestControlHeight.sm - 4)
+                            .background {
+                                if active {
+                                    Capsule(style: .continuous)
+                                        .fill(NestColors.elevatedSurface(for: scheme))
+                                        .matchedGeometryEffect(id: "hsStrategyThumb", in: hsStrategyNS)
+                                }
+                            }
+                            .contentShape(Capsule(style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(3)
-            .background(NestColors.bentoTileFill(for: scheme), in: Capsule())
+            .padding(2)
+            .frame(height: NestControlHeight.sm)
+            .nestLiquidGlassCapsule()
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: store.activeHomeScreenMode)
 
             if store.activeHomeScreenMode != "original" {
                 Button("恢复原始布局") {

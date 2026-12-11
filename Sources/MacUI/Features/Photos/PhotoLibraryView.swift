@@ -15,6 +15,7 @@ import SwiftUI
 public struct PhotoLibraryView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var photoTabNS
     let store: NestCleanAppStore
     let initialFilter: PhotoRouteFilter
 
@@ -231,39 +232,50 @@ public struct PhotoLibraryView: View {
 
                 NestHairlineDivider()
 
-                if store.isIndexingDeviceMedia && store.deviceMediaIndex == nil {
-                    VStack(spacing: 10) {
-                        ProgressView()
-                        Text("正在读取 iPhone 相机胶卷…")
-                            .font(NestFont.body)
-                            .foregroundStyle(NestColors.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if surfaceMode == .timeMachine {
-                    PhotoTimeMachineView(
-                        store: store,
-                        items: store.activeDeviceMediaItems,
-                        onJumpToYearMonth: { ym in
-                            subFilter = .all
-                            sortOrder = .newest
-                            surfaceMode = .timeline
-                            pendingScrollTargetMonth = ym
-                        },
-                        onOpenLightbox: { item in
-                            store.lightboxMediaPath = item.path
+                ZStack {
+                    if store.isIndexingDeviceMedia && store.deviceMediaIndex == nil {
+                        VStack(spacing: 10) {
+                            ProgressView()
+                            Text("正在读取 iPhone 相机胶卷…")
+                                .font(NestFont.body)
+                                .foregroundStyle(NestColors.textSecondary)
                         }
-                    )
-                } else if surfaceMode == .duplicates {
-                    PhotoDuplicateReviewView(store: store) { remotePath in
-                        store.lightboxMediaPath = remotePath
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if surfaceMode == .timeMachine {
+                        PhotoTimeMachineView(
+                            store: store,
+                            items: store.activeDeviceMediaItems,
+                            onJumpToYearMonth: { ym in
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
+                                    subFilter = .all
+                                    sortOrder = .newest
+                                    surfaceMode = .timeline
+                                }
+                                pendingScrollTargetMonth = ym
+                            },
+                            onOpenLightbox: { item in
+                                store.lightboxMediaPath = item.path
+                            }
+                        )
+                        .transition(.opacity)
+                    } else if surfaceMode == .duplicates {
+                        PhotoDuplicateReviewView(store: store) { remotePath in
+                            store.lightboxMediaPath = remotePath
+                        }
+                        .transition(.opacity)
+                    } else if gallery.filteredItems.isEmpty {
+                        emptyFilterState
+                            .transition(.opacity)
+                    } else if subFilter == .videos {
+                        cinemaVideoGalleryView
+                            .transition(.opacity)
+                    } else {
+                        editorialTimelineGallery
+                            .transition(.opacity)
                     }
-                } else if gallery.filteredItems.isEmpty {
-                    emptyFilterState
-                } else if subFilter == .videos {
-                    cinemaVideoGalleryView
-                } else {
-                    editorialTimelineGallery
                 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: surfaceMode)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: subFilter)
             }
 
             if !selectedPaths.isEmpty {
@@ -367,13 +379,15 @@ public struct PhotoLibraryView: View {
     private var cleanTwoRowTopBar: some View {
         VStack(spacing: 10) {
             ZStack {
-                // Centered Native Liquid Glass 3-Mode Surface Island (Apple Photos balance!)
+                // Centered Native Liquid Glass 3-Mode Surface Island with fluid spring sliding thumb
                 HStack(spacing: 2) {
                     ForEach(GallerySurfaceMode.allCases) { m in
                         let active = surfaceMode == m
                         let dupCount = store.scanSummary?.similarityGroups.count ?? 0
                         Button {
-                            surfaceMode = m
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
+                                surfaceMode = m
+                            }
                         } label: {
                             HStack(spacing: 4) {
                                 Text(m.rawValue)
@@ -387,7 +401,14 @@ public struct PhotoLibraryView: View {
                             .foregroundStyle(active ? NestColors.textPrimary : NestColors.textSecondary)
                             .padding(.horizontal, 12)
                             .frame(height: NestControlHeight.sm - 4)
-                            .background(active ? NestColors.elevatedSurface(for: scheme) : .clear, in: Capsule(style: .continuous))
+                            .background {
+                                if active {
+                                    Capsule(style: .continuous)
+                                        .fill(NestColors.elevatedSurface(for: scheme))
+                                        .matchedGeometryEffect(id: "photoSurfaceThumb", in: photoTabNS)
+                                }
+                            }
+                            .contentShape(Capsule(style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
@@ -395,6 +416,7 @@ public struct PhotoLibraryView: View {
                 .padding(2)
                 .frame(height: NestControlHeight.sm)
                 .nestLiquidGlassCapsule()
+                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: surfaceMode)
 
                 HStack(spacing: 10) {
                     // Left: Title + Calm Single-Line Telemetry
@@ -516,7 +538,9 @@ public struct PhotoLibraryView: View {
                         let cnt = gallery.counts[f] ?? 0
                         let active = subFilter == f
                         Button {
-                            subFilter = f
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.84)) {
+                                subFilter = f
+                            }
                         } label: {
                             HStack(spacing: 4) {
                                 if f == .favorites {
@@ -535,10 +559,14 @@ public struct PhotoLibraryView: View {
                             .foregroundStyle(active ? NestColors.textPrimary : NestColors.textTertiary)
                             .padding(.horizontal, 10)
                             .frame(height: NestControlHeight.sm)
-                            .background(
-                                active ? NestColors.selectionFill(for: scheme) : Color.clear,
-                                in: Capsule(style: .continuous)
-                            )
+                            .background {
+                                if active {
+                                    Capsule(style: .continuous)
+                                        .fill(NestColors.selectionFill(for: scheme))
+                                        .matchedGeometryEffect(id: "photoFilterThumb", in: photoTabNS)
+                                }
+                            }
+                            .contentShape(Capsule(style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
