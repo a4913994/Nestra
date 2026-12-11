@@ -163,5 +163,9 @@ struct NestCleanApp: App {
             }
         }
         .menuBarExtraStyle(.window)
+
+        Settings {
+            NestCleanSettingsView(store: store)
+        }
     }
 }

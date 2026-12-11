@@ -1,13 +1,15 @@
+import AppKit
 import DesignTokens
+import DeviceModels
+import NativeBridges
 import SwiftUI
 
-/// Standard macOS Preferences window wired to `⌘,` via the `Settings` scene (per axiom-macos/skills/settings.md).
+/// Native macOS Preferences window wired to `⌘,` & MenuBarExtra via the `Settings` scene.
 public struct NestCleanSettingsView: View {
     let store: NestCleanAppStore
 
     @AppStorage("nestclean.autoArchiveOnPlugIn") private var autoArchiveOnPlugIn = false
     @AppStorage("nestclean.verifySHA256BeforeDelete") private var verifySHA256BeforeDelete = true
-    @AppStorage("nestclean.bleAutoLockEnabled") private var bleAutoLockEnabled = false
     @AppStorage("nestclean.visionMaxConcurrency") private var visionMaxConcurrency = 4
 
     public init(store: NestCleanAppStore) {
@@ -17,12 +19,32 @@ public struct NestCleanSettingsView: View {
     public var body: some View {
         TabView {
             Form {
+                Section("界面外观") {
+                    Picker("外观模式", selection: Binding(
+                        get: { store.appearanceMode },
+                        set: { store.appearanceMode = $0 }
+                    )) {
+                        ForEach(AppAppearanceMode.allCases, id: \.self) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
                 Section("相册与归档安全") {
                     Toggle("删除前强制校验原图大小与 SHA-256（推荐）", isOn: $verifySHA256BeforeDelete)
-                    Toggle("插线连接 iPhone 后自动运行增量归档", isOn: $autoArchiveOnPlugIn)
-                    LabeledContent("默认归档路径", value: store.archiveDirectory.path)
-                        .font(.caption.monospaced())
+                    Toggle("插线连接 iPhone 后提醒运行资料归档", isOn: $autoArchiveOnPlugIn)
+                    HStack {
+                        LabeledContent("默认归档目录", value: store.archiveDirectory.path)
+                            .font(.caption.monospaced())
+                        Button("更改…") { pickArchiveDirectory() }
+                        Button("访达") {
+                            try? FileManager.default.createDirectory(at: store.archiveDirectory, withIntermediateDirectories: true)
+                            NSWorkspace.shared.open(store.archiveDirectory)
+                        }
+                    }
                 }
+
                 Section("端侧 AI 性能") {
                     Stepper("Apple Vision 并发数：\(visionMaxConcurrency)", value: $visionMaxConcurrency, in: 1...8)
                 }
@@ -33,28 +55,19 @@ public struct NestCleanSettingsView: View {
             }
 
             Form {
-                Section("iPhone 伴侣端联动") {
-                    Toggle("携带 iPhone 离开时自动锁屏（CoreBluetooth）", isOn: $bleAutoLockEnabled)
-                    Text("安全说明：NestClean 仅调用系统锁屏指令，绝不记录或回放你的 macOS 登录密码。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .formStyle(.grouped)
-            .tabItem {
-                Label("跨端联动", systemImage: "iphone.and.arrow.forward")
-            }
-
-            Form {
                 Section("远程云端知识库与授权服务 (nestclean-server)") {
                     TextField("服务端地址", text: Binding(
                         get: { store.cloudServerURL },
                         set: { store.cloudServerURL = $0 }
-                    ), prompt: Text("https://api.yourdomain.com"))
+                    ), prompt: Text("http://127.0.0.1:8787 或 https://api.yourdomain.com"))
                     LabeledContent("Pro 授权状态", value: store.isProLicenseActive ? "已激活（Ed25519 离线验签）" : "未激活")
                     HStack {
-                        Button("管理远程服务与激活码…") {
+                        Button("打开远程服务与激活码面板…") {
                             store.showLicenseModal = true
+                            for win in NSApp.windows where win.canBecomeMain {
+                                win.makeKeyAndOrderFront(nil)
+                            }
+                            NSApp.activate(ignoringOtherApps: true)
                         }
                         Button("立即同步云端应用攻略") {
                             Task { await store.enrichAppsFromCloudServer(force: true) }
@@ -81,17 +94,40 @@ public struct NestCleanSettingsView: View {
                         LabeledContent("Unix Socket", value: ping.socketPath)
                             .font(.caption.monospaced())
                     }
-                    Button("重新探测并刷新状态") {
-                        Task { await store.evaluateConnectionState() }
+                    HStack {
+                        Button("重新探测并刷新状态") {
+                            Task { await store.evaluateConnectionState() }
+                        }
+                        Button("在访达中打开运行日志") {
+                            let logURL = FileManager.default.homeDirectoryForCurrentUser
+                                .appendingPathComponent("Library/Logs/NestClean/nestclean.jsonl")
+                            if FileManager.default.fileExists(atPath: logURL.path) {
+                                NSWorkspace.shared.activateFileViewerSelecting([logURL])
+                            } else {
+                                NSWorkspace.shared.open(logURL.deletingLastPathComponent())
+                            }
+                        }
                     }
                 }
             }
             .formStyle(.grouped)
             .tabItem {
-                Label("诊断", systemImage: "stethoscope")
+                Label("诊断与日志", systemImage: "stethoscope")
             }
         }
         .scenePadding()
-        .frame(width: 520, height: 300)
+        .frame(width: 540, height: 340)
+    }
+
+    private func pickArchiveDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "设为归档目录"
+        if panel.runModal() == .OK, let url = panel.url {
+            store.archiveDirectory = url
+            store.showToast(.success, "原图归档目录已更新为「\(url.lastPathComponent)」")
+        }
     }
 }
