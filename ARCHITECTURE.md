@@ -1,44 +1,45 @@
 # NestClean Architecture & Directory Blueprint
 
-NestClean adopts a **C/S local architecture modeled after Rex**:
-- **Native macOS Client (`NestClean.app`)**: Swift 6 + AppKit shell + localized SwiftUI `Charts` + Apple native frameworks (`IOKit`, `ImageCaptureCore`, `Vision`, `CoreML`, `CoreBluetooth`, `Network`).
-- **Background Helper & CLI (`nestclean-daemon`)**: Pure Go (`CGO_ENABLED=0`) static binary embedded at `Contents/Helpers/nestclean-daemon`, communicating over a Unix Domain Socket (`NDJSON JSON-RPC 2.0` + streaming notifications + cancellable `JobManager`).
+NestClean uses a **100% local-first C/S architecture**:
+- **Native macOS Client (`NestClean.app`)**: Swift 6 + SwiftUI + AppKit bridges + native macOS 26+ Liquid Glass (`.glassEffect` / `GlassEffectContainer`) + Apple frameworks (`IOKit`, `PhotoKit`, `ImageCaptureCore`, `Vision`, `AVFoundation`, `CoreBluetooth`, `Security`).
+- **Embedded Helper Daemon & CLI (`nestclean-daemon` / `nestclean`)**: Pure Go (`CGO_ENABLED=0`) static binary embedded at `Contents/Helpers/nestclean-daemon`, communicating over a local Unix Domain Socket (`NDJSON JSON-RPC 2.0` + streaming `event.*` notifications + cancellable `JobManager`).
 
 ## Dependency Direction (Strictly Inward)
 
 ```text
-NestCleanApp (AppDelegate, NSStatusItem, Sparkle hooks)
+NestCleanApp (SwiftUI App, Main Window, MenuBarExtra, Native Settings Scene, ⌘K Commands)
     │
-AppKitUI (Features/*, Components/*, MainWindowController)
-    ├── DesignTokens (adaptive colors, typography, spacing)
-    ├── NativeBridges (IOKit USB, ImageCaptureCore, Keychain, BLE, CGEvent)
-    ├── MediaEngine (Vision FeaturePrint, FaceQuality, Blur, CoreML Clutter, EXIF Geo)
-    └── IPCClient (UnixSocketConnection, DaemonProcessManager, typed RPC client)
+MacUI (Features/*, Components/*, Shell/*, Stores/NestCleanAppStore)
+    ├── DesignTokens   (Adaptive colors, LiquidGlassModifiers, SurfaceMaterials, NestL10n i18n)
+    ├── NativeBridges  (IOKit USB, PhotoKit, ImageCaptureCore, Keychain, LocalAppStoreLookup, Logger)
+    ├── MediaEngine    (SafeExportPipeline SHA-256, VisionMediaAnalyzer, HEVC VideoTranscoder)
+    └── IPCClient      (POSIX AF_UNIX connection, DaemonProcessManager, typed async RPC client)
             │
-        DeviceModels (Sendable/Codable domain contracts, EvidenceItem, RPCError)
+        DeviceModels   (Sendable/Codable domain contracts, EvidenceItem, 128+ LocalAppKnowledgeBase)
             │
-    === Unix Domain Socket (JSON-RPC 2.0 + event.* notifications) ===
+    === Unix Domain Socket (JSON-RPC 2.0 · 47 requests, 4 streaming events) ===
             │
-daemon/ (Go Helper + CLI)
-    ├── cmd/nestclean-daemon (serve | ping | devices | apps | archive | backup | version)
-    ├── internal/ipc (Unix socket server, router, broadcaster, JobManager)
-    ├── internal/device (USB/Wi-Fi discovery, hot-plug monitor, DeviceOverview)
-    ├── internal/services (diagnostics, photos/afc, apps, springboard, files, backup2, companion)
-    ├── internal/transport (usbmuxd, lockdownd, rsd_tunnel)
-    ├── internal/protocol (plist encoder/decoder, binary framing)
-    └── internal/store (persistent archive cursors, layout snapshots, cache metadata)
+daemon/ (Pure-Go Embedded Helper + Standalone CLI)
+    ├── cmd/nestclean-daemon (serve | ping | devices | inspect | apps | profiles | wallpaper | crashes | upload | archive | backup | version)
+    ├── internal/ipc         (Unix socket server, router, broadcaster, cancellable JobManager)
+    ├── internal/device      (USB/Wi-Fi discovery, hot-plug monitor, DeviceOverview)
+    ├── internal/services    (diagnostics, apps, app_icons, springboard, afc, files_backup, cleaner, profiles, crash_syslog, history)
+    ├── internal/transport   (usbmuxd, lockdownd TLS/pairing)
+    ├── internal/protocol    (XML & binary plist encoder/decoder)
+    └── internal/store       (persistent local state, layout snapshots, archive cursors, history)
 ```
 
 ## Directory Layout
 
-- `Sources/DesignTokens/` — Semantic colors, spacing, radii, typography.
-- `Sources/DeviceModels/` — Shared domain types, Evidence provenance (`observation` / `derivation` / `inference` / `unknown`), error taxonomy.
-- `Sources/IPCClient/` — POSIX `AF_UNIX` transport, daemon process supervision, typed async RPC methods.
-- `Sources/NativeBridges/` — macOS native hardware & system framework wrappers (`IOKit`, `ImageCaptureCore`, `Security/Keychain`, `CoreBluetooth`, `CGEvent`, `Network`).
-- `Sources/MediaEngine/` — Offline Apple Silicon media analysis (SHA-256 verification, Vision similarity/best-shot scoring, Laplacian blur, OCR/CLIP clutter detection, offline city geocoding).
-- `Sources/AppKitUI/` — AppKit window shell, toolbar, reusable components, and feature modules (`Overview`, `Cleanup`, `Photos`, `EasyOrganize`, `Places`, `Apps`, `HomeScreen`, `Files`, `Backup`, `MenuBar`).
-- `Sources/NestCleanApp/` — macOS app entry point, menu bar, status item, auto-update integration.
-- `daemon/` — Pure-Go device daemon & CLI.
-- `CompanionIOS/` — Optional SwiftUI iOS companion app (`PHPhotoLibrary` 30-day delete, LAN encrypted transfer, BLE proximity & presentation remote).
-- `scripts/` — Build, bundle, signing, notarization, and release scripts.
-- `Tests/` — Unit, IPC E2E, data-safety redline, and benchmark tests.
+- `Sources/DesignTokens/` — Semantic tokens, Liquid Glass modifiers with 4-state accessibility fallbacks (`reduceTransparency` / `reduceMotion`), and reactive bilingual localization (`NestL10n`).
+- `Sources/DeviceModels/` — Shared Codable domain contracts, Evidence provenance (`observation` / `derivation` / `inference` / `unknown`), and the 128+ offline bilingual `LocalAppKnowledgeBase`.
+- `Sources/IPCClient/` — POSIX `AF_UNIX` transport, `--watch-stdin` zombie-free daemon supervision, and typed async RPC methods.
+- `Sources/NativeBridges/` — macOS system framework bridges (`IOKit`, `PhotoKit`, `ImageCaptureCore`, `Security/Keychain`, `CoreBluetooth`, zero-server `LocalAppStoreLookup`).
+- `Sources/MediaEngine/` — Offline Apple Silicon media pipelines (atomic SHA-256 `SafeExportPipeline`, `VisionMediaAnalyzer`, hardware HEVC `VideoTranscoder`).
+- `Sources/MacUI/` — 4 symmetrical workspaces (`Space` · `Photos` · `Apps & Home Screen` · `Backup & Files`), Living iPhone Trackpad Mirror, Menu Bar Popover, Native Settings, and `⌘K` Command Palette.
+- `Sources/NestCleanApp/` — macOS application entry point and window/menu wiring.
+- `daemon/` — Pure-Go iOS protocol daemon & CLI (`CGO_ENABLED=0`).
+- `schema/ipc-contract.json` — Machine-verified Go ↔ Swift IPC contract (`scripts/verify_ipc_contract.py`).
+- `CompanionIOS/` — Optional SwiftUI iOS companion target for `PHPhotoLibrary` 30-day deletion handoff.
+- `scripts/` — Bundle assembly, local code signing, icon & DMG background generation, and release scripts.
+- `Tests/` — Swift unit, IPC E2E, media safety redline, and UI store tests.

@@ -162,7 +162,7 @@ final class AppStoreTests: XCTestCase {
     }
 
     func testExternalVolumeGuardDetectsUnmountedVolumes() {
-        XCTAssertNil(ExternalVolumeGuard.missingVolumeName(for: "/Users/liudong/Downloads"))
+        XCTAssertNil(ExternalVolumeGuard.missingVolumeName(for: NSHomeDirectory() + "/Downloads"))
         XCTAssertEqual(
             ExternalVolumeGuard.missingVolumeName(for: "/Volumes/NonExistentSSD_9999/Backups"),
             "NonExistentSSD_9999"
