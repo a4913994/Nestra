@@ -116,34 +116,6 @@ public struct AppManagerView: View {
                 .overlay(Capsule().strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.75))
                 .fixedSize()
 
-                // Quiet Home Screen menu (clean progressive disclosure)
-                Menu {
-                    Button("按用途放进文件夹") {
-                        Task { await store.organizeHomeScreenByCategory() }
-                    }
-                    Button("打开主屏幕布局视图…") {
-                        store.router.navigate(to: .homeScreen)
-                    }
-                    if let lastSnap = store.homeScreenSnapshots.first {
-                        Divider()
-                        Button("撤销上次主屏幕调整") {
-                            Task { await store.rollbackHomeScreen(snapshotID: lastSnap.id) }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("整理主屏幕")
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                    }
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5.5)
-                .background(NestColors.elevatedSurface(for: scheme), in: Capsule())
-                .overlay(Capsule().strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.75))
-                .fixedSize()
-
                 if showSearch || !query.isEmpty {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
@@ -193,7 +165,7 @@ public struct AppManagerView: View {
                     ForEach(filteredApps) { app in
                         VStack(spacing: 0) {
                             appRow(app)
-                            if store.selectedAppBundleID == app.bundleID {
+                            if app.fileSharingEnabled && store.selectedAppBundleID == app.bundleID {
                                 sharedDocumentsDrawerRow(for: app)
                             }
                         }
@@ -272,25 +244,30 @@ public struct AppManagerView: View {
 
             Spacer()
 
-            Button {
-                if store.selectedAppBundleID == app.bundleID {
-                    store.selectedAppBundleID = nil
-                } else {
-                    store.selectedAppBundleID = app.bundleID
-                    if store.appSharedFiles[app.bundleID] == nil {
-                        Task { await store.loadAppSharedFiles(bundleID: app.bundleID) }
+            if app.fileSharingEnabled {
+                Button {
+                    if store.selectedAppBundleID == app.bundleID {
+                        store.selectedAppBundleID = nil
+                    } else {
+                        store.selectedAppBundleID = app.bundleID
+                        if store.appSharedFiles[app.bundleID] == nil {
+                            Task { await store.loadAppSharedFiles(bundleID: app.bundleID) }
+                        }
                     }
-                }
-            } label: {
-                Text("共享文档")
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "folder").font(.system(size: 10))
+                        Text("共享文档")
+                    }
                     .font(NestFont.caption)
-                    .foregroundStyle(isFocused ? NestColors.persimmon : NestColors.textTertiary)
+                    .foregroundStyle(isFocused ? NestColors.persimmon : NestColors.cobalt)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(NestColors.bentoTileFill(for: scheme), in: Capsule())
+                    .background(NestColors.cobalt.opacity(0.11), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 8)
             }
-            .buttonStyle(.plain)
-            .padding(.trailing, 8)
 
             Text(app.totalDiskBytes > 0 ? ByteFormat.gbString(app.totalDiskBytes) : "统计中")
                 .font(NestFont.rowMetric)

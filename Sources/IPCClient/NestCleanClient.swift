@@ -69,6 +69,21 @@ private struct MediaExportParams: Encodable, Sendable {
     }
 }
 
+private struct HomeScreenGetParams: Encodable, Sendable {
+    let udid: String?
+    let forceRefresh: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case forceRefresh = "force_refresh"
+    }
+}
+
+private struct HomeScreenOrganizeParams: Encodable, Sendable {
+    let udid: String?
+    let mode: String
+}
+
 private struct HomeScreenRollbackParams: Encodable, Sendable {
     let udid: String?
     let snapshotID: String
@@ -262,18 +277,18 @@ public actor NestCleanClient {
 
     // MARK: - Step 5: Home Screen
 
-    public func getHomeScreenLayout(udid: String? = nil) async throws -> HomeScreenLayout {
+    public func getHomeScreenLayout(udid: String? = nil, forceRefresh: Bool = false) async throws -> HomeScreenLayout {
         try await connection.call(
             method: "homescreen.get",
-            params: OverviewParams(udid: udid),
+            params: HomeScreenGetParams(udid: udid, forceRefresh: forceRefresh),
             as: HomeScreenLayout.self
         )
     }
 
-    public func organizeHomeScreen(udid: String? = nil) async throws -> HomeScreenOrganizeResult {
+    public func organizeHomeScreen(udid: String? = nil, mode: String = "category") async throws -> HomeScreenOrganizeResult {
         try await connection.call(
             method: "homescreen.organize",
-            params: OverviewParams(udid: udid),
+            params: HomeScreenOrganizeParams(udid: udid, mode: mode),
             as: HomeScreenOrganizeResult.self
         )
     }

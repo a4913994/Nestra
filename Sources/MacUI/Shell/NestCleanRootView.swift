@@ -86,7 +86,7 @@ public struct NestCleanRootView: View {
                 }
             }
 
-            // Centered Hardware Diagnostics Medical-Grade Report Sheet
+            // Centered Hardware Diagnostics Modal
             if store.showHardwareReport {
                 Color.black.opacity(resolvedScheme == .dark ? 0.48 : 0.22)
                     .ignoresSafeArea()
@@ -94,6 +94,18 @@ public struct NestCleanRootView: View {
                 HardwareDiagnosticsModalView(store: store) {
                     store.showHardwareReport = false
                 }
+            }
+
+            // Dedicated Deep Battery & Power Telemetry Modal
+            if store.showBatteryHealthModal {
+                Color.black.opacity(resolvedScheme == .dark ? 0.48 : 0.22)
+                    .ignoresSafeArea()
+                    .onTapGesture { store.showBatteryHealthModal = false }
+                BatteryHealthModalView(
+                    store: store,
+                    onOpenHardware: { store.showHardwareReport = true },
+                    onClose: { store.showBatteryHealthModal = false }
+                )
             }
 
             // Instant 0ms ⌘K Command Palette
@@ -127,6 +139,10 @@ public struct NestCleanRootView: View {
             }
             if store.showHardwareReport {
                 store.showHardwareReport = false
+                return .handled
+            }
+            if store.showBatteryHealthModal {
+                store.showBatteryHealthModal = false
                 return .handled
             }
             if store.showCinemaReview {

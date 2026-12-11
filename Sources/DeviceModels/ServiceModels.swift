@@ -12,6 +12,7 @@ public struct InstalledApp: Codable, Sendable, Equatable, Identifiable {
     public let daysSinceLastOpened: Int?
     public let appStoreDelisted: Bool
     public let staleUpdateOverYear: Bool
+    public let fileSharingEnabled: Bool
     public let cleanupReason: String
     public let priorityScore: Int
     public let evidence: [EvidenceItem]
@@ -25,9 +26,28 @@ public struct InstalledApp: Codable, Sendable, Equatable, Identifiable {
         case daysSinceLastOpened = "days_since_last_opened"
         case appStoreDelisted = "app_store_delisted"
         case staleUpdateOverYear = "stale_update_over_year"
+        case fileSharingEnabled = "file_sharing_enabled"
         case cleanupReason = "cleanup_reason"
         case priorityScore = "priority_score"
         case evidence
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bundleID = try c.decode(String.self, forKey: .bundleID)
+        name = try c.decode(String.self, forKey: .name)
+        version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "未分类"
+        staticDiskBytes = try c.decodeIfPresent(Int64.self, forKey: .staticDiskBytes) ?? 0
+        dynamicDiskBytes = try c.decodeIfPresent(Int64.self, forKey: .dynamicDiskBytes) ?? 0
+        totalDiskBytes = try c.decodeIfPresent(Int64.self, forKey: .totalDiskBytes) ?? 0
+        daysSinceLastOpened = try c.decodeIfPresent(Int.self, forKey: .daysSinceLastOpened)
+        appStoreDelisted = try c.decodeIfPresent(Bool.self, forKey: .appStoreDelisted) ?? false
+        staleUpdateOverYear = try c.decodeIfPresent(Bool.self, forKey: .staleUpdateOverYear) ?? false
+        fileSharingEnabled = try c.decodeIfPresent(Bool.self, forKey: .fileSharingEnabled) ?? false
+        cleanupReason = try c.decodeIfPresent(String.self, forKey: .cleanupReason) ?? ""
+        priorityScore = try c.decodeIfPresent(Int.self, forKey: .priorityScore) ?? 0
+        evidence = try c.decodeIfPresent([EvidenceItem].self, forKey: .evidence) ?? []
     }
 }
 

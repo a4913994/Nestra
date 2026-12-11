@@ -194,26 +194,48 @@ public struct StorageBreakdown: Codable, Sendable, Equatable {
 public struct BatteryInfo: Codable, Sendable, Equatable {
     public let levelPercent: Int
     public let cycleCount: Int?
+    public let ratedCycleCount: Int?
     public let healthPercent: Int?
     public let designCapacityMah: Int?
     public let nominalCapacityMah: Int?
+    public let rawCurrentCapacityMah: Int?
     public let temperatureC: Double?
     public let voltageMv: Int?
     public let instantAmperageMa: Int?
     public let adapterWatts: Int?
+    public let adapterVoltageMv: Int?
+    public let adapterCurrentMa: Int?
+    public let isWirelessCharging: Bool?
+    public let batterySerial: String?
+    public let lifetimeMaxTempC: Double?
+    public let lifetimeMinTempC: Double?
+    public let lifetimeAvgTempC: Double?
+    public let totalOperatingHours: Int?
+    public let timeAtHighSocHours: Int?
     public let isCharging: Bool
     public let externalConnected: Bool
 
     enum CodingKeys: String, CodingKey {
         case levelPercent = "level_percent"
         case cycleCount = "cycle_count"
+        case ratedCycleCount = "rated_cycle_count"
         case healthPercent = "health_percent"
         case designCapacityMah = "design_capacity_mah"
         case nominalCapacityMah = "nominal_capacity_mah"
+        case rawCurrentCapacityMah = "raw_current_capacity_mah"
         case temperatureC = "temperature_c"
         case voltageMv = "voltage_mv"
         case instantAmperageMa = "instant_amperage_ma"
         case adapterWatts = "adapter_watts"
+        case adapterVoltageMv = "adapter_voltage_mv"
+        case adapterCurrentMa = "adapter_current_ma"
+        case isWirelessCharging = "is_wireless_charging"
+        case batterySerial = "battery_serial"
+        case lifetimeMaxTempC = "lifetime_max_temp_c"
+        case lifetimeMinTempC = "lifetime_min_temp_c"
+        case lifetimeAvgTempC = "lifetime_avg_temp_c"
+        case totalOperatingHours = "total_operating_hours"
+        case timeAtHighSocHours = "time_at_high_soc_hours"
         case isCharging = "is_charging"
         case externalConnected = "external_connected"
     }
@@ -221,25 +243,47 @@ public struct BatteryInfo: Codable, Sendable, Equatable {
     public init(
         levelPercent: Int,
         cycleCount: Int?,
+        ratedCycleCount: Int? = nil,
         healthPercent: Int?,
         designCapacityMah: Int? = nil,
         nominalCapacityMah: Int? = nil,
+        rawCurrentCapacityMah: Int? = nil,
         temperatureC: Double?,
         voltageMv: Int? = nil,
         instantAmperageMa: Int? = nil,
         adapterWatts: Int? = nil,
+        adapterVoltageMv: Int? = nil,
+        adapterCurrentMa: Int? = nil,
+        isWirelessCharging: Bool? = nil,
+        batterySerial: String? = nil,
+        lifetimeMaxTempC: Double? = nil,
+        lifetimeMinTempC: Double? = nil,
+        lifetimeAvgTempC: Double? = nil,
+        totalOperatingHours: Int? = nil,
+        timeAtHighSocHours: Int? = nil,
         isCharging: Bool,
         externalConnected: Bool
     ) {
         self.levelPercent = levelPercent
         self.cycleCount = cycleCount
+        self.ratedCycleCount = ratedCycleCount
         self.healthPercent = healthPercent
         self.designCapacityMah = designCapacityMah
         self.nominalCapacityMah = nominalCapacityMah
+        self.rawCurrentCapacityMah = rawCurrentCapacityMah
         self.temperatureC = temperatureC
         self.voltageMv = voltageMv
         self.instantAmperageMa = instantAmperageMa
         self.adapterWatts = adapterWatts
+        self.adapterVoltageMv = adapterVoltageMv
+        self.adapterCurrentMa = adapterCurrentMa
+        self.isWirelessCharging = isWirelessCharging
+        self.batterySerial = batterySerial
+        self.lifetimeMaxTempC = lifetimeMaxTempC
+        self.lifetimeMinTempC = lifetimeMinTempC
+        self.lifetimeAvgTempC = lifetimeAvgTempC
+        self.totalOperatingHours = totalOperatingHours
+        self.timeAtHighSocHours = timeAtHighSocHours
         self.isCharging = isCharging
         self.externalConnected = externalConnected
     }

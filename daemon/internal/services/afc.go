@@ -249,7 +249,7 @@ func FetchAFCMediaToCache(ctx context.Context, mux *usbmux.Client, dev usbmux.At
 	if expectedSize <= 0 {
 		return MediaThumbnailResult{}, fmt.Errorf("empty file on device")
 	}
-	if expectedSize > 35*1024*1024 {
+	if expectedSize > 80*1024*1024 {
 		return MediaThumbnailResult{}, fmt.Errorf("media exceeds thumbnail cache limit (%d bytes)", expectedSize)
 	}
 

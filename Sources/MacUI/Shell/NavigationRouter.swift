@@ -26,7 +26,8 @@ public enum AppRoute: Equatable, Hashable, Sendable {
         switch self {
         case .overview, .cleanup: return .triage
         case .photos: return .media
-        case .apps, .homeScreen: return .apps
+        case .apps: return .apps
+        case .homeScreen: return .homeScreen
         case .vault: return .vault
         }
     }
@@ -37,7 +38,7 @@ public enum AppRoute: Equatable, Hashable, Sendable {
         case .cleanup: return "空间 · 整理"
         case .photos(let f): return f == .all ? "照片" : "照片 · \(f.rawValue)"
         case .apps(let f): return f == .all ? "应用" : "应用 · \(f.rawValue)"
-        case .homeScreen: return "应用 · 主屏幕"
+        case .homeScreen: return "主屏"
         case .vault: return "备份"
         }
     }
@@ -72,6 +73,7 @@ public final class NavigationRouter {
         case .triage: navigate(to: .overview)
         case .media: navigate(to: .photos(.all))
         case .apps: navigate(to: .apps(.all))
+        case .homeScreen: navigate(to: .homeScreen)
         case .vault: navigate(to: .vault)
         }
     }

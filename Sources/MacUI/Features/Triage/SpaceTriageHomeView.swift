@@ -69,7 +69,7 @@ public struct SpaceTriageHomeView: View {
                                 store.toggleStagedApp(app.bundleID)
                             },
                             onTapBattery: {
-                                store.showHardwareReport = true
+                                store.showBatteryHealthModal = true
                             }
                         )
                     }
@@ -470,10 +470,10 @@ public struct SpaceTriageHomeView: View {
                         .font(NestFont.caption)
                         .foregroundStyle(NestColors.textTertiary)
                     Spacer()
-                    Button("检测报告 ›") { store.showHardwareReport = true }
+                    Button("电池档案 ›") { store.showBatteryHealthModal = true }
                         .buttonStyle(.plain)
                         .font(NestFont.captionMedium)
-                        .foregroundStyle(NestColors.textSecondary)
+                        .foregroundStyle(NestColors.persimmon)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("\(ov.battery.levelPercent)%")

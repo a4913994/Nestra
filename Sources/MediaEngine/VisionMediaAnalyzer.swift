@@ -22,7 +22,7 @@ public final class VisionMediaAnalyzer: Sendable {
 
         public init(
             maxConcurrentTasks: Int = 4,
-            similarityDistanceThreshold: Float = 0.45,
+            similarityDistanceThreshold: Float = 0.58,
             largeVideoThresholdBytes: Int64 = 100 * 1000 * 1000,
             oldScreenshotAgeDays: Int = 30,
             blurSharpnessThreshold: Double = 0.04,

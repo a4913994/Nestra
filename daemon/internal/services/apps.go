@@ -26,6 +26,7 @@ type InstalledApp struct {
 	DaysSinceLastOpened *int           `json:"days_since_last_opened,omitempty"`
 	AppStoreDelisted    bool           `json:"app_store_delisted"`
 	StaleUpdateOverYear bool           `json:"stale_update_over_year"`
+	FileSharingEnabled  bool           `json:"file_sharing_enabled"`
 	CleanupReason       string         `json:"cleanup_reason"`
 	PriorityScore       int            `json:"priority_score"`
 	Evidence            []EvidenceItem `json:"evidence"`
@@ -48,6 +49,8 @@ func ListInstalledAppsFast(ctx context.Context, mux *usbmux.Client, dev usbmux.A
 				"CFBundleDisplayName",
 				"CFBundleName",
 				"CFBundleShortVersionString",
+				"UIFileSharingEnabled",
+				"LSSupportsOpeningDocumentsInPlace",
 			},
 		},
 	}
@@ -101,6 +104,8 @@ func ListInstalledAppsStream(
 				"CFBundleShortVersionString",
 				"StaticDiskUsage",
 				"DynamicDiskUsage",
+				"UIFileSharingEnabled",
+				"LSSupportsOpeningDocumentsInPlace",
 			},
 		},
 	}
@@ -166,15 +171,18 @@ func buildInstalledApp(bundleID string, entry map[string]any) InstalledApp {
 	staticBytes, _ := plist.GetInt64(entry, "StaticDiskUsage")
 	dynamicBytes, _ := plist.GetInt64(entry, "DynamicDiskUsage")
 	total := staticBytes + dynamicBytes
+	uiSharing, _ := plist.GetBool(entry, "UIFileSharingEnabled")
+	openInPlace, _ := plist.GetBool(entry, "LSSupportsOpeningDocumentsInPlace")
 
 	app := InstalledApp{
-		BundleID:         bundleID,
-		Name:             name,
-		Version:          plist.GetString(entry, "CFBundleShortVersionString"),
-		Category:         "未分类",
-		StaticDiskBytes:  staticBytes,
-		DynamicDiskBytes: dynamicBytes,
-		TotalDiskBytes:   total,
+		BundleID:           bundleID,
+		Name:               name,
+		Version:            plist.GetString(entry, "CFBundleShortVersionString"),
+		Category:           "未分类",
+		StaticDiskBytes:    staticBytes,
+		DynamicDiskBytes:   dynamicBytes,
+		TotalDiskBytes:     total,
+		FileSharingEnabled: uiSharing || openInPlace,
 		Evidence: []EvidenceItem{
 			{
 				Kind:    "observation",

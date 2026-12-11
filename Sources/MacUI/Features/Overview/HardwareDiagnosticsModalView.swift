@@ -44,50 +44,8 @@ public struct HardwareDiagnosticsModalView: View {
             NestHairlineDivider()
 
             if let ov = store.overview {
+                // Left Column: Device Storage & Core Battery Summary
                 HStack(alignment: .top, spacing: 36) {
-                    // Left Column: Battery & Storage
-                    VStack(alignment: .leading, spacing: 20) {
-                        sectionBlock("电池") {
-                            specRow("当前电量", "\(ov.battery.levelPercent)%", tint: NestColors.celadon)
-                            if let health = ov.battery.healthPercent {
-                                specRow("最大容量", "\(health)%", tint: health >= 80 ? NestColors.celadon : NestColors.amber)
-                            }
-                            if let design = ov.battery.designCapacityMah {
-                                specRow("设计容量", "\(design) mAh")
-                            }
-                            if let nominal = ov.battery.nominalCapacityMah {
-                                specRow("满充容量", "\(nominal) mAh")
-                            }
-                            if let cycles = ov.battery.cycleCount {
-                                specRow("循环次数", "\(cycles) 次")
-                            }
-                            if let temp = ov.battery.temperatureC {
-                                specRow("电池温度", String(format: "%.1f °C", temp))
-                            }
-                            if let mv = ov.battery.voltageMv {
-                                specRow("实时电压", String(format: "%.2f V", Double(mv) / 1000.0))
-                            }
-                            if let ma = ov.battery.instantAmperageMa {
-                                specRow("瞬时电流", "\(ma) mA")
-                            }
-                            if let w = ov.battery.adapterWatts {
-                                specRow("充电器协商功率", "\(w) W")
-                            }
-                            specRow("充电状态", ov.battery.isCharging ? "充电中" : (ov.battery.externalConnected ? "已接通电源" : "电池供电"))
-                        }
-
-                        sectionBlock("存储与媒体") {
-                            specRow("总容量", ByteFormat.gbString(ov.storage.totalBytes))
-                            specRow("可用空间", ByteFormat.gbString(ov.storage.availableBytes), tint: NestColors.celadon)
-                            specRow("已安装应用", "\(store.apps.count) 个（\(ByteFormat.gbString(store.apps.reduce(0) { $0 + $1.totalDiskBytes }))）")
-                            if let idx = store.deviceMediaIndex {
-                                specRow("本机相机胶卷", "\(idx.photoCount) 照片 · \(idx.videoCount) 视频")
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    // Right Column: Device Identity, USB Interface & Local Service
                     VStack(alignment: .leading, spacing: 20) {
                         sectionBlock("设备与接口") {
                             specRow("机型型号", "\(ov.device.modelName) (\(ov.device.productType))")
@@ -97,6 +55,7 @@ public struct HardwareDiagnosticsModalView: View {
                             if let sn = ov.device.serialNumber, !sn.isEmpty {
                                 specRow("序列号", sn, mono: true)
                             }
+                            specRow("系统版本", "iOS \(ov.device.productVersion) (\(ov.device.buildVersion))")
                             specRow("配对状态", ov.device.paired ? "已信任此电脑" : "未信任", tint: ov.device.paired ? NestColors.celadon : NestColors.amber)
                             if let cable = store.usbCable {
                                 specRow("当前传输速率", cable.speedLabel)
@@ -105,36 +64,39 @@ public struct HardwareDiagnosticsModalView: View {
                             specRow("机身接口上限", usbCap)
                         }
 
-                        sectionBlock("电池与空间历史档案") {
-                            let snaps = store.historySummary?.snapshots ?? []
-                            if snaps.isEmpty {
-                                Text("已开启自动健康打点：每次连线将记录真实容量与电池衰退趋势。")
-                                    .font(NestFont.caption)
-                                    .foregroundStyle(NestColors.textTertiary)
-                            } else {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("已记录 \(snaps.count) 次实机健康快照 · 累计释放 \(ByteFormat.gbString(store.historySummary?.totalReclaimedBytes ?? 0))")
-                                        .font(NestFont.caption)
-                                        .monospacedDigit()
-                                        .foregroundStyle(NestColors.textSecondary)
-                                    HStack(alignment: .bottom, spacing: 6) {
-                                        ForEach(snaps.suffix(8)) { snap in
-                                            let pct = max(12, min(100, snap.batteryHealthPct > 0 ? snap.batteryHealthPct : 85))
-                                            VStack(spacing: 3) {
-                                                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                                    .fill(pct >= 80 ? NestColors.celadon : NestColors.amber)
-                                                    .frame(height: CGFloat(pct) * 0.34)
-                                                Text(String(snap.timestamp.prefix(10).suffix(5)))
-                                                    .font(.system(size: 9.5).monospacedDigit())
-                                                    .foregroundStyle(NestColors.textTertiary)
-                                            }
-                                            .frame(maxWidth: .infinity)
-                                        }
-                                    }
-                                    .frame(height: 50, alignment: .bottom)
-                                    .padding(.top, 2)
-                                }
+                        sectionBlock("存储与媒体") {
+                            specRow("总容量", ByteFormat.gbString(ov.storage.totalBytes))
+                            specRow("已用空间", ByteFormat.gbString(ov.storage.usedBytes))
+                            specRow("可用空间", ByteFormat.gbString(ov.storage.availableBytes), tint: NestColors.celadon)
+                            specRow("已安装应用", "\(store.apps.count) 个（\(ByteFormat.gbString(store.apps.reduce(0) { $0 + $1.totalDiskBytes }))）")
+                            if let idx = store.deviceMediaIndex {
+                                specRow("本机相机胶卷", "\(idx.photoCount) 照片 · \(idx.videoCount) 视频")
                             }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    // Right Column: Quick Battery Snapshot + Local Connection Service
+                    VStack(alignment: .leading, spacing: 20) {
+                        sectionBlock("电池速览") {
+                            specRow("当前电量", "\(ov.battery.levelPercent)%", tint: NestColors.celadon)
+                            if let health = ov.battery.healthPercent {
+                                specRow("最大容量", "\(health)%", tint: health >= 80 ? NestColors.celadon : NestColors.amber)
+                            }
+                            if let cycles = ov.battery.cycleCount {
+                                specRow("循环次数", "\(cycles) 次")
+                            }
+                            if let nominal = ov.battery.nominalCapacityMah, let design = ov.battery.designCapacityMah {
+                                specRow("实际 / 设计容量", "\(nominal) / \(design) mAh")
+                            }
+                            Button("打开电池深度档案（功率 · 温度 · 生涯记录）›") {
+                                onClose()
+                                store.showBatteryHealthModal = true
+                            }
+                            .buttonStyle(.plain)
+                            .font(NestFont.captionMedium)
+                            .foregroundStyle(NestColors.persimmon)
+                            .padding(.top, 2)
                         }
 
                         sectionBlock("连接与诊断") {

@@ -88,7 +88,12 @@ public struct PhotoLibraryView: View {
                             } else {
                                 Image(systemName: "sparkles").font(.system(size: 11))
                             }
-                            Text(store.isRunningDeviceVisionTriage ? "体检中…" : "智能体检")
+                            if let prog = store.deviceVisionProgress {
+                                Text("体检 \(prog.done)/\(prog.total)…")
+                                    .monospacedDigit()
+                            } else {
+                                Text(store.isRunningDeviceVisionTriage ? "体检中…" : "智能体检")
+                            }
                         }
                     }
                     .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
@@ -353,31 +358,52 @@ public struct PhotoLibraryView: View {
     }
 }
 
-/// On-demand USB AFC thumbnail loader (throttled to <= 2 concurrent pulls to keep USB 2.0 smooth).
+/// On-demand USB AFC photo + video thumbnail loader (throttled to <= 2 concurrent pulls to keep USB 2.0 smooth).
 private actor DeviceMediaThumbnailLoader {
     static let shared = DeviceMediaThumbnailLoader()
     private let cache = NSCache<NSString, NSImage>()
+    private let durationCache = NSCache<NSString, NSNumber>()
     private var active = 0
     private let maxConcurrent = 2
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    init() { cache.countLimit = 250 }
+    init() {
+        cache.countLimit = 300
+        durationCache.countLimit = 300
+    }
 
-    func thumbnail(item: DeviceMediaItem, udid: String?, client: NestCleanClient) async -> NSImage? {
-        guard item.kind == "photo", item.byteSize <= 25_000_000 else { return nil }
+    func preview(item: DeviceMediaItem, udid: String?, client: NestCleanClient) async -> MediaPreviewResult? {
+        let maxFetchBytes: Int64 = item.kind == "video" ? 80_000_000 : 25_000_000
+        guard item.byteSize > 0, item.byteSize <= maxFetchBytes else { return nil }
         let key = "\(udid ?? "demo")::\(item.path)" as NSString
-        if let hit = cache.object(forKey: key) { return hit }
+        if let hit = cache.object(forKey: key) {
+            let dur = durationCache.object(forKey: key)?.doubleValue
+            return MediaPreviewResult(image: hit, durationSeconds: dur)
+        }
 
         await acquire()
         defer { release() }
+
+        if let hit = cache.object(forKey: key) {
+            let dur = durationCache.object(forKey: key)?.doubleValue
+            return MediaPreviewResult(image: hit, durationSeconds: dur)
+        }
 
         guard let res = try? await client.fetchMediaThumbnail(remotePath: item.path, udid: udid),
               !res.localPath.isEmpty else {
             return nil
         }
-        let img = await ThumbnailCache.shared.thumbnail(for: URL(fileURLWithPath: res.localPath), maxPixelSize: 340)
-        if let img { cache.setObject(img, forKey: key) }
-        return img
+        guard let decoded = await ThumbnailCache.shared.preview(
+            for: URL(fileURLWithPath: res.localPath),
+            maxPixelSize: 360
+        ) else {
+            return nil
+        }
+        cache.setObject(decoded.image, forKey: key)
+        if let dur = decoded.durationSeconds {
+            durationCache.setObject(NSNumber(value: dur), forKey: key)
+        }
+        return decoded
     }
 
     private func acquire() async {
@@ -402,6 +428,7 @@ public struct DeviceMediaThumbnailView: View {
     let client: NestCleanClient
     let height: CGFloat
     @State private var image: NSImage?
+    @State private var durationSeconds: Double?
 
     public init(item: DeviceMediaItem, udid: String?, client: NestCleanClient, height: CGFloat = 136) {
         self.item = item
@@ -422,9 +449,16 @@ public struct DeviceMediaThumbnailView: View {
                     Rectangle()
                         .fill(NestColors.elevatedSurface(for: scheme))
                         .overlay {
-                            Image(systemName: item.kind == "video" ? "film" : "photo")
-                                .font(.system(size: 20, weight: .light))
-                                .foregroundStyle(NestColors.textTertiary)
+                            VStack(spacing: 4) {
+                                Image(systemName: item.kind == "video" ? "play.rectangle" : "photo")
+                                    .font(.system(size: 19, weight: .light))
+                                    .foregroundStyle(NestColors.textTertiary)
+                                if item.kind == "video" && item.byteSize > 80_000_000 {
+                                    Text("超大视频")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(NestColors.textTertiary)
+                                }
+                            }
                         }
                 }
             }
@@ -432,20 +466,30 @@ public struct DeviceMediaThumbnailView: View {
             .overlay(alignment: .bottomLeading) {
                 if item.kind == "video" {
                     HStack(spacing: 4) {
-                        Image(systemName: "video.fill")
-                            .font(.system(size: 9))
-                        Text(ByteFormat.gbString(item.byteSize))
-                            .font(NestFont.captionMedium)
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 8.5))
+                        if let dur = durationSeconds {
+                            Text(ThumbnailCache.formatDuration(dur))
+                                .font(NestFont.captionMedium)
+                                .monospacedDigit()
+                        } else {
+                            Text(ByteFormat.gbString(item.byteSize))
+                                .font(NestFont.captionMedium)
+                                .monospacedDigit()
+                        }
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 6.5)
                     .padding(.vertical, 2.5)
-                    .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                     .padding(6)
                 }
             }
             .task(id: "\(udid ?? "")::\(item.path)") {
-                image = await DeviceMediaThumbnailLoader.shared.thumbnail(item: item, udid: udid, client: client)
+                if let res = await DeviceMediaThumbnailLoader.shared.preview(item: item, udid: udid, client: client) {
+                    image = res.image
+                    durationSeconds = res.durationSeconds
+                }
             }
     }
 }

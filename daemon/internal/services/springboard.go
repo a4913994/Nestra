@@ -164,6 +164,110 @@ func FetchRealHomeScreenLayout(ctx context.Context, mux *usbmux.Client, dev usbm
 	return layout, nil
 }
 
+// OrganizeByMode supports multiple non-destructive Home Screen organization presets while strictly preserving Dock and Widgets.
+// Supported modes: "category" (auto-folders by category), "flatten" (dissolve folders into clean pages), "heavy_first" (sort largest/most active apps first).
+func OrganizeByMode(current HomeScreenLayout, mode string, appSizes map[string]int64) HomeScreenLayout {
+	switch mode {
+	case "flatten":
+		next := HomeScreenLayout{
+			UDID:      current.UDID,
+			Dock:      append([]HomeScreenNode(nil), current.Dock...),
+			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+		}
+		var widgets []HomeScreenNode
+		var apps []HomeScreenNode
+		for _, page := range current.Pages {
+			for _, n := range page {
+				switch n.Type {
+				case "widget":
+					widgets = append(widgets, n)
+				case "folder":
+					for _, ch := range n.Children {
+						if ch.Type == "app" {
+							apps = append(apps, ch)
+						}
+					}
+				case "app":
+					apps = append(apps, n)
+				}
+			}
+		}
+		next.Pages = paginateNodes(widgets, apps, 20)
+		return next
+
+	case "heavy_first":
+		next := HomeScreenLayout{
+			UDID:      current.UDID,
+			Dock:      append([]HomeScreenNode(nil), current.Dock...),
+			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+		}
+		var widgets []HomeScreenNode
+		var apps []HomeScreenNode
+		for _, page := range current.Pages {
+			for _, n := range page {
+				switch n.Type {
+				case "widget":
+					widgets = append(widgets, n)
+				case "folder":
+					for _, ch := range n.Children {
+						if ch.Type == "app" {
+							apps = append(apps, ch)
+						}
+					}
+				case "app":
+					apps = append(apps, n)
+				}
+			}
+		}
+		sort.SliceStable(apps, func(i, j int) bool {
+			si := appSizes[apps[i].BundleID]
+			sj := appSizes[apps[j].BundleID]
+			if si != sj {
+				return si > sj
+			}
+			return apps[i].DisplayName < apps[j].DisplayName
+		})
+		next.Pages = paginateNodes(widgets, apps, 20)
+		return next
+
+	default:
+		return OrganizeByCategory(current)
+	}
+}
+
+func paginateNodes(widgets, apps []HomeScreenNode, perPage int) [][]HomeScreenNode {
+	if perPage < 8 {
+		perPage = 16
+	}
+	var pages [][]HomeScreenNode
+	first := make([]HomeScreenNode, 0, perPage)
+	first = append(first, widgets...)
+	idx := 0
+	firstSlots := perPage - len(widgets)*2
+	if firstSlots < 4 {
+		firstSlots = 4
+	}
+	for idx < len(apps) && len(first) < len(widgets)+firstSlots {
+		first = append(first, apps[idx])
+		idx++
+	}
+	if len(first) > 0 {
+		pages = append(pages, first)
+	}
+	for idx < len(apps) {
+		end := idx + perPage
+		if end > len(apps) {
+			end = len(apps)
+		}
+		pages = append(pages, append([]HomeScreenNode(nil), apps[idx:end]...))
+		idx = end
+	}
+	if len(pages) == 0 {
+		pages = [][]HomeScreenNode{{}}
+	}
+	return pages
+}
+
 // OrganizeByCategory groups regular apps into category folders while strictly preserving Dock and all Widget nodes.
 func OrganizeByCategory(current HomeScreenLayout) HomeScreenLayout {
 	next := HomeScreenLayout{
@@ -245,6 +349,54 @@ func (hm *HomeScreenManager) snapshotFile(udid string) string {
 
 func (hm *HomeScreenManager) layoutFile(udid string) string {
 	return fmt.Sprintf("homescreen-current-%s.json", udid)
+}
+
+func (hm *HomeScreenManager) baselineFile(udid string) string {
+	return fmt.Sprintf("homescreen-baseline-%s.json", udid)
+}
+
+func (hm *HomeScreenManager) HasLayout(udid string) bool {
+	var layout HomeScreenLayout
+	ok, _ := hm.store.LoadJSON(hm.layoutFile(udid), &layout)
+	return ok && len(layout.Pages) > 0
+}
+
+// SeedRealBaseline stores the real iPhone layout read from springboardservices as both current layout
+// and the permanent "原始桌面布局（设备实读）" baseline snapshot so rollback NEVER loses the original multi-page view.
+func (hm *HomeScreenManager) SeedRealBaseline(udid string, real HomeScreenLayout, forceOverwrite bool) {
+	real.UDID = udid
+	if real.UpdatedAt == "" {
+		real.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	var existingBaseline HomeScreenLayout
+	hasBaseline, _ := hm.store.LoadJSON(hm.baselineFile(udid), &existingBaseline)
+	if !hasBaseline || len(existingBaseline.Pages) == 0 || forceOverwrite {
+		_ = hm.store.SaveJSON(hm.baselineFile(udid), real)
+		snaps := hm.ListSnapshots(udid)
+		filtered := make([]HomeScreenSnapshot, 0, len(snaps)+1)
+		for _, s := range snaps {
+			if s.ID != "baseline-original" {
+				filtered = append(filtered, s)
+			}
+		}
+		baselineSnap := HomeScreenSnapshot{
+			ID:        "baseline-original",
+			Label:     "原始桌面布局（设备实读基线）",
+			CreatedAt: real.UpdatedAt,
+			Layout:    real,
+		}
+		filtered = append(filtered, baselineSnap)
+		_ = hm.store.SaveJSON(hm.snapshotFile(udid), filtered)
+	}
+	if !hm.HasLayout(udid) || forceOverwrite {
+		_ = hm.store.SaveJSON(hm.layoutFile(udid), real)
+	}
+}
+
+func (hm *HomeScreenManager) GetBaseline(udid string) (HomeScreenLayout, bool) {
+	var base HomeScreenLayout
+	ok, _ := hm.store.LoadJSON(hm.baselineFile(udid), &base)
+	return base, ok && len(base.Pages) > 0
 }
 
 func (hm *HomeScreenManager) GetLayout(udid string) HomeScreenLayout {

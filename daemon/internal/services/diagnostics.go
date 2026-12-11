@@ -42,17 +42,28 @@ type StorageBreakdown struct {
 }
 
 type BatteryInfo struct {
-	LevelPercent       int      `json:"level_percent"`
-	CycleCount         *int     `json:"cycle_count,omitempty"`
-	HealthPercent      *int     `json:"health_percent,omitempty"`
-	DesignCapacityMah  *int     `json:"design_capacity_mah,omitempty"`
-	NominalCapacityMah *int     `json:"nominal_capacity_mah,omitempty"`
-	TemperatureC       *float64 `json:"temperature_c,omitempty"`
-	VoltageMv          *int     `json:"voltage_mv,omitempty"`
-	InstantAmperageMa  *int     `json:"instant_amperage_ma,omitempty"`
-	AdapterWatts       *int     `json:"adapter_watts,omitempty"`
-	IsCharging         bool     `json:"is_charging"`
-	ExternalConnected  bool     `json:"external_connected"`
+	LevelPercent          int      `json:"level_percent"`
+	CycleCount            *int     `json:"cycle_count,omitempty"`
+	RatedCycleCount       *int     `json:"rated_cycle_count,omitempty"`
+	HealthPercent         *int     `json:"health_percent,omitempty"`
+	DesignCapacityMah     *int     `json:"design_capacity_mah,omitempty"`
+	NominalCapacityMah    *int     `json:"nominal_capacity_mah,omitempty"`
+	RawCurrentCapacityMah *int     `json:"raw_current_capacity_mah,omitempty"`
+	TemperatureC          *float64 `json:"temperature_c,omitempty"`
+	VoltageMv             *int     `json:"voltage_mv,omitempty"`
+	InstantAmperageMa     *int     `json:"instant_amperage_ma,omitempty"`
+	AdapterWatts          *int     `json:"adapter_watts,omitempty"`
+	AdapterVoltageMv      *int     `json:"adapter_voltage_mv,omitempty"`
+	AdapterCurrentMa      *int     `json:"adapter_current_ma,omitempty"`
+	IsWirelessCharging    *bool    `json:"is_wireless_charging,omitempty"`
+	BatterySerial         string   `json:"battery_serial,omitempty"`
+	LifetimeMaxTempC      *float64 `json:"lifetime_max_temp_c,omitempty"`
+	LifetimeMinTempC      *float64 `json:"lifetime_min_temp_c,omitempty"`
+	LifetimeAvgTempC      *float64 `json:"lifetime_avg_temp_c,omitempty"`
+	TotalOperatingHours   *int     `json:"total_operating_hours,omitempty"`
+	TimeAtHighSocHours    *int     `json:"time_at_high_soc_hours,omitempty"`
+	IsCharging            bool     `json:"is_charging"`
+	ExternalConnected     bool     `json:"external_connected"`
 }
 
 type BackupSummary struct {
@@ -238,7 +249,9 @@ func FetchOverview(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedD
 			}
 		}
 
-		// 5. Real battery cycle count, mAh capacities & temperature via diagnostics_relay (IOPMPowerSource).
+		// 5. Real battery cycle count, mAh capacities, power & lifetime metrics via diagnostics_relay (IOPMPowerSource).
+		ratedCycles := ratedCycleCountForProduct(overview.Device.ProductType)
+		overview.Battery.RatedCycleCount = &ratedCycles
 		if diag := fetchBatteryHealthViaDiagnostics(ctx, mux, dev); diag.ok {
 			if diag.cycles > 0 {
 				c := diag.cycles
@@ -256,6 +269,10 @@ func FetchOverview(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedD
 				n := diag.nominalMah
 				overview.Battery.NominalCapacityMah = &n
 			}
+			if diag.rawCurrentMah > 0 {
+				rc := diag.rawCurrentMah
+				overview.Battery.RawCurrentCapacityMah = &rc
+			}
 			if diag.tempC > 0 {
 				t := diag.tempC
 				overview.Battery.TemperatureC = &t
@@ -272,6 +289,41 @@ func FetchOverview(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedD
 				w := diag.adapterWatts
 				overview.Battery.AdapterWatts = &w
 			}
+			if diag.adapterVoltageMv > 0 {
+				av := diag.adapterVoltageMv
+				overview.Battery.AdapterVoltageMv = &av
+			}
+			if diag.adapterCurrentMa > 0 {
+				ac := diag.adapterCurrentMa
+				overview.Battery.AdapterCurrentMa = &ac
+			}
+			if diag.hasWireless {
+				wl := diag.isWireless
+				overview.Battery.IsWirelessCharging = &wl
+			}
+			if diag.batterySerial != "" {
+				overview.Battery.BatterySerial = diag.batterySerial
+			}
+			if diag.hasMaxTemp {
+				mt := diag.maxTempC
+				overview.Battery.LifetimeMaxTempC = &mt
+			}
+			if diag.hasMinTemp {
+				nt := diag.minTempC
+				overview.Battery.LifetimeMinTempC = &nt
+			}
+			if diag.hasAvgTemp {
+				at := diag.avgTempC
+				overview.Battery.LifetimeAvgTempC = &at
+			}
+			if diag.totalOpHours > 0 {
+				oh := diag.totalOpHours
+				overview.Battery.TotalOperatingHours = &oh
+			}
+			if diag.highSocHours > 0 {
+				sh := diag.highSocHours
+				overview.Battery.TimeAtHighSocHours = &sh
+			}
 			overview.Evidence = append(overview.Evidence, EvidenceItem{
 				Kind:    "observation",
 				Summary: fmt.Sprintf("Battery cycle count (%d), health (%d%%), capacity (%d/%d mAh) read from diagnostics_relay IOPMPowerSource", diag.cycles, diag.healthPct, diag.nominalMah, diag.designMah),
@@ -283,17 +335,53 @@ func FetchOverview(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedD
 	return overview, nil
 }
 
+// Apple officially rates iPhone 15 series (iPhone15,4 / iPhone15,5 / iPhone16,*) and newer for 1000 charge cycles at 80% capacity.
+func ratedCycleCountForProduct(productType string) int {
+	if productType == "iPhone15,4" || productType == "iPhone15,5" {
+		return 1000
+	}
+	if len(productType) >= 8 && productType[:6] == "iPhone" {
+		var major int
+		_, _ = fmt.Sscanf(productType[6:], "%d", &major)
+		if major >= 16 {
+			return 1000
+		}
+	}
+	return 500
+}
+
 type batteryDiagSample struct {
-	cycles       int
-	healthPct    int
-	designMah    int
-	nominalMah   int
-	tempC        float64
-	voltageMv    int
-	amperageMa   int
-	hasAmperage  bool
-	adapterWatts int
-	ok           bool
+	cycles           int
+	healthPct        int
+	designMah        int
+	nominalMah       int
+	rawCurrentMah    int
+	tempC            float64
+	voltageMv        int
+	amperageMa       int
+	hasAmperage      bool
+	adapterWatts     int
+	adapterVoltageMv int
+	adapterCurrentMa int
+	isWireless       bool
+	hasWireless      bool
+	batterySerial    string
+	maxTempC         float64
+	hasMaxTemp       bool
+	minTempC         float64
+	hasMinTemp       bool
+	avgTempC         float64
+	hasAvgTemp       bool
+	totalOpHours     int
+	highSocHours     int
+	ok               bool
+}
+
+func normalizeLifetimeTemp(raw int64) float64 {
+	if raw > 100 || raw < -100 {
+		return float64(raw) / 100.0
+	}
+	return float64(raw)
 }
 
 func fetchBatteryHealthViaDiagnostics(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice) batteryDiagSample {
@@ -340,6 +428,19 @@ func fetchBatteryHealthViaDiagnostics(ctx context.Context, mux *usbmux.Client, d
 		if w, hasW := plist.GetInt64(ad, "Watts"); hasW && w > 0 {
 			out.adapterWatts = int(w)
 		}
+		if av, hasV := plist.GetInt64(ad, "Voltage"); hasV && av > 0 {
+			out.adapterVoltageMv = int(av)
+		}
+		if ac, hasC := plist.GetInt64(ad, "Current"); hasC && ac > 0 {
+			out.adapterCurrentMa = int(ac)
+		}
+		if wl, hasWL := plist.GetBool(ad, "IsWireless"); hasWL {
+			out.isWireless = wl
+			out.hasWireless = true
+		}
+	}
+	if rc, hasRC := plist.GetInt64(ioReg, "AppleRawCurrentCapacity"); hasRC && rc > 0 {
+		out.rawCurrentMah = int(rc)
 	}
 	var designCap, nominalCap int64
 	if bd, hasBD := plist.AsDict(ioReg["BatteryData"]); hasBD {
@@ -351,6 +452,32 @@ func fetchBatteryHealthViaDiagnostics(ctx context.Context, mux *usbmux.Client, d
 		if nominalCap <= 0 {
 			nominalCap, _ = plist.GetInt64(bd, "FullChargeCapacity")
 		}
+		if ser := plist.GetString(bd, "Serial"); ser != "" {
+			out.batterySerial = ser
+		}
+		if ld, hasLD := plist.AsDict(bd["LifetimeData"]); hasLD {
+			if mt, ok := plist.GetInt64(ld, "MaximumTemperature"); ok && mt > 0 {
+				out.maxTempC = normalizeLifetimeTemp(mt)
+				out.hasMaxTemp = true
+			}
+			if nt, ok := plist.GetInt64(ld, "MinimumTemperature"); ok {
+				out.minTempC = normalizeLifetimeTemp(nt)
+				out.hasMinTemp = true
+			}
+			if at, ok := plist.GetInt64(ld, "AverageTemperature"); ok && at > 0 {
+				out.avgTempC = normalizeLifetimeTemp(at)
+				out.hasAvgTemp = true
+			}
+			if tot, ok := plist.GetInt64(ld, "TotalOperatingTime"); ok && tot > 0 {
+				out.totalOpHours = int(tot)
+			}
+			if hs, ok := plist.GetInt64(ld, "TimeAtHighSoc"); ok && hs > 0 {
+				out.highSocHours = int(hs)
+			}
+		}
+	}
+	if out.batterySerial == "" {
+		out.batterySerial = plist.GetString(ioReg, "Serial")
 	}
 	if designCap <= 0 {
 		designCap, _ = plist.GetInt64(ioReg, "DesignCapacity")

@@ -142,6 +142,7 @@ public final class NestCleanAppStore {
     public var selectedFileEntryID: String?
     public var showInspector = false
     public var showHardwareReport = false
+    public var showBatteryHealthModal = false
     public var showProgressPopover = false
     public var activeDrawer: RightDrawerKind?
     public var showCommandPalette = false
@@ -157,6 +158,9 @@ public final class NestCleanAppStore {
     public private(set) var appSharedFiles: [String: [DeviceFileEntry]] = [:]
     public private(set) var loadingSharedFilesBundleID: String?
     public private(set) var isRunningDeviceVisionTriage = false
+    public private(set) var deviceVisionProgress: (done: Int, total: Int)?
+    public private(set) var visionLocalToRemotePath: [String: String] = [:]
+    public var activeHomeScreenMode = "original"
 
     // MARK: - Dependencies
     private let daemonManager: DaemonProcessManager
@@ -346,7 +350,9 @@ public final class NestCleanAppStore {
         }
     }
 
-    /// Runs local Apple Silicon Vision analysis on a bounded sample of real iPhone photos (screenshots, blur, similar bursts).
+    /// Two-phase smart photo triage across the ENTIRE real iPhone /DCIM catalog:
+    /// Phase A (0s USB): pre-filters all 765+ items to find time-adjacent burst clusters (<= 15s) & exact byte-size duplicate candidates.
+    /// Phase B: pulls those high-probability candidates + newest shots (up to 72 total) and runs local Apple Silicon Vision FeaturePrint + Blur + Screenshot analysis.
     public func runDevicePhotoVisionTriage() async {
         guard !isRunningDeviceVisionTriage else { return }
         guard let udid = overview?.device.udid, let items = deviceMediaIndex?.items, !items.isEmpty else {
@@ -354,40 +360,100 @@ public final class NestCleanAppStore {
             return
         }
         isRunningDeviceVisionTriage = true
-        defer { isRunningDeviceVisionTriage = false }
+        defer {
+            isRunningDeviceVisionTriage = false
+            deviceVisionProgress = nil
+        }
 
-        let candidatePhotos = items.filter { $0.kind == "photo" && $0.byteSize > 0 && $0.byteSize < 25_000_000 }.prefix(24)
-        var localURLs: [URL] = []
-        for item in candidatePhotos {
-            if let res = try? await client.fetchMediaThumbnail(remotePath: item.path, udid: udid), !res.localPath.isEmpty {
-                localURLs.append(URL(fileURLWithPath: res.localPath))
+        let photos = items.filter { $0.kind == "photo" && $0.byteSize > 0 && $0.byteSize < 25_000_000 }
+        guard !photos.isEmpty else {
+            showToast(.info, "未找到符合条件的照片文件")
+            return
+        }
+
+        // Phase A: Full-library metadata pre-filter (burst timestamps <= 15s + exact byte-size duplicates).
+        let iso = ISO8601DateFormatter()
+        let parsed: [(item: DeviceMediaItem, date: Date?)] = photos.map { ($0, iso.date(from: $0.modifiedAt)) }
+        var prioritized: [DeviceMediaItem] = []
+        var seen = Set<String>()
+
+        // 1. Exact byte-size duplicate candidates across the entire library.
+        let bySize = Dictionary(grouping: photos, by: \.byteSize)
+        for (_, group) in bySize where group.count >= 2 {
+            for item in group where seen.insert(item.path).inserted {
+                prioritized.append(item)
             }
         }
-        guard !localURLs.isEmpty else {
+
+        // 2. Time-adjacent burst clusters (<= 15s apart) across the entire library.
+        let timeSorted = parsed.compactMap { p -> (DeviceMediaItem, Date)? in
+            guard let d = p.date else { return nil }
+            return (p.item, d)
+        }.sorted { $0.1 > $1.1 }
+
+        for i in 0..<max(0, timeSorted.count - 1) {
+            let gap = abs(timeSorted[i].1.timeIntervalSince(timeSorted[i + 1].1))
+            if gap <= 15.0 {
+                if seen.insert(timeSorted[i].0.path).inserted { prioritized.append(timeSorted[i].0) }
+                if seen.insert(timeSorted[i + 1].0.path).inserted { prioritized.append(timeSorted[i + 1].0) }
+            }
+        }
+
+        // 3. Top up with newest photos up to 72 total so recent shots & screenshots are always included.
+        for item in photos where prioritized.count < 72 {
+            if seen.insert(item.path).inserted {
+                prioritized.append(item)
+            }
+        }
+        let batch = Array(prioritized.prefix(72))
+
+        var fetchedEntries: [(url: URL, remotePath: String, byteSize: Int64, date: Date)] = []
+        var localToRemote: [String: String] = [:]
+        deviceVisionProgress = (0, batch.count)
+
+        for (idx, item) in batch.enumerated() {
+            if let res = try? await client.fetchMediaThumbnail(remotePath: item.path, udid: udid), !res.localPath.isEmpty {
+                let url = URL(fileURLWithPath: res.localPath)
+                localToRemote[url.path] = item.path
+                fetchedEntries.append((url, item.path, item.byteSize, iso.date(from: item.modifiedAt) ?? Date()))
+            }
+            deviceVisionProgress = (idx + 1, batch.count)
+        }
+
+        guard !fetchedEntries.isEmpty else {
             showToast(.warning, "暂时未能拉取到用于体检的照片样本")
             return
         }
+
+        self.visionLocalToRemotePath = localToRemote
         let analyzer = self.analyzer
         let summary = await Task.detached(priority: .userInitiated) {
-            let assets = localURLs.compactMap { url -> MediaAsset? in
-                let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-                let size: Int64 = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-                let mod = (attrs?[.modificationDate] as? Date) ?? Date()
+            let assets = fetchedEntries.map { e -> MediaAsset in
+                let ext = e.url.pathExtension.lowercased()
+                let isPNG = ext == "png"
                 return MediaAsset(
-                    id: url.lastPathComponent,
-                    filename: url.lastPathComponent,
-                    localURL: url,
-                    kind: .photo,
-                    byteSize: size,
-                    createdAt: mod
+                    id: e.remotePath,
+                    filename: (e.remotePath as NSString).lastPathComponent,
+                    localURL: e.url,
+                    kind: isPNG ? .screenshot : .photo,
+                    byteSize: e.byteSize,
+                    createdAt: e.date
                 )
             }
             return await analyzer.analyze(assets: assets)
         }.value
+
         self.scanSummary = summary
         let blurryCount = summary.bucketItems[.blurryPhotos]?.count ?? 0
         let shotCount = summary.bucketItems[.oldScreenshots]?.count ?? 0
-        showToast(.success, "本机智能体检完成：扫描 \(summary.allItems.count) 张样本，发现 \(summary.similarityGroups.count) 组相似连拍、\(blurryCount) 张模糊、\(shotCount) 张截屏")
+        showToast(
+            .success,
+            "全库预筛 + 视觉体检完成（重点分析 \(summary.allItems.count) 张）：发现 \(summary.similarityGroups.count) 组相似连拍、\(blurryCount) 张模糊、\(shotCount) 张截屏"
+        )
+    }
+
+    public func remotePath(forLocalURL url: URL) -> String? {
+        visionLocalToRemotePath[url.path]
     }
 
     /// Builds proportional Squarified Treemap items directly from real device storage, top apps, and DCIM media.
@@ -1089,22 +1155,54 @@ public final class NestCleanAppStore {
         }
     }
 
-    public func organizeHomeScreenByCategory() async {
+    public func organizeHomeScreen(mode: String = "category") async {
         do {
-            let res = try await client.organizeHomeScreen(udid: overview?.device.udid)
+            let res = try await client.organizeHomeScreen(udid: overview?.device.udid, mode: mode)
             self.homeScreenLayout = res.layout
+            self.activeHomeScreenMode = mode
             if let snaps = try? await client.listHomeScreenSnapshots(udid: overview?.device.udid) {
                 self.homeScreenSnapshots = snaps.snapshots
             }
-            showToast(.success, "已按分类整理主屏幕，并保留还原点")
+            let msg: String
+            switch mode {
+            case "original": msg = "已完整恢复手机最初的多页主屏幕布局"
+            case "heavy_first": msg = "已按占用大户靠前重排主屏幕（底部 Dock 与小组件不变）"
+            case "flatten": msg = "已将文件夹平铺展开为多页视图（保留还原点）"
+            default: msg = "已按分类收纳主屏幕，并保留原始多页基线"
+            }
+            showToast(.success, msg)
         } catch {
-            showToast(.error, "整理失败：\(error.localizedDescription)")
+            showToast(.error, "主屏幕整理失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func organizeHomeScreenByCategory() async {
+        await organizeHomeScreen(mode: "category")
+    }
+
+    public func restoreOriginalHomeScreen() async {
+        await organizeHomeScreen(mode: "original")
+    }
+
+    public func refreshHomeScreenFromDevice() async {
+        do {
+            self.homeScreenLayout = try await client.getHomeScreenLayout(udid: overview?.device.udid, forceRefresh: true)
+            self.activeHomeScreenMode = "original"
+            if let snaps = try? await client.listHomeScreenSnapshots(udid: overview?.device.udid) {
+                self.homeScreenSnapshots = snaps.snapshots
+            }
+            showToast(.success, "已从 iPhone 重新读取最新原始主屏幕布局")
+        } catch {
+            showToast(.error, "读取主屏幕失败：\(error.localizedDescription)")
         }
     }
 
     public func rollbackHomeScreen(snapshotID: String) async {
         do {
             self.homeScreenLayout = try await client.rollbackHomeScreen(snapshotID: snapshotID, udid: overview?.device.udid)
+            if snapshotID == "baseline-original" {
+                self.activeHomeScreenMode = "original"
+            }
             showToast(.info, "已恢复到所选主屏幕布局")
         } catch {
             showToast(.error, "恢复失败：\(error.localizedDescription)")
@@ -1231,6 +1329,7 @@ public final class NestCleanAppStore {
         case "homescreen": router.navigate(to: .homeScreen)
         case "vault", "backup": router.navigate(to: .vault)
         case "hardware": showHardwareReport = true
+        case "battery": showBatteryHealthModal = true
         case "palette": showCommandPalette = true
         default: break
         }

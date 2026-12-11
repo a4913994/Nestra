@@ -67,6 +67,7 @@ type MediaExportParams struct {
 
 type HomeScreenOrganizeParams struct {
 	UDID string `json:"udid,omitempty"`
+	Mode string `json:"mode,omitempty"` // "category" | "heavy_first" | "flatten" | "original"
 }
 
 type HomeScreenOrganizeResult struct {
@@ -728,22 +729,29 @@ func (m *Manager) handleAppsUninstall(ctx context.Context, params json.RawMessag
 }
 
 func (m *Manager) handleHomeScreenGet(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
-	var p OverviewParams
+	var p struct {
+		UDID         string `json:"udid,omitempty"`
+		ForceRefresh bool   `json:"force_refresh,omitempty"`
+	}
 	if len(params) > 0 {
 		_ = json.Unmarshal(params, &p)
 	}
 	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
-		m.mu.RLock()
-		cachedApps := m.appsCache[dev.UDID].apps
-		m.mu.RUnlock()
-		if len(cachedApps) == 0 {
-			if entry, ok := m.loadPersistedApps(dev.UDID); ok {
-				cachedApps = entry.apps
+		if p.ForceRefresh || !m.homeScreens.HasLayout(dev.UDID) {
+			m.mu.RLock()
+			cachedApps := m.appsCache[dev.UDID].apps
+			m.mu.RUnlock()
+			if len(cachedApps) == 0 {
+				if entry, ok := m.loadPersistedApps(dev.UDID); ok {
+					cachedApps = entry.apps
+				}
+			}
+			if realLayout, err := services.FetchRealHomeScreenLayout(ctx, m.mux, *dev, cachedApps); err == nil && len(realLayout.Pages) > 0 {
+				m.homeScreens.SeedRealBaseline(dev.UDID, realLayout, p.ForceRefresh)
+				return realLayout, nil
 			}
 		}
-		if realLayout, err := services.FetchRealHomeScreenLayout(ctx, m.mux, *dev, cachedApps); err == nil && len(realLayout.Pages) > 0 {
-			return realLayout, nil
-		}
+		return m.homeScreens.GetLayout(dev.UDID), nil
 	}
 	udid := m.effectiveUDID(ctx, p.UDID)
 	return m.homeScreens.GetLayout(udid), nil
@@ -755,9 +763,64 @@ func (m *Manager) handleHomeScreenOrganize(ctx context.Context, params json.RawM
 		_ = json.Unmarshal(params, &p)
 	}
 	udid := m.effectiveUDID(ctx, p.UDID)
-	current := m.homeScreens.GetLayout(udid)
-	organized := services.OrganizeByCategory(current)
-	snap, err := m.homeScreens.SaveSnapshotAndApply(udid, "按分类整理前自动快照", organized)
+
+	// Ensure real baseline is seeded before first organization so original multi-page view is NEVER lost!
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		udid = dev.UDID
+		if !m.homeScreens.HasLayout(dev.UDID) {
+			m.mu.RLock()
+			cachedApps := m.appsCache[dev.UDID].apps
+			m.mu.RUnlock()
+			if len(cachedApps) == 0 {
+				if entry, ok := m.loadPersistedApps(dev.UDID); ok {
+					cachedApps = entry.apps
+				}
+			}
+			if realLayout, err := services.FetchRealHomeScreenLayout(ctx, m.mux, *dev, cachedApps); err == nil && len(realLayout.Pages) > 0 {
+				m.homeScreens.SeedRealBaseline(dev.UDID, realLayout, true)
+			}
+		}
+	}
+
+	if p.Mode == "original" {
+		if restored, err := m.homeScreens.Rollback(udid, "baseline-original"); err == nil {
+			return HomeScreenOrganizeResult{Layout: restored}, nil
+		}
+		if base, ok := m.homeScreens.GetBaseline(udid); ok {
+			m.homeScreens.SeedRealBaseline(udid, base, true)
+			return HomeScreenOrganizeResult{Layout: base}, nil
+		}
+	}
+
+	// Always organize from the clean baseline when available (prevents double-folding folders!).
+	sourceLayout := m.homeScreens.GetLayout(udid)
+	if base, ok := m.homeScreens.GetBaseline(udid); ok {
+		sourceLayout = base
+	}
+
+	appSizes := make(map[string]int64)
+	m.mu.RLock()
+	for _, a := range m.appsCache[udid].apps {
+		appSizes[a.BundleID] = a.TotalDiskBytes
+	}
+	m.mu.RUnlock()
+
+	mode := p.Mode
+	if mode == "" {
+		mode = "category"
+	}
+	labelMap := map[string]string{
+		"category":    "按分类收纳前自动快照",
+		"heavy_first": "按大户排序前自动快照",
+		"flatten":     "平铺展开前自动快照",
+	}
+	label := labelMap[mode]
+	if label == "" {
+		label = "整理前自动快照"
+	}
+
+	organized := services.OrganizeByMode(sourceLayout, mode, appSizes)
+	snap, err := m.homeScreens.SaveSnapshotAndApply(udid, label, organized)
 	if err != nil {
 		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
 	}
