@@ -81,6 +81,8 @@ public struct CinemaReviewOverlayView: View {
         VStack(spacing: 0) {
             topHeader
 
+            darkroomPreflightBanner
+
             if let msg = closureMessage {
                 closureResultBanner(msg)
             }
@@ -354,6 +356,67 @@ public struct CinemaReviewOverlayView: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
+    }
+
+    @ViewBuilder
+    private var darkroomPreflightBanner: some View {
+        switch store.photoDeletionPreflight {
+        case .iCloudNeedsSetup:
+            HStack(spacing: 10) {
+                Circle().fill(NestColors.amber).frame(width: 7, height: 7)
+                Text("提前提示：此 iPhone 开启了「iCloud 照片」，苹果禁用 USB 直删。建议现在就选好删除通道，免得筛完删不掉：")
+                    .font(NestFont.caption)
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(1)
+                Spacer()
+                Button("授权本机照片库（方案 1）") {
+                    Task { await store.requestMacPhotoLibraryAccessForDeletion() }
+                }
+                .buttonStyle(.plain)
+                .font(NestFont.captionMedium)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4.5)
+                .background(NestColors.persimmon, in: Capsule())
+
+                Button("手机快捷指令（方案 2）") {
+                    store.showPhotoDeleteHandoffModal = true
+                }
+                .buttonStyle(.plain)
+                .font(NestFont.caption)
+                .foregroundStyle(.white.opacity(0.85))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4.5)
+                .background(Color.white.opacity(0.14), in: Capsule())
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 8)
+            .background(NestColors.amber.opacity(0.16))
+
+        case .deviceLocked:
+            HStack(spacing: 10) {
+                Circle().fill(NestColors.amber).frame(width: 7, height: 7)
+                Text("iPhone 处于锁屏状态，请解锁屏幕或授权本机照片库以启用自动删除闭环。")
+                    .font(NestFont.caption)
+                    .foregroundStyle(.white.opacity(0.88))
+                Spacer()
+                Button("重新检测") {
+                    Task { await store.runPhotoDeletionPreflight() }
+                }
+                .buttonStyle(.plain)
+                .font(NestFont.captionMedium)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.white.opacity(0.16), in: Capsule())
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 8)
+            .background(NestColors.amber.opacity(0.16))
+
+        default:
+            EmptyView()
+        }
     }
 
     private func closureResultBanner(_ text: String) -> some View {
@@ -784,8 +847,12 @@ public struct CinemaReviewOverlayView: View {
                     .padding(.vertical, 7)
                     .background(Color.white.opacity(0.18), in: Capsule())
 
-                    Button("归档核对并删除手机原件") {
-                        showConfirmDeleteAlert = true
+                    Button(store.photoDeletionPreflight.shortActionLabel) {
+                        if store.photoDeletionPreflight.isAutoDeleteReady {
+                            showConfirmDeleteAlert = true
+                        } else {
+                            executeDirectClosure(releaseFromPhone: true)
+                        }
                     }
                     .buttonStyle(.plain)
                     .font(NestFont.captionMedium)

@@ -140,6 +140,9 @@ public struct PhotoLibraryView: View {
                     .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                 }
 
+                // Proactive Photo Deletion Channel Preflight Banner (shows BEFORE user spends time curating!)
+                photoDeletionPreflightStrip
+
                 if let summary = store.scanSummary, !summary.allItems.isEmpty {
                     HStack(spacing: 12) {
                         Circle().fill(NestColors.persimmon).frame(width: 6.5, height: 6.5)
@@ -370,6 +373,119 @@ public struct PhotoLibraryView: View {
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 16)
+        }
+    }
+
+    @ViewBuilder
+    private var photoDeletionPreflightStrip: some View {
+        switch store.photoDeletionPreflight {
+        case .usbDirectReady:
+            HStack(spacing: 8) {
+                Circle().fill(NestColors.celadon).frame(width: 6.5, height: 6.5)
+                Text("删除通道已就绪：支持归档核对后通过 USB 直接安全释放手机原件。")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textSecondary)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+        case .iCloudMacPhotoKitReady:
+            HStack(spacing: 8) {
+                Circle().fill(NestColors.celadon).frame(width: 6.5, height: 6.5)
+                Text("iCloud 同步删已就绪（方案 1）：归档校验通过后将自动通过本机照片库移入 30 天「最近删除」，手机同步清理。")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textSecondary)
+                Spacer()
+                Button("手机快捷指令 ›") { store.showPhotoDeleteHandoffModal = true }
+                    .buttonStyle(.plain)
+                    .font(NestFont.captionMedium)
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+        case .iCloudNeedsSetup:
+            HStack(spacing: 10) {
+                Circle().fill(NestColors.amber).frame(width: 7, height: 7)
+                Text("提前提示：检测到手机开启了「iCloud 照片」，苹果禁用 USB 直删。开始整理前建议先开启同步删除通道：")
+                    .font(NestFont.captionMedium)
+                    .foregroundStyle(NestColors.textPrimary)
+                    .lineLimit(1)
+                Spacer()
+                Button("授权本机照片库（推荐）") {
+                    Task { await store.requestMacPhotoLibraryAccessForDeletion() }
+                }
+                .buttonStyle(NestPrimaryButtonStyle(compact: true))
+
+                Button("手机快捷指令（方案 2）") {
+                    store.showPhotoDeleteHandoffModal = true
+                }
+                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(NestColors.amber.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+        case .deviceLocked:
+            HStack(spacing: 10) {
+                Circle().fill(NestColors.amber).frame(width: 7, height: 7)
+                Text("提前提示：iPhone 当前处于锁屏状态，请解锁屏幕以检测 USB/iCloud 删除通道，或先授权本机照片库。")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textPrimary)
+                Spacer()
+                Button("重新检测") {
+                    Task { await store.runPhotoDeletionPreflight() }
+                }
+                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                Button("授权本机照片库") {
+                    Task { await store.requestMacPhotoLibraryAccessForDeletion() }
+                }
+                .buttonStyle(NestPrimaryButtonStyle(compact: true))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(NestColors.amber.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+        case .checking:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.mini)
+                Text("正在提前检测手机照片删除通道（USB 直删 / iCloud 照片库）…")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+
+        case .unavailable:
+            if store.overview?.device.isDemo == false {
+                HStack(spacing: 10) {
+                    Circle().fill(NestColors.amber).frame(width: 7, height: 7)
+                    Text("提前提示：未获取到 USB 相册直删权限（手机可能处于锁屏或已开启 iCloud 照片），可先选定同步删除通道：")
+                        .font(NestFont.caption)
+                        .foregroundStyle(NestColors.textPrimary)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("重新检测") {
+                        Task { await store.runPhotoDeletionPreflight() }
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                    Button("授权本机照片库（方案 1）") {
+                        Task { await store.requestMacPhotoLibraryAccessForDeletion() }
+                    }
+                    .buttonStyle(NestPrimaryButtonStyle(compact: true))
+                    Button("手机快捷指令") {
+                        store.showPhotoDeleteHandoffModal = true
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(NestColors.amber.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
         }
     }
 

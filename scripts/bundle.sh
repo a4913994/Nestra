@@ -77,6 +77,10 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
   <string>14.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>NestClean 仅在你确认无损归档并校验原图后，通过本机照片库将对应照片安全移入 30 天「最近删除」，以支持开启 iCloud 照片的 iPhone 同步清理。</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>NestClean 仅用于本机 Mac 与同一局域网内的 iPhone 伴侣应用之间进行加密清理清单传输。</string>
 </dict>
 </plist>
 PLIST

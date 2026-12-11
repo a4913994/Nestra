@@ -54,11 +54,42 @@ public actor CompanionPhotoDeletionCoordinator {
         guard status == .authorized || status == .limited else {
             throw CompanionDeleteError.photoLibraryUnauthorized
         }
-        let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
         var assetsToDelete: [PHAsset] = []
+        var matchedKeys = Set<String>()
+
+        // 1. Try direct localIdentifier match first.
+        let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
         fetchResult.enumerateObjects { asset, _, _ in
             assetsToDelete.append(asset)
+            matchedKeys.insert(asset.localIdentifier)
         }
+
+        // 2. Fallback to exact filename + byteSize match for Mac-exported batches (where id is /DCIM/... path).
+        let remaining = items.filter { !matchedKeys.contains($0.id) }
+        if !remaining.isEmpty {
+            let byName = Dictionary(grouping: remaining) { $0.filename.lowercased() }
+            let allAssets = PHAsset.fetchAssets(with: nil)
+            allAssets.enumerateObjects { asset, _, stop in
+                let resources = PHAssetResource.assetResources(for: asset)
+                for res in resources {
+                    let lower = res.originalFilename.lowercased()
+                    guard let candidates = byName[lower] else { continue }
+                    let resSize = (res.value(forKey: "fileSize") as? NSNumber)?.int64Value
+                    for cand in candidates where !matchedKeys.contains(cand.id) {
+                        if resSize == nil || resSize == 0 || resSize == cand.byteSize {
+                            matchedKeys.insert(cand.id)
+                            assetsToDelete.append(asset)
+                            break
+                        }
+                    }
+                }
+                if matchedKeys.count == items.count {
+                    stop.pointee = true
+                }
+            }
+        }
+
+        guard !assetsToDelete.isEmpty else { return 0 }
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest.deleteAssets(assetsToDelete as NSFastEnumeration)
         }

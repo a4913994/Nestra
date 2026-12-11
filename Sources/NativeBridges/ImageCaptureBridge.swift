@@ -14,6 +14,13 @@ public struct DiscoveredCameraInfo: Sendable, Equatable, Identifiable {
     }
 }
 
+public enum USBCameraDeleteCapability: String, Sendable, Equatable {
+    case usbDirectReady
+    case iCloudRestricted
+    case deviceLocked
+    case unavailable
+}
+
 public struct SafeCameraDeleteOutcome: Sendable, Equatable {
     public let requestedCount: Int
     public let deletedCount: Int
@@ -65,6 +72,49 @@ public final class ImageCaptureBridge: NSObject, ICDeviceBrowserDelegate, ICCame
 
     public func stop() {
         browser.stop()
+    }
+
+    /// Lightweight proactive preflight probe: detects BEFORE user spends time curating photos
+    /// whether this USB iPhone permits direct PTP deletion or has iCloud Photos enabled / screen locked.
+    public func probeUSBCameraDeleteCapability() async -> USBCameraDeleteCapability {
+        // Poll browser.devices briefly (up to 2.5s in 250ms steps) while ICDeviceBrowser enumerates USB PTP camera.
+        for _ in 0..<10 {
+            if !(browser.devices ?? []).compactMap({ $0 as? ICCameraDevice }).isEmpty {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        guard let camera = (browser.devices ?? []).compactMap({ $0 as? ICCameraDevice }).first else {
+            return .unavailable
+        }
+
+        let camID = camera.uuidString ?? camera.name ?? "iphone"
+        camera.delegate = self
+
+        if !camera.hasOpenSession {
+            _ = await withCheckedContinuation { (cont: CheckedContinuation<Error?, Never>) in
+                camera.requestOpenSession { err in
+                    cont.resume(returning: err)
+                }
+            }
+        }
+
+        if camera.isAccessRestrictedAppleDevice {
+            return .deviceLocked
+        }
+
+        // Wait up to 4 seconds for Apple PTP capabilities to finalize.
+        if !catalogReadyIDs.contains(camID) && !camera.capabilities.contains("ICCameraDeviceCanDeleteOneFile") {
+            _ = await waitForCatalogReady(cameraID: camID, timeoutSeconds: 4.0)
+        }
+
+        if camera.isAccessRestrictedAppleDevice {
+            return .deviceLocked
+        }
+        if camera.capabilities.contains("ICCameraDeviceCanDeleteOneFile") {
+            return .usbDirectReady
+        }
+        return .iCloudRestricted
     }
 
     /// Safely deletes verified archived media files from the connected iPhone via ImageCaptureCore.

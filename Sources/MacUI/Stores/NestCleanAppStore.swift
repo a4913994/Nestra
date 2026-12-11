@@ -6,6 +6,33 @@ import MediaEngine
 import NativeBridges
 import Observation
 
+public enum PhotoDeletionPreflight: Equatable, Sendable {
+    case checking
+    case usbDirectReady
+    case iCloudMacPhotoKitReady
+    case iCloudNeedsSetup(macAuth: MacPhotoAuthState)
+    case deviceLocked
+    case unavailable
+
+    public var isAutoDeleteReady: Bool {
+        switch self {
+        case .usbDirectReady, .iCloudMacPhotoKitReady: return true
+        default: return false
+        }
+    }
+
+    public var shortActionLabel: String {
+        switch self {
+        case .usbDirectReady:
+            return "归档核对并 USB 删除手机原件"
+        case .iCloudMacPhotoKitReady:
+            return "归档核对并同步移入「最近删除」"
+        case .iCloudNeedsSetup, .deviceLocked, .unavailable, .checking:
+            return "归档核对并生成手机待删清单"
+        }
+    }
+}
+
 public struct ToastMessage: Equatable, Sendable {
     public enum Level: Sendable { case info, success, warning, error }
     public let level: Level
@@ -148,8 +175,9 @@ public final class NestCleanAppStore {
     public var showCommandPalette = false
     public var showCinemaReview = false
     public var showStandaloneMacCleaner = false
+    public var showPhotoDeleteHandoffModal = false
 
-    // MARK: - Dual Cleanup, Shared Files & Real Vision Device Triage
+    // MARK: - Dual Cleanup, Shared Files, Real Vision Triage & Proactive Photo Deletion Preflight
     public private(set) var cleanupScan: CleanupScanResult?
     public private(set) var isScanningCleanup = false
     public private(set) var isExecutingCleanup = false
@@ -163,6 +191,8 @@ public final class NestCleanAppStore {
     public private(set) var triagedMediaPaths: Set<String> = []
     public private(set) var handledMediaPaths: Set<String> = []
     public private(set) var lastMediaDeleteOutcome: SafeCameraDeleteOutcome?
+    public private(set) var photoDeletionPreflight: PhotoDeletionPreflight = .checking
+    public private(set) var lastCompanionDeleteBatch: CompanionDeleteBatchExport?
     public var activeHomeScreenMode = "original"
 
     // MARK: - Dependencies
@@ -274,6 +304,49 @@ public final class NestCleanAppStore {
         }
     }
 
+    /// Proactive preflight probe: runs automatically on real iPhone connect (zero permission popups!)
+    /// so users know BEFORE curating photos whether USB Direct Delete, Mac PhotoKit iCloud Delete, or Shortcuts Handoff will be used.
+    public func runPhotoDeletionPreflight() async {
+        guard let ov = overview, !ov.device.isDemo, !isSandboxPreview else {
+            photoDeletionPreflight = .usbDirectReady
+            return
+        }
+        photoDeletionPreflight = .checking
+        let usbCap = await imageCaptureBridge.probeUSBCameraDeleteCapability()
+        let macAuth = MacPhotoLibraryBridge.authorizationState()
+
+        switch usbCap {
+        case .usbDirectReady:
+            photoDeletionPreflight = .usbDirectReady
+        case .deviceLocked:
+            photoDeletionPreflight = (macAuth == .authorized || macAuth == .limited) ? .iCloudMacPhotoKitReady : .deviceLocked
+        case .iCloudRestricted:
+            if macAuth == .authorized || macAuth == .limited {
+                photoDeletionPreflight = .iCloudMacPhotoKitReady
+            } else {
+                photoDeletionPreflight = .iCloudNeedsSetup(macAuth: macAuth)
+            }
+        case .unavailable:
+            if macAuth == .authorized || macAuth == .limited {
+                photoDeletionPreflight = .iCloudMacPhotoKitReady
+            } else {
+                photoDeletionPreflight = .unavailable
+            }
+        }
+    }
+
+    /// Explicit user action for Scheme 1: request macOS PhotoKit read-write access so iCloud-enabled iPhones can auto-sync deletions.
+    public func requestMacPhotoLibraryAccessForDeletion() async {
+        let state = await MacPhotoLibraryBridge.requestAuthorization()
+        if state == .authorized || state == .limited {
+            photoDeletionPreflight = .iCloudMacPhotoKitReady
+            showToast(.success, "已授权本机照片库：后续归档核对后将自动移入 iCloud 30 天「最近删除」")
+        } else {
+            photoDeletionPreflight = .iCloudNeedsSetup(macAuth: state)
+            showToast(.warning, "未获得本机「照片」权限，可前往系统设置开启或直接使用方案 2「手机快捷指令」")
+        }
+    }
+
     @discardableResult
     public func exportStagedMediaVerified(remotePaths: [String], releaseFromPhone: Bool) async -> SafeCameraDeleteOutcome? {
         guard !remotePaths.isEmpty else { return nil }
@@ -297,9 +370,13 @@ public final class NestCleanAppStore {
             transaction.statusLine = "正在逐文件核对字节大小与 SHA-256 完整性…"
 
             // Verify every exported file exists on disk with exact byte count & non-empty SHA-256.
+            let iso = ISO8601DateFormatter()
+            let indexByPath = Dictionary(uniqueKeysWithValues: (deviceMediaIndex?.items ?? []).map { ($0.path, $0) })
             var verifiedFilenames = Set<String>()
             var verifiedRemotePaths = Set<String>()
             var remoteByLowerName: [String: String] = [:]
+            var verifiedSpecs: [VerifiedPhotoMatchSpec] = []
+
             for receipt in res.exported {
                 let attrs = try? FileManager.default.attributesOfItem(atPath: receipt.localPath)
                 let sizeNum = attrs?[.size] as? NSNumber
@@ -309,6 +386,14 @@ public final class NestCleanAppStore {
                     verifiedFilenames.insert(fname)
                     verifiedRemotePaths.insert(receipt.remotePath)
                     remoteByLowerName[fname.lowercased()] = receipt.remotePath
+                    let createdDate = indexByPath[receipt.remotePath].flatMap { iso.date(from: $0.modifiedAt) }
+                    verifiedSpecs.append(VerifiedPhotoMatchSpec(
+                        remotePath: receipt.remotePath,
+                        filename: fname,
+                        byteSize: receipt.byteSize,
+                        sha256: receipt.sha256,
+                        createdAt: createdDate
+                    ))
                 }
             }
 
@@ -327,27 +412,87 @@ public final class NestCleanAppStore {
             if releaseFromPhone {
                 transaction.stage = .awaitingDeleteConfirm
                 transaction.progress = 0.82
-                transaction.statusLine = "校验全部通过，正在同步手机相册目录并安全删除原件…"
-                let outcome = await imageCaptureBridge.deleteVerifiedMediaFiles(filenames: verifiedFilenames)
-                deleteOutcome = outcome
-                self.lastMediaDeleteOutcome = outcome
-                finalSummary = outcome.message
-                for delName in outcome.deletedFilenames {
-                    if let rp = remoteByLowerName[delName.lowercased()] {
-                        actuallyDeletedRemotePaths.insert(rp)
-                    }
+
+                if photoDeletionPreflight == .checking {
+                    await runPhotoDeletionPreflight()
                 }
-                if outcome.deletedCount == 0 {
-                    toastLevel = .warning
-                } else if outcome.deletedCount < verifiedFilenames.count {
-                    toastLevel = .warning
+
+                switch photoDeletionPreflight {
+                case .usbDirectReady:
+                    transaction.statusLine = "校验全部通过，正在通过 USB 安全删除原件…"
+                    let outcome = await imageCaptureBridge.deleteVerifiedMediaFiles(filenames: verifiedFilenames)
+                    deleteOutcome = outcome
+                    self.lastMediaDeleteOutcome = outcome
+                    finalSummary = outcome.message
+                    for delName in outcome.deletedFilenames {
+                        if let rp = remoteByLowerName[delName.lowercased()] {
+                            actuallyDeletedRemotePaths.insert(rp)
+                        }
+                    }
+                    if outcome.deletedCount < verifiedFilenames.count {
+                        toastLevel = .warning
+                    }
+
+                case .iCloudMacPhotoKitReady:
+                    // Scheme 1: Move matched verified photos into iCloud 30-day "Recently Deleted" via macOS PhotoKit!
+                    transaction.statusLine = "校验通过，正在通过本机照片库安全移入 30 天「最近删除」…"
+                    let macOutcome = await MacPhotoLibraryBridge.deleteVerifiedArchivedPhotos(verifiedSpecs)
+                    finalSummary = macOutcome.message
+                    for delName in macOutcome.deletedFilenames {
+                        if let rp = remoteByLowerName[delName.lowercased()] {
+                            actuallyDeletedRemotePaths.insert(rp)
+                        }
+                    }
+                    let bridged = SafeCameraDeleteOutcome(
+                        requestedCount: macOutcome.requestedCount,
+                        deletedCount: macOutcome.deletedCount,
+                        deletedFilenames: macOutcome.deletedFilenames,
+                        lockedCount: macOutcome.unmatchedFilenames.count,
+                        catalogCount: macOutcome.matchedCount,
+                        message: macOutcome.message
+                    )
+                    deleteOutcome = bridged
+                    self.lastMediaDeleteOutcome = bridged
+
+                    if !macOutcome.unmatchedFilenames.isEmpty {
+                        // Automatically prepare Scheme 2 handoff batch for any photos not yet synced on this Mac!
+                        let unmatchedSet = Set(macOutcome.unmatchedFilenames.map { $0.lowercased() })
+                        let remainingSpecs = verifiedSpecs.filter { unmatchedSet.contains($0.filename.lowercased()) }
+                        if let exportedBatch = try? CompanionDeleteHandoff.exportDeleteBatch(specs: remainingSpecs, archiveDirectory: archiveDirectory) {
+                            self.lastCompanionDeleteBatch = exportedBatch
+                            CompanionDeleteHandoff.copyFilenamesToUniversalClipboard(exportedBatch.filenames)
+                            if macOutcome.deletedCount == 0 {
+                                self.showPhotoDeleteHandoffModal = true
+                            }
+                        }
+                        toastLevel = .warning
+                    }
+
+                case .iCloudNeedsSetup, .deviceLocked, .unavailable, .checking:
+                    // Scheme 2: Export verified Shortcuts / CompanionIOS deletion batch + copy to Universal Clipboard!
+                    transaction.statusLine = "校验通过，正在生成手机快捷指令 / 伴侣待删清单…"
+                    if let exportedBatch = try? CompanionDeleteHandoff.exportDeleteBatch(specs: verifiedSpecs, archiveDirectory: archiveDirectory) {
+                        self.lastCompanionDeleteBatch = exportedBatch
+                        CompanionDeleteHandoff.copyFilenamesToUniversalClipboard(exportedBatch.filenames)
+                        self.showPhotoDeleteHandoffModal = true
+                        finalSummary = "已无损归档 \(verifiedSpecs.count) 张至 Mac，待删清单已复制到通用剪贴板（可通过手机快捷指令一键删入「最近删除」）"
+                        toastLevel = .info
+                    } else {
+                        finalSummary = "已无损归档 \(verifiedSpecs.count) 张至 Mac；手机端开启了 iCloud 照片，请授权本机照片库或使用手机快捷指令删除。"
+                        toastLevel = .warning
+                    }
+                    let outcome = SafeCameraDeleteOutcome(
+                        requestedCount: verifiedSpecs.count,
+                        deletedCount: 0,
+                        lockedCount: verifiedSpecs.count,
+                        message: finalSummary
+                    )
+                    deleteOutcome = outcome
+                    self.lastMediaDeleteOutcome = outcome
                 }
             }
 
-            // Closed-loop state reconciliation:
-            // 1) Mark all verified archived/deleted remotePaths as handled so Darkroom NEVER shows them again!
-            // 2) Prune scanSummary immediately (dropping emptied groups & handled clutter items).
-            // 3) Remove staged paths & force-refresh real /DCIM index + overview from device!
+            // Closed-loop state reconciliation: prune handled items immediately so Darkroom NEVER shows them again!
             pruneHandledMedia(archivedOrHandled: verifiedRemotePaths, deletedFromPhone: actuallyDeletedRemotePaths)
 
             let deletedBytes: Int64 = res.exported
@@ -381,7 +526,6 @@ public final class NestCleanAppStore {
                 }
             }
 
-            // Force-refresh live /DCIM catalog (bypassing 3-min daemon cache) & storage overview.
             if !actuallyDeletedRemotePaths.isEmpty {
                 await refreshDeviceMediaIndex(forceRefresh: true)
                 if let udid = overview?.device.udid, let freshOv = try? await client.deviceOverview(udid: udid) {
@@ -794,10 +938,16 @@ public final class NestCleanAppStore {
         // 1. Native Apple ImageCaptureCore USB camera attach trigger (zero polling, 0% idle CPU).
         imageCaptureBridge.onCamerasChanged = { [weak self] cameras in
             guard let self else { return }
-            if !cameras.isEmpty && (self.handshakePhase != .ready || self.isSandboxPreview) {
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(350))
-                    await self.evaluateConnectionState()
+            if !cameras.isEmpty {
+                if self.handshakePhase != .ready || self.isSandboxPreview {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(350))
+                        await self.evaluateConnectionState()
+                    }
+                } else if self.photoDeletionPreflight == .unavailable || self.photoDeletionPreflight == .checking || self.photoDeletionPreflight == .deviceLocked {
+                    Task { @MainActor in
+                        await self.runPhotoDeletionPreflight()
+                    }
                 }
             }
         }
@@ -946,6 +1096,9 @@ public final class NestCleanAppStore {
         rebuildMissionPlan()
         Task { [weak self] in
             await self?.refreshDeviceMediaIndex()
+        }
+        Task { [weak self] in
+            await self?.runPhotoDeletionPreflight()
         }
     }
 

@@ -68,4 +68,60 @@ final class NativeBridgesTests: XCTestCase {
             // Expected AES-GCM authentication failure
         }
     }
+
+    func testMacPhotoLibraryExactMatchingPreventsFalseDelete() {
+        let now = Date()
+        let spec = VerifiedPhotoMatchSpec(
+            remotePath: "/DCIM/104APPLE/IMG_2480.JPG",
+            filename: "IMG_2480.JPG",
+            byteSize: 2_345_678,
+            sha256: String(repeating: "a", count: 64),
+            createdAt: now
+        )
+
+        // Exact case-insensitive filename + exact byte size => match.
+        XCTAssertTrue(MacPhotoLibraryBridge.matchesSpec(
+            resourceFilename: "img_2480.jpg",
+            resourceByteSize: 2_345_678,
+            assetCreationDate: now.addingTimeInterval(3600),
+            spec: spec
+        ))
+
+        // Same filename from a different year with different byte size => MUST reject to prevent false deletion!
+        XCTAssertFalse(MacPhotoLibraryBridge.matchesSpec(
+            resourceFilename: "IMG_2480.JPG",
+            resourceByteSize: 9_876_543,
+            assetCreationDate: now.addingTimeInterval(-86400 * 365),
+            spec: spec
+        ))
+
+        // Different filename => reject.
+        XCTAssertFalse(MacPhotoLibraryBridge.matchesSpec(
+            resourceFilename: "IMG_9999.JPG",
+            resourceByteSize: 2_345_678,
+            assetCreationDate: now,
+            spec: spec
+        ))
+    }
+
+    func testCompanionDeleteHandoffExportsTextAndSHA256Batch() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("nc-handoff-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let sha = String(repeating: "f", count: 64)
+        let specs = [
+            VerifiedPhotoMatchSpec(remotePath: "/DCIM/100APPLE/IMG_0001.JPG", filename: "IMG_0001.JPG", byteSize: 123456, sha256: sha),
+            VerifiedPhotoMatchSpec(remotePath: "/DCIM/100APPLE/IMG_0002.HEIC", filename: "IMG_0002.HEIC", byteSize: 654321, sha256: sha),
+        ]
+        let exported = try CompanionDeleteHandoff.exportDeleteBatch(specs: specs, archiveDirectory: tmp)
+        XCTAssertEqual(exported.filenames, ["IMG_0001.JPG", "IMG_0002.HEIC"])
+        let txt = try String(contentsOf: exported.textListURL, encoding: .utf8)
+        XCTAssertTrue(txt.contains("IMG_0001.JPG"))
+        XCTAssertTrue(txt.contains("IMG_0002.HEIC"))
+
+        let jsonData = try Data(contentsOf: exported.jsonBatchURL)
+        let decoded = try JSONDecoder().decode([CompanionDeleteBatchItem].self, from: jsonData)
+        XCTAssertEqual(decoded.count, 2)
+        XCTAssertEqual(decoded[0].verifiedMacSHA256, sha)
+    }
 }

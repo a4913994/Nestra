@@ -108,6 +108,16 @@ public struct NestCleanRootView: View {
                 )
             }
 
+            // Scheme 1 + Scheme 2 iCloud Photo Deletion Bridge Modal
+            if store.showPhotoDeleteHandoffModal {
+                Color.black.opacity(resolvedScheme == .dark ? 0.48 : 0.22)
+                    .ignoresSafeArea()
+                    .onTapGesture { store.showPhotoDeleteHandoffModal = false }
+                PhotoDeleteHandoffModalView(store: store) {
+                    store.showPhotoDeleteHandoffModal = false
+                }
+            }
+
             // Instant 0ms ⌘K Command Palette
             if store.showCommandPalette {
                 Color.black.opacity(resolvedScheme == .dark ? 0.42 : 0.20)
@@ -143,6 +153,10 @@ public struct NestCleanRootView: View {
             }
             if store.showBatteryHealthModal {
                 store.showBatteryHealthModal = false
+                return .handled
+            }
+            if store.showPhotoDeleteHandoffModal {
+                store.showPhotoDeleteHandoffModal = false
                 return .handled
             }
             if store.showCinemaReview {
