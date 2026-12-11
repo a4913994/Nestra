@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nestclean/daemon/internal/ipc"
+	"github.com/nestclean/daemon/internal/protocol/plist"
 	"github.com/nestclean/daemon/internal/services"
 	"github.com/nestclean/daemon/internal/store"
 	"github.com/nestclean/daemon/internal/transport/usbmux"
@@ -1036,7 +1037,52 @@ func (m *Manager) handleBackupRun(ctx context.Context, params json.RawMessage) (
 		name = "iPhone"
 	}
 	cfg := m.backups.GetConfig()
-	rec, err := m.backups.CreateBackupRecord(udid, name, cfg)
+
+	// Gather real device artifacts (apps list, real Home Screen layout + raw plist, diagnostics, and /Downloads files)!
+	payload := services.DeviceArchivePayload{
+		Apps: m.cachedAppsFor(udid),
+	}
+	if base, ok := m.homeScreens.GetBaseline(udid); ok {
+		hs := services.HydrateHomeScreenMetadata(base, payload.Apps)
+		payload.HomeScreen = &hs
+	}
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		udid = dev.UDID
+		if rawState, err := services.FetchRawIconState(ctx, m.mux, *dev); err == nil {
+			if xmlBytes, mErr := plist.MarshalXML(rawState); mErr == nil {
+				payload.RawHomeScreenPlist = xmlBytes
+			}
+		}
+		if ov, err := services.FetchOverview(ctx, m.mux, *dev); err == nil && ov != nil {
+			if ov.Device.Name != "" {
+				name = ov.Device.Name
+			}
+			payload.DiagnosticsSummary = map[string]any{
+				"device":   ov.Device,
+				"storage":  ov.Storage,
+				"battery":  ov.Battery,
+				"evidence": ov.Evidence,
+				"captured": time.Now().UTC().Format(time.RFC3339),
+			}
+		}
+		// Also archive any real files inside AFC /Downloads (up to 40 files) into the backup directory.
+		if dlEntries, err := services.ListAFCFiles(ctx, m.mux, *dev, "/Downloads"); err == nil {
+			var remotePaths []string
+			for _, e := range dlEntries {
+				if !e.IsDirectory && e.ByteSize > 0 && len(remotePaths) < 40 {
+					remotePaths = append(remotePaths, e.Path)
+				}
+			}
+			if len(remotePaths) > 0 {
+				dlDest := filepath.Join(cfg.DestinationPath, udid, "Downloads")
+				if exp, expErr := services.ExportAFCMediaFiles(ctx, m.mux, *dev, remotePaths, dlDest); expErr == nil {
+					payload.ExportedFilesCount = len(exp.Exported)
+				}
+			}
+		}
+	}
+
+	rec, err := m.backups.CreateDeviceArchiveSnapshot(udid, name, cfg, payload)
 	if err != nil {
 		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
 	}

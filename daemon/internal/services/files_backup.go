@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -239,8 +240,23 @@ func (bm *BackupManager) DeleteBackup(ctx context.Context, backupID string) erro
 	return bm.store.SaveJSON("backups-index.json", filtered)
 }
 
-// CreateBackupRecord writes a verified backup manifest to the configured internal or external SSD directory.
+// DeviceArchivePayload holds real device artifacts captured during a NestClean Archive Snapshot.
+type DeviceArchivePayload struct {
+	Apps               []InstalledApp
+	HomeScreen         *HomeScreenLayout
+	RawHomeScreenPlist []byte
+	DiagnosticsSummary map[string]any
+	ExportedFilesCount int
+}
+
+// CreateBackupRecord writes a verified archive manifest to the configured internal or external SSD directory.
 func (bm *BackupManager) CreateBackupRecord(udid, deviceName string, cfg BackupConfig) (BackupRecord, error) {
+	return bm.CreateDeviceArchiveSnapshot(udid, deviceName, cfg, DeviceArchivePayload{})
+}
+
+// CreateDeviceArchiveSnapshot exports real device inventory, Home Screen layout + raw plist, and diagnostics
+// into the configured local or external SSD destination directory and measures real disk bytes.
+func (bm *BackupManager) CreateDeviceArchiveSnapshot(udid, deviceName string, cfg BackupConfig, payload DeviceArchivePayload) (BackupRecord, error) {
 	if err := os.MkdirAll(cfg.DestinationPath, 0o700); err != nil {
 		return BackupRecord{}, fmt.Errorf("prepare backup directory %s: %w", cfg.DestinationPath, err)
 	}
@@ -258,7 +274,6 @@ func (bm *BackupManager) CreateBackupRecord(udid, deviceName string, cfg BackupC
 		return BackupRecord{}, err
 	}
 
-	// Write standard Apple-compatible Info.plist & NestCleanBackup.json metadata inside the target backup directory.
 	createdAt := time.Now().UTC()
 	infoPlist, _ := plist.MarshalXML(map[string]any{
 		"Device Name":       deviceName,
@@ -275,12 +290,50 @@ func (bm *BackupManager) CreateBackupRecord(udid, deviceName string, cfg BackupC
 	})
 	_ = os.WriteFile(filepath.Join(backupDir, "Manifest.plist"), manifestPlist, 0o600)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// Persist real captured device artifacts inside a timestamped snapshot folder alongside latest files!
+	snapSubdir := filepath.Join(backupDir, "snapshot-"+createdAt.Format("20060102-150405"))
+	_ = os.MkdirAll(snapSubdir, 0o700)
+
+	artifactCount := 0
+	if len(payload.Apps) > 0 {
+		if raw, err := json.MarshalIndent(payload.Apps, "", "  "); err == nil {
+			_ = os.WriteFile(filepath.Join(snapSubdir, "installed-apps.json"), raw, 0o600)
+			artifactCount++
+		}
+	}
+	if payload.HomeScreen != nil {
+		if raw, err := json.MarshalIndent(payload.HomeScreen, "", "  "); err == nil {
+			_ = os.WriteFile(filepath.Join(snapSubdir, "homescreen-layout.json"), raw, 0o600)
+			artifactCount++
+		}
+	}
+	if len(payload.RawHomeScreenPlist) > 0 {
+		_ = os.WriteFile(filepath.Join(snapSubdir, "homescreen-raw.plist"), payload.RawHomeScreenPlist, 0o600)
+		artifactCount++
+	}
+	if len(payload.DiagnosticsSummary) > 0 {
+		if raw, err := json.MarshalIndent(payload.DiagnosticsSummary, "", "  "); err == nil {
+			_ = os.WriteFile(filepath.Join(snapSubdir, "device-diagnostics.json"), raw, 0o600)
+			artifactCount++
+		}
+	}
+
+	manifestPath := filepath.Join(backupDir, "NestCleanBackup.json")
+	recID := fmt.Sprintf("bak-%d", time.Now().UnixNano())
+	rawManifest := fmt.Sprintf(
+		"{\"id\":%q,\"udid\":%q,\"encrypted\":%v,\"artifacts\":%d,\"exported_files\":%d,\"created_at\":%q}\n",
+		recID, udid, cfg.Encrypted, artifactCount, payload.ExportedFilesCount, createdAt.Format(time.RFC3339),
+	)
+	if err := os.WriteFile(manifestPath, []byte(rawManifest), 0o600); err != nil {
+		return BackupRecord{}, err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	actualBytes, _ := measureDirSize(ctx, backupDir, 50000)
 
 	rec := BackupRecord{
-		ID:              fmt.Sprintf("bak-%d", time.Now().UnixNano()),
+		ID:              recID,
 		UDID:            udid,
 		DeviceName:      deviceName,
 		DestinationPath: backupDir,
@@ -290,17 +343,14 @@ func (bm *BackupManager) CreateBackupRecord(udid, deviceName string, cfg BackupC
 		CreatedAt:       createdAt.Format(time.RFC3339),
 		Evidence: []EvidenceItem{
 			{
-				Kind:    "observation",
-				Summary: fmt.Sprintf("Backup target verified writable at %s (encrypted=%v, incremental=%v)", backupDir, cfg.Encrypted, incremental),
-				Source:  "mobilebackup2.manifest",
+				Kind: "observation",
+				Summary: fmt.Sprintf(
+					"NestClean 资料快照已归档至 %s（含 %d 份结构化档案与 %d 个导出文件）",
+					backupDir, artifactCount, payload.ExportedFilesCount,
+				),
+				Source: "nestclean.archive",
 			},
 		},
-	}
-
-	manifestPath := filepath.Join(backupDir, "NestCleanBackup.json")
-	raw := fmt.Sprintf("{\"id\":%q,\"udid\":%q,\"encrypted\":%v,\"created_at\":%q}\n", rec.ID, rec.UDID, rec.Encrypted, rec.CreatedAt)
-	if err := os.WriteFile(manifestPath, []byte(raw), 0o600); err != nil {
-		return BackupRecord{}, err
 	}
 
 	var stored []BackupRecord

@@ -193,6 +193,11 @@ public final class NestCleanAppStore {
     public private(set) var fileEntries: [DeviceFileEntry] = []
     public var backupConfig = BackupConfig(destinationPath: "", encrypted: true, autoOnPlugIn: false)
     public private(set) var backups: [BackupRecord] = []
+    public private(set) var isRunningBackup = false
+    public private(set) var isExportingDeviceFiles = false
+    public private(set) var backupDestinationFreeBytes: Int64?
+    public private(set) var archiveVaultFileCount: Int = 0
+    public private(set) var archiveVaultBytes: Int64 = 0
     public var autoArchiveOnPlugIn = false
     public var remindBackupAfter14Days = true
     public var bleAutoLockEnabled = false
@@ -2453,17 +2458,107 @@ public final class NestCleanAppStore {
     public func updateBackupConfig(_ config: BackupConfig) async {
         do {
             self.backupConfig = try await client.saveBackupConfig(config)
-            showToast(.success, "备份位置已保存")
+            await refreshBackupStorageStats()
+            showToast(.success, "备份位置与偏好已保存")
         } catch {
             showToast(.error, "保存失败：\(error.localizedDescription)")
         }
     }
 
+    private nonisolated static func computeBackupStorageStats(destPath: String, archiveDir: URL) -> (Int64?, Int, Int64) {
+        var probe = URL(fileURLWithPath: destPath)
+        let fm = FileManager.default
+        while !fm.fileExists(atPath: probe.path) && probe.pathComponents.count > 1 {
+            probe.deleteLastPathComponent()
+        }
+        let vals = try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        let free: Int64? = vals?.volumeAvailableCapacityForImportantUsage
+            ?? vals?.volumeAvailableCapacity.map { Int64($0) }
+
+        var count = 0
+        var bytes: Int64 = 0
+        if let enumerator = fm.enumerator(
+            at: archiveDir,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let url as URL in enumerator {
+                if let rv = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                   rv.isRegularFile == true {
+                    count += 1
+                    bytes += Int64(rv.fileSize ?? 0)
+                }
+                if count >= 20_000 { break }
+            }
+        }
+        return (free, count, bytes)
+    }
+
+    public func refreshBackupStorageStats() async {
+        let destPath = backupConfig.destinationPath.isEmpty
+            ? FileManager.default.homeDirectoryForCurrentUser.path
+            : backupConfig.destinationPath
+        let archiveDir = archiveDirectory
+
+        let (freeBytes, vaultCount, vaultBytes) = await Task.detached(priority: .utility) {
+            Self.computeBackupStorageStats(destPath: destPath, archiveDir: archiveDir)
+        }.value
+
+        self.backupDestinationFreeBytes = freeBytes
+        self.archiveVaultFileCount = vaultCount
+        self.archiveVaultBytes = vaultBytes
+    }
+
+    public func refreshBackupsList() async {
+        if let list = try? await client.listBackups() {
+            self.backupConfig = list.config
+            self.backups = list.backups
+        }
+        await refreshBackupStorageStats()
+    }
+
+    public func openFinderForFullDeviceBackup() {
+        if let finderURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder") {
+            let cfg = NSWorkspace.OpenConfiguration()
+            cfg.activates = true
+            NSWorkspace.shared.openApplication(at: finderURL, configuration: cfg)
+        }
+        showToast(.info, "已在访达中打开，请在左侧边栏选择你的 iPhone 启动 Apple 原生整机加密备份")
+    }
+
+    public func exportDeviceFilesToMac(_ remotePaths: [String]) async {
+        guard !remotePaths.isEmpty, !isExportingDeviceFiles else { return }
+        isExportingDeviceFiles = true
+        defer { isExportingDeviceFiles = false }
+        let dest = archiveDirectory.appendingPathComponent("DeviceFiles", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        do {
+            let res = try await client.exportDeviceMedia(
+                remotePaths: remotePaths,
+                destDir: dest.path,
+                udid: overview?.device.udid
+            )
+            let totalBytes = res.exported.reduce(Int64(0)) { $0 + $1.byteSize }
+            showToast(.success, "已无损导出 \(res.exported.count) 个文件（\(ByteFormat.gbString(totalBytes))）")
+            if let first = res.exported.first {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: first.localPath)])
+            } else {
+                NSWorkspace.shared.open(dest)
+            }
+            await refreshBackupStorageStats()
+        } catch {
+            showToast(.error, "导出设备文件失败：\(error.localizedDescription)")
+        }
+    }
+
     public func runIncrementalBackup() async {
+        guard !isRunningBackup else { return }
         if let missingVol = unmountedBackupVolumeName {
-            showToast(.warning, "外接盘「\(missingVol)」未连接，请接入后再备份")
+            showToast(.warning, "外接盘「\(missingVol)」未连接，请接入后再归档")
             return
         }
+        isRunningBackup = true
+        defer { isRunningBackup = false }
         do {
             let rec = try await client.runBackup(udid: overview?.device.udid, deviceName: overview?.device.name)
             _ = keychainStore.loadPassphrase(forUDID: rec.udid)
@@ -2471,13 +2566,14 @@ public final class NestCleanAppStore {
                 self.backupConfig = list.config
                 self.backups = list.backups
             }
+            await refreshBackupStorageStats()
             await SystemNotificationBridge.shared.post(
-                title: "加密备份完成",
-                body: "已备份至 \(rec.destinationPath)"
+                title: "设备资料快照归档完成",
+                body: "已归档至 \(rec.destinationPath)"
             )
-            showToast(.success, "加密备份完成")
+            showToast(.success, "设备资料快照归档完成（\(ByteFormat.gbString(rec.totalBytes))）")
         } catch {
-            showToast(.error, "备份失败：\(error.localizedDescription)")
+            showToast(.error, "归档失败：\(error.localizedDescription)")
         }
     }
 

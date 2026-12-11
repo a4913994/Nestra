@@ -218,6 +218,21 @@ func TestExternalBackupConfigAndIncrementalRecord(t *testing.T) {
 	if !r2.Incremental {
 		t.Fatalf("expected second backup for same UDID to be incremental")
 	}
+
+	// Verify rich device archive snapshot persists real apps, Home Screen & diagnostics artifacts!
+	hs := BuildDemoHomeScreenLayout("UDID-A")
+	richRec, err := bm.CreateDeviceArchiveSnapshot("UDID-A", "Test iPhone", cfg, DeviceArchivePayload{
+		Apps:               []InstalledApp{{BundleID: "com.tencent.xin", Name: "微信", Version: "8.0.81"}},
+		HomeScreen:         &hs,
+		RawHomeScreenPlist: []byte("<plist></plist>"),
+		DiagnosticsSummary: map[string]any{"battery_cycles": 120},
+	})
+	if err != nil {
+		t.Fatalf("CreateDeviceArchiveSnapshot: %v", err)
+	}
+	if richRec.TotalBytes == 0 || len(richRec.Evidence) == 0 || richRec.Evidence[0].Source != "nestclean.archive" {
+		t.Fatalf("expected non-zero archive bytes & nestclean.archive source, got %+v", richRec)
+	}
 }
 
 func TestHistoryTrendAndResumableQueueLifecycle(t *testing.T) {
