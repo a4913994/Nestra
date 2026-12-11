@@ -686,6 +686,125 @@ func ListHouseArrestDocuments(ctx context.Context, mux *usbmux.Client, dev usbmu
 	return entries, nil
 }
 
+// ValidateHouseArrestSubpath enforces strict /Documents/<file> boundary to block path traversal or root deletion.
+func ValidateHouseArrestSubpath(remotePath string) error {
+	if remotePath == "" || !strings.HasPrefix(remotePath, "/Documents/") {
+		return fmt.Errorf("house_arrest path must be strictly inside /Documents/")
+	}
+	for _, r := range remotePath {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("house_arrest path contains control characters")
+		}
+	}
+	for _, seg := range strings.Split(remotePath, "/") {
+		if seg == ".." {
+			return fmt.Errorf("house_arrest path traversal '..' is forbidden")
+		}
+	}
+	cleaned := path.Clean(remotePath)
+	if cleaned == "/Documents" || !strings.HasPrefix(cleaned, "/Documents/") {
+		return fmt.Errorf("refusing to touch bare /Documents root")
+	}
+	return nil
+}
+
+type SharedFileExportResult struct {
+	BundleID   string `json:"bundle_id"`
+	RemotePath string `json:"remote_path"`
+	LocalPath  string `json:"local_path"`
+	ByteSize   int64  `json:"byte_size"`
+	SHA256     string `json:"sha256"`
+}
+
+type SharedFileDeleteResult struct {
+	BundleID   string `json:"bundle_id"`
+	RemotePath string `json:"remote_path"`
+	Deleted    bool   `json:"deleted"`
+	FreedBytes int64  `json:"freed_bytes"`
+}
+
+// ExportHouseArrestFile streams a single shared document from an app's /Documents directory to Mac and verifies SHA-256.
+func ExportHouseArrestFile(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice, bundleID, remotePath, destRoot string) (SharedFileExportResult, error) {
+	if bundleID == "" {
+		return SharedFileExportResult{}, fmt.Errorf("bundle_id is required")
+	}
+	if err := ValidateHouseArrestSubpath(remotePath); err != nil {
+		return SharedFileExportResult{}, err
+	}
+	if destRoot == "" {
+		home, _ := os.UserHomeDir()
+		destRoot = filepath.Join(home, "Downloads", "NestClean-SharedDocs")
+	}
+	safeFolder := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, bundleID)
+	appDir := filepath.Join(destRoot, safeFolder)
+	if err := os.MkdirAll(appDir, 0o700); err != nil {
+		return SharedFileExportResult{}, err
+	}
+
+	haCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	conn, err := dialHouseArrestVendDocuments(haCtx, mux, dev, bundleID)
+	if err != nil {
+		return SharedFileExportResult{}, err
+	}
+	defer conn.Close()
+
+	var pktNum uint64 = 1
+	destPath := filepath.Join(appDir, path.Base(remotePath))
+	tmpPath := destPath + ".part"
+	written, digest, err := afcDownloadFile(conn, &pktNum, remotePath, tmpPath)
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return SharedFileExportResult{}, err
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return SharedFileExportResult{}, err
+	}
+	return SharedFileExportResult{
+		BundleID:   bundleID,
+		RemotePath: remotePath,
+		LocalPath:  destPath,
+		ByteSize:   written,
+		SHA256:     digest,
+	}, nil
+}
+
+// DeleteHouseArrestFile safely deletes a single validated file inside an app's shared /Documents directory.
+func DeleteHouseArrestFile(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice, bundleID, remotePath string) (SharedFileDeleteResult, error) {
+	if bundleID == "" {
+		return SharedFileDeleteResult{}, fmt.Errorf("bundle_id is required")
+	}
+	if err := ValidateHouseArrestSubpath(remotePath); err != nil {
+		return SharedFileDeleteResult{}, err
+	}
+	haCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	conn, err := dialHouseArrestVendDocuments(haCtx, mux, dev, bundleID)
+	if err != nil {
+		return SharedFileDeleteResult{}, err
+	}
+	defer conn.Close()
+
+	var pktNum uint64 = 1
+	info, _ := afcGetFileInfo(conn, &pktNum, remotePath)
+	sz, _ := strconv.ParseInt(info["st_size"], 10, 64)
+	if err := afcRemovePath(conn, &pktNum, remotePath); err != nil {
+		return SharedFileDeleteResult{}, err
+	}
+	return SharedFileDeleteResult{
+		BundleID:   bundleID,
+		RemotePath: remotePath,
+		Deleted:    true,
+		FreedBytes: sz,
+	}, nil
+}
+
 func scanHouseArrestSharedDocs(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice, apps []InstalledApp) []CleanableItem {
 	// Probe up to top 16 apps by size (bounded total budget 8s) for UIFileSharingEnabled /Documents.
 	scanCtx, cancel := context.WithTimeout(ctx, 8*time.Second)

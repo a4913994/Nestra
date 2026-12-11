@@ -2329,6 +2329,55 @@ public final class NestCleanAppStore {
         }
     }
 
+    public func exportAppSharedFile(bundleID: String, remotePath: String) async {
+        do {
+            let res = try await client.exportAppSharedFile(
+                udid: overview?.device.udid,
+                bundleID: bundleID,
+                remotePath: remotePath
+            )
+            showToast(.success, "已导出至 \(URL(fileURLWithPath: res.localPath).lastPathComponent)（\(ByteFormat.gbString(res.byteSize))）")
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: res.localPath)])
+        } catch {
+            showToast(.error, "导出共享文件失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func deleteAppSharedFile(bundleID: String, remotePath: String) async {
+        do {
+            let res = try await client.deleteAppSharedFile(
+                udid: overview?.device.udid,
+                bundleID: bundleID,
+                remotePath: remotePath
+            )
+            if res.deleted {
+                await loadAppSharedFiles(bundleID: bundleID)
+                showToast(.success, "已删除共享文件，释放 \(ByteFormat.gbString(res.freedBytes))")
+            }
+        } catch {
+            showToast(.error, "删除共享文件失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func refreshAppsList() async {
+        if let res = try? await client.listApps(udid: overview?.device.udid) {
+            self.apps = res.apps
+            rebuildMissionPlan()
+        }
+    }
+
+    public func batchUninstallStagedApps() async {
+        let targets = stagedApps
+        guard !targets.isEmpty else { return }
+        for app in targets {
+            await uninstallApp(app)
+        }
+        stagedBundleIDs.removeAll()
+        if let udid = overview?.device.udid, let freshOv = try? await client.deviceOverview(udid: udid) {
+            self.overview = freshOv
+        }
+    }
+
     public func scanDualCleanup() async {
         guard !isScanningCleanup else { return }
         isScanningCleanup = true

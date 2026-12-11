@@ -56,3 +56,23 @@ func TestValidatePathForDeletionRejectsDangerousPathsAndSymlinkEscapes(t *testin
 		t.Fatalf("expected ancestor symlink escape %q to be rejected", escapedLeaf)
 	}
 }
+
+func TestValidateHouseArrestSubpathRejectsTraversalAndRoot(t *testing.T) {
+	if err := ValidateHouseArrestSubpath("/Documents/download.pdf"); err != nil {
+		t.Fatalf("expected valid shared file to pass, got %v", err)
+	}
+	bad := []string{
+		"",
+		"/",
+		"/Documents",
+		"/Documents/",
+		"/Documents/../Library/Preferences/foo.plist",
+		"/DCIM/100APPLE/IMG_0001.JPG",
+		"/Documents/bad\nfile.txt",
+	}
+	for _, p := range bad {
+		if err := ValidateHouseArrestSubpath(p); err == nil {
+			t.Fatalf("expected dangerous house_arrest path %q to be rejected", p)
+		}
+	}
+}

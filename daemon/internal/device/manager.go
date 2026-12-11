@@ -198,6 +198,8 @@ func (m *Manager) RegisterHandlers() {
 	m.server.Register("apps.icon", m.handleAppIcon)
 	m.server.Register("apps.uninstall", m.handleAppsUninstall)
 	m.server.Register("apps.shared_files", m.handleAppsSharedFiles)
+	m.server.Register("apps.shared_file_export", m.handleAppsSharedFileExport)
+	m.server.Register("apps.shared_file_delete", m.handleAppsSharedFileDelete)
 
 	// Step 5: Home Screen organizer & rollback snapshots
 	m.server.Register("homescreen.get", m.handleHomeScreenGet)
@@ -953,6 +955,45 @@ func (m *Manager) handleAppsSharedFiles(ctx context.Context, params json.RawMess
 		return FilesListResult{Path: "/Documents", Entries: entries}, nil
 	}
 	return FilesListResult{Path: "/Documents", Entries: []services.DeviceFileEntry{}}, nil
+}
+
+type SharedFileOpParams struct {
+	UDID       string `json:"udid,omitempty"`
+	BundleID   string `json:"bundle_id"`
+	RemotePath string `json:"remote_path"`
+	DestDir    string `json:"dest_dir,omitempty"`
+}
+
+func (m *Manager) handleAppsSharedFileExport(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p SharedFileOpParams
+	if err := json.Unmarshal(params, &p); err != nil || p.BundleID == "" || p.RemotePath == "" {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "bundle_id and remote_path are required"}
+	}
+	dev, ok := m.resolveActiveDevice(ctx, p.UDID)
+	if !ok {
+		return nil, &ipc.RPCError{Code: -32010, Message: "未检测到已连接的 iPhone"}
+	}
+	res, err := services.ExportHouseArrestFile(ctx, m.mux, *dev, p.BundleID, p.RemotePath, p.DestDir)
+	if err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return res, nil
+}
+
+func (m *Manager) handleAppsSharedFileDelete(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p SharedFileOpParams
+	if err := json.Unmarshal(params, &p); err != nil || p.BundleID == "" || p.RemotePath == "" {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "bundle_id and remote_path are required"}
+	}
+	dev, ok := m.resolveActiveDevice(ctx, p.UDID)
+	if !ok {
+		return nil, &ipc.RPCError{Code: -32010, Message: "未检测到已连接的 iPhone"}
+	}
+	res, err := services.DeleteHouseArrestFile(ctx, m.mux, *dev, p.BundleID, p.RemotePath)
+	if err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return res, nil
 }
 
 func (m *Manager) handleCleanupScan(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {

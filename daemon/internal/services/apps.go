@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/nestclean/daemon/internal/protocol/plist"
@@ -19,6 +20,11 @@ type InstalledApp struct {
 	BundleID            string         `json:"bundle_id"`
 	Name                string         `json:"name"`
 	Version             string         `json:"version"`
+	BuildVersion        string         `json:"build_version,omitempty"`
+	MinimumOSVersion    string         `json:"minimum_os_version,omitempty"`
+	SignerIdentity      string         `json:"signer_identity,omitempty"`
+	IsDemotedApp        bool           `json:"is_demoted_app"`
+	GroupContainerCount int            `json:"group_container_count"`
 	Category            string         `json:"category"`
 	StaticDiskBytes     int64          `json:"static_disk_bytes"`
 	DynamicDiskBytes    int64          `json:"dynamic_disk_bytes"`
@@ -49,6 +55,11 @@ func ListInstalledAppsFast(ctx context.Context, mux *usbmux.Client, dev usbmux.A
 				"CFBundleDisplayName",
 				"CFBundleName",
 				"CFBundleShortVersionString",
+				"CFBundleVersion",
+				"MinimumOSVersion",
+				"SignerIdentity",
+				"IsDemotedApp",
+				"GroupContainers",
 				"UIFileSharingEnabled",
 				"LSSupportsOpeningDocumentsInPlace",
 			},
@@ -102,6 +113,11 @@ func ListInstalledAppsStream(
 				"CFBundleDisplayName",
 				"CFBundleName",
 				"CFBundleShortVersionString",
+				"CFBundleVersion",
+				"MinimumOSVersion",
+				"SignerIdentity",
+				"IsDemotedApp",
+				"GroupContainers",
 				"StaticDiskUsage",
 				"DynamicDiskUsage",
 				"UIFileSharingEnabled",
@@ -173,26 +189,65 @@ func buildInstalledApp(bundleID string, entry map[string]any) InstalledApp {
 	total := staticBytes + dynamicBytes
 	uiSharing, _ := plist.GetBool(entry, "UIFileSharingEnabled")
 	openInPlace, _ := plist.GetBool(entry, "LSSupportsOpeningDocumentsInPlace")
+	isDemoted, _ := plist.GetBool(entry, "IsDemotedApp")
+	groupCount := 0
+	if gc, ok := plist.AsDict(entry["GroupContainers"]); ok {
+		groupCount = len(gc)
+	}
 
 	app := InstalledApp{
-		BundleID:           bundleID,
-		Name:               name,
-		Version:            plist.GetString(entry, "CFBundleShortVersionString"),
-		Category:           "未分类",
-		StaticDiskBytes:    staticBytes,
-		DynamicDiskBytes:   dynamicBytes,
-		TotalDiskBytes:     total,
-		FileSharingEnabled: uiSharing || openInPlace,
+		BundleID:            bundleID,
+		Name:                name,
+		Version:             plist.GetString(entry, "CFBundleShortVersionString"),
+		BuildVersion:        plist.GetString(entry, "CFBundleVersion"),
+		MinimumOSVersion:    plist.GetString(entry, "MinimumOSVersion"),
+		SignerIdentity:      plist.GetString(entry, "SignerIdentity"),
+		IsDemotedApp:        isDemoted,
+		GroupContainerCount: groupCount,
+		Category:            classifyAppCategory(bundleID, name),
+		StaticDiskBytes:     staticBytes,
+		DynamicDiskBytes:    dynamicBytes,
+		TotalDiskBytes:      total,
+		FileSharingEnabled:  uiSharing || openInPlace,
 		Evidence: []EvidenceItem{
 			{
 				Kind:    "observation",
-				Summary: "Bundle size and data size reported by installation_proxy",
+				Summary: "Bundle size, data size, and metadata reported by installation_proxy",
 				Source:  "com.apple.mobile.installation_proxy",
 			},
 		},
 	}
 	scoreAppCleanupPriority(&app)
 	return app
+}
+
+func classifyAppCategory(bundleID, name string) string {
+	b := strings.ToLower(bundleID)
+	n := strings.ToLower(name)
+	matchAny := func(keys ...string) bool {
+		for _, k := range keys {
+			if strings.Contains(b, k) || strings.Contains(n, k) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case matchAny("tencent.xin", "tencent.ww", "dingtalk", "ding", "telegram", "tweetie", "xingin.discover", "weibo", "whatsapp", "slack", "lark", "feishu", "discord", "微信", "钉", "小红书", "知乎", "zhihu"):
+		return "社交与通讯"
+	case matchAny("aweme", "douyin", "tiktok", "huya", "bilibili", "youtube", "netflix", "iqiyi", "youku", "spotify", "music", "vlc", "infuse", "抖音", "虎牙", "直播", "视频"):
+		return "影音与直播"
+	case matchAny("taobao", "alipay", "jingdong", "jd.", "pinduoduo", "meituan", "bank", "pingan", "cmb", "icbc", "wallet", "淘宝", "支付宝", "京东", "银行", "美团"):
+		return "购物与金融"
+	case matchAny("openai", "chatgpt", "gemini", "deepseek", "grok", "anthropic", "claude", "chrome", "gmail", "notion", "github", "vscode", "wps", "office", "drive", "mindnode", "rex", "shadowrocket", "ai"):
+		return "AI 与效率"
+	case matchAny("xiaopeng", "xpeng", "tesla", "mijia", "xiaomi", "midea", "amap", "autonavi", "didi", "ctrip", "12306", "小鹏", "米家", "美的", "日历", "出行", "任行"):
+		return "出行与生活"
+	case matchAny("qidian", "weread", "kindle", "book", "game", "mihoyo", "genshin", "steam", "起点", "读书", "游戏", "新概念"):
+		return "阅读与学习"
+	default:
+		return "实用工具"
+	}
 }
 
 // UninstallApp removes a user application by BundleID via com.apple.mobile.installation_proxy.

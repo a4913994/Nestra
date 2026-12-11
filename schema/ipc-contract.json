@@ -12,6 +12,8 @@
     "apps.icon",
     "apps.uninstall",
     "apps.shared_files",
+    "apps.shared_file_export",
+    "apps.shared_file_delete",
     "homescreen.get",
     "homescreen.organize",
     "homescreen.snapshots",

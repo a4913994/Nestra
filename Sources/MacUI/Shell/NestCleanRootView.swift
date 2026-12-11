@@ -86,8 +86,8 @@ public struct NestCleanRootView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
 
-                    // Cross-page floating Staging Tray (hidden on Photos tab where Photos has its own dedicated Bottom Action Bar!)
-                    if store.router.current.workspaceTab != .media {
+                    // Cross-page floating Staging Tray (hidden on Photos & Apps tabs where each has its own dedicated Bottom Action Bar!)
+                    if store.router.current.workspaceTab != .media && store.router.current.workspaceTab != .apps {
                         StagingTrayView(store: store)
                             .padding(.trailing, 28)
                             .padding(.bottom, 22)

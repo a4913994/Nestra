@@ -5,6 +5,11 @@ public struct InstalledApp: Codable, Sendable, Equatable, Identifiable {
     public let bundleID: String
     public let name: String
     public let version: String
+    public let buildVersion: String
+    public let minimumOSVersion: String
+    public let signerIdentity: String
+    public let isDemotedApp: Bool
+    public let groupContainerCount: Int
     public let category: String
     public let staticDiskBytes: Int64
     public let dynamicDiskBytes: Int64
@@ -20,6 +25,11 @@ public struct InstalledApp: Codable, Sendable, Equatable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case bundleID = "bundle_id"
         case name, version, category
+        case buildVersion = "build_version"
+        case minimumOSVersion = "minimum_os_version"
+        case signerIdentity = "signer_identity"
+        case isDemotedApp = "is_demoted_app"
+        case groupContainerCount = "group_container_count"
         case staticDiskBytes = "static_disk_bytes"
         case dynamicDiskBytes = "dynamic_disk_bytes"
         case totalDiskBytes = "total_disk_bytes"
@@ -37,7 +47,12 @@ public struct InstalledApp: Codable, Sendable, Equatable, Identifiable {
         bundleID = try c.decode(String.self, forKey: .bundleID)
         name = try c.decode(String.self, forKey: .name)
         version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
-        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "未分类"
+        buildVersion = try c.decodeIfPresent(String.self, forKey: .buildVersion) ?? ""
+        minimumOSVersion = try c.decodeIfPresent(String.self, forKey: .minimumOSVersion) ?? ""
+        signerIdentity = try c.decodeIfPresent(String.self, forKey: .signerIdentity) ?? ""
+        isDemotedApp = try c.decodeIfPresent(Bool.self, forKey: .isDemotedApp) ?? false
+        groupContainerCount = try c.decodeIfPresent(Int.self, forKey: .groupContainerCount) ?? 0
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "实用工具"
         staticDiskBytes = try c.decodeIfPresent(Int64.self, forKey: .staticDiskBytes) ?? 0
         dynamicDiskBytes = try c.decodeIfPresent(Int64.self, forKey: .dynamicDiskBytes) ?? 0
         totalDiskBytes = try c.decodeIfPresent(Int64.self, forKey: .totalDiskBytes) ?? 0
@@ -415,6 +430,36 @@ public struct CleanupExecuteResult: Codable, Sendable, Equatable {
         case skippedCount = "skipped_count"
         case receipts
         case completedAt = "completed_at"
+    }
+}
+
+public struct SharedFileExportResult: Codable, Sendable, Equatable {
+    public let bundleID: String
+    public let remotePath: String
+    public let localPath: String
+    public let byteSize: Int64
+    public let sha256: String
+
+    enum CodingKeys: String, CodingKey {
+        case bundleID = "bundle_id"
+        case remotePath = "remote_path"
+        case localPath = "local_path"
+        case byteSize = "byte_size"
+        case sha256
+    }
+}
+
+public struct SharedFileDeleteResult: Codable, Sendable, Equatable {
+    public let bundleID: String
+    public let remotePath: String
+    public let deleted: Bool
+    public let freedBytes: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case bundleID = "bundle_id"
+        case remotePath = "remote_path"
+        case deleted
+        case freedBytes = "freed_bytes"
     }
 }
 

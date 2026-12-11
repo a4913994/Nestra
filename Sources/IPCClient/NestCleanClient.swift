@@ -117,6 +117,20 @@ private struct BackupDeleteParams: Encodable, Sendable {
     }
 }
 
+private struct SharedFileOpParams: Encodable, Sendable {
+    let udid: String?
+    let bundleID: String
+    let remotePath: String
+    let destDir: String?
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case bundleID = "bundle_id"
+        case remotePath = "remote_path"
+        case destDir = "dest_dir"
+    }
+}
+
 private struct BackupRunParams: Encodable, Sendable {
     let udid: String?
     let deviceName: String?
@@ -366,6 +380,24 @@ public actor NestCleanClient {
             method: "apps.shared_files",
             params: AppIconParams(udid: udid, bundleID: bundleID),
             as: FilesListResult.self
+        )
+    }
+
+    public func exportAppSharedFile(udid: String? = nil, bundleID: String, remotePath: String, destDir: String? = nil) async throws -> SharedFileExportResult {
+        try await connection.call(
+            method: "apps.shared_file_export",
+            params: SharedFileOpParams(udid: udid, bundleID: bundleID, remotePath: remotePath, destDir: destDir),
+            timeoutSeconds: 30.0,
+            as: SharedFileExportResult.self
+        )
+    }
+
+    public func deleteAppSharedFile(udid: String? = nil, bundleID: String, remotePath: String) async throws -> SharedFileDeleteResult {
+        try await connection.call(
+            method: "apps.shared_file_delete",
+            params: SharedFileOpParams(udid: udid, bundleID: bundleID, remotePath: remotePath, destDir: nil),
+            timeoutSeconds: 15.0,
+            as: SharedFileDeleteResult.self
         )
     }
 
