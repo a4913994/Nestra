@@ -17,6 +17,7 @@
     "apps.shared_file_export",
     "apps.shared_file_delete",
     "apps.shared_file_upload",
+    "apps.install_ipa",
     "homescreen.get",
     "homescreen.organize",
     "homescreen.apply",
@@ -27,6 +28,10 @@
     "files.upload",
     "profiles.list",
     "profiles.remove",
+    "diagnostics.crashes",
+    "diagnostics.crash_export",
+    "diagnostics.syslog_start",
+    "diagnostics.syslog_stop",
     "media.index",
     "media.thumbnail",
     "media.export",
@@ -47,6 +52,7 @@
   "events": [
     "event.job.progress",
     "event.device.changed",
-    "event.apps.progress"
+    "event.apps.progress",
+    "event.syslog.line"
   ]
 }

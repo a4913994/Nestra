@@ -151,6 +151,28 @@ private struct WifiSyncParams: Encodable, Sendable {
     let enabled: Bool
 }
 
+private struct IPAInstallParams: Encodable, Sendable {
+    let udid: String?
+    let localPath: String
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case localPath = "local_path"
+    }
+}
+
+private struct CrashExportParams: Encodable, Sendable {
+    let udid: String?
+    let remotePath: String
+    let destDir: String?
+
+    enum CodingKeys: String, CodingKey {
+        case udid
+        case remotePath = "remote_path"
+        case destDir = "dest_dir"
+    }
+}
+
 private struct FilesListParams: Encodable, Sendable {
     let udid: String?
     let path: String
@@ -454,6 +476,51 @@ public actor NestCleanClient {
             params: OverviewParams(udid: udid),
             timeoutSeconds: 10.0,
             as: DeviceRestartResult.self
+        )
+    }
+
+    public func installLocalIPA(localPath: String, udid: String? = nil) async throws -> IPAInstallResult {
+        try await connection.call(
+            method: "apps.install_ipa",
+            params: IPAInstallParams(udid: udid, localPath: localPath),
+            timeoutSeconds: 120.0,
+            as: IPAInstallResult.self
+        )
+    }
+
+    public func listCrashReports(udid: String? = nil) async throws -> CrashReportsResult {
+        try await connection.call(
+            method: "diagnostics.crashes",
+            params: OverviewParams(udid: udid),
+            timeoutSeconds: 15.0,
+            as: CrashReportsResult.self
+        )
+    }
+
+    public func exportCrashReport(remotePath: String, destDir: String? = nil, udid: String? = nil) async throws -> CrashExportResult {
+        try await connection.call(
+            method: "diagnostics.crash_export",
+            params: CrashExportParams(udid: udid, remotePath: remotePath, destDir: destDir),
+            timeoutSeconds: 20.0,
+            as: CrashExportResult.self
+        )
+    }
+
+    public func startSyslogStream(udid: String? = nil) async throws -> SyslogToggleResult {
+        try await connection.call(
+            method: "diagnostics.syslog_start",
+            params: OverviewParams(udid: udid),
+            timeoutSeconds: 8.0,
+            as: SyslogToggleResult.self
+        )
+    }
+
+    public func stopSyslogStream() async throws -> SyslogToggleResult {
+        try await connection.call(
+            method: "diagnostics.syslog_stop",
+            params: Optional<EmptyParams>.none,
+            timeoutSeconds: 5.0,
+            as: SyslogToggleResult.self
         )
     }
 

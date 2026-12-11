@@ -302,6 +302,72 @@ func UninstallApp(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDe
 	}
 }
 
+type IPAInstallResult struct {
+	Installed   bool   `json:"installed"`
+	PackageName string `json:"package_name"`
+	Note        string `json:"note"`
+}
+
+// InstallIPA uploads a local .ipa file to /PublicStaging via AFC and triggers `installation_proxy` Install.
+// Works for Apple-signed / Developer / Enterprise IPAs; returns the exact iOS signature diagnostic if unsigned.
+func InstallIPA(ctx context.Context, mux *usbmux.Client, dev usbmux.AttachedDevice, localIPAPath string) (IPAInstallResult, error) {
+	if !strings.HasSuffix(strings.ToLower(localIPAPath), ".ipa") {
+		return IPAInstallResult{}, fmt.Errorf("请选择有效的 .ipa 安装包文件")
+	}
+	uploaded, err := UploadAFCFile(ctx, mux, dev, localIPAPath, "/PublicStaging")
+	if err != nil {
+		return IPAInstallResult{}, fmt.Errorf("上传安装包至手机暂存区失败：%w", err)
+	}
+
+	// Best-effort cleanup of /PublicStaging/<name>.ipa when finished.
+	defer func() {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if afcConn, cErr := dialLockdownService(cleanCtx, mux, dev, "com.apple.afc"); cErr == nil {
+			var pkt uint64 = 1
+			_ = afcRemovePath(afcConn, &pkt, uploaded.RemotePath)
+			_ = afcConn.Close()
+		}
+	}()
+
+	conn, err := dialLockdownService(ctx, mux, dev, "com.apple.mobile.installation_proxy")
+	if err != nil {
+		return IPAInstallResult{}, err
+	}
+	defer conn.Close()
+
+	req := map[string]any{
+		"Command":     "Install",
+		"PackagePath": uploaded.RemotePath,
+		"ClientOptions": map[string]any{
+			"PackageType": "Customer",
+		},
+	}
+	if err := writeLengthPrefixedPlist(conn, req); err != nil {
+		return IPAInstallResult{}, err
+	}
+	for {
+		resp, err := readLengthPrefixedPlistWithTimeout(conn, 90*time.Second)
+		if err != nil {
+			return IPAInstallResult{}, err
+		}
+		if errStr := plist.GetString(resp, "Error"); errStr != "" {
+			desc := plist.GetString(resp, "ErrorDescription")
+			if desc != "" {
+				return IPAInstallResult{}, fmt.Errorf("iOS 安装拒绝（%s）：%s", errStr, desc)
+			}
+			return IPAInstallResult{}, fmt.Errorf("iOS 安装拒绝：%s（请确认 IPA 已有效签名）", errStr)
+		}
+		if plist.GetString(resp, "Status") == "Complete" {
+			return IPAInstallResult{
+				Installed:   true,
+				PackageName: strings.TrimPrefix(uploaded.RemotePath, "/PublicStaging/"),
+				Note:        "已通过 installation_proxy 安装至 iPhone",
+			}, nil
+		}
+	}
+}
+
 func scoreAppCleanupPriority(app *InstalledApp) {
 	score := 0
 	var reasons []string

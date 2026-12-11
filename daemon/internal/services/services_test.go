@@ -3,6 +3,7 @@ package services
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nestclean/daemon/internal/store"
@@ -256,6 +257,17 @@ func TestInspectionDecodersAndUploadValidation(t *testing.T) {
 	}
 	if name, err := ValidateAFCUploadName("book.epub"); err != nil || name != "book.epub" {
 		t.Fatalf("expected valid filename book.epub, got %q err=%v", name, err)
+	}
+}
+
+func TestParseCrashProcessName(t *testing.T) {
+	p1, k1 := ParseCrashProcessName("WeChat-2026-12-10-142211.ips")
+	if p1 != "WeChat" || k1 != "app_crash" {
+		t.Fatalf("unexpected WeChat parse: %q %q", p1, k1)
+	}
+	p2, k2 := ParseCrashProcessName("JetsamEvent-2026-12-10-081200.ips.synced")
+	if k2 != "jetsam" || !strings.Contains(p2, "Jetsam") {
+		t.Fatalf("unexpected Jetsam parse: %q %q", p2, k2)
 	}
 }
 

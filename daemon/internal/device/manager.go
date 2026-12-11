@@ -152,6 +152,7 @@ type Manager struct {
 	iconFetcher  *services.AppIconFetcher
 	afcPool      *services.PersistentAFCSessionPool
 	cacheRoot    string
+	syslogCancel context.CancelFunc
 }
 
 type cachedAppsEntry struct {
@@ -206,6 +207,7 @@ func (m *Manager) RegisterHandlers() {
 	m.server.Register("apps.shared_file_export", m.handleAppsSharedFileExport)
 	m.server.Register("apps.shared_file_delete", m.handleAppsSharedFileDelete)
 	m.server.Register("apps.shared_file_upload", m.handleAppsSharedFileUpload)
+	m.server.Register("apps.install_ipa", m.handleAppsInstallIPA)
 
 	// Step 5: Home Screen organizer, wallpaper & rollback snapshots
 	m.server.Register("homescreen.get", m.handleHomeScreenGet)
@@ -220,6 +222,10 @@ func (m *Manager) RegisterHandlers() {
 	m.server.Register("files.upload", m.handleFilesUpload)
 	m.server.Register("profiles.list", m.handleProfilesList)
 	m.server.Register("profiles.remove", m.handleProfilesRemove)
+	m.server.Register("diagnostics.crashes", m.handleDiagnosticsCrashes)
+	m.server.Register("diagnostics.crash_export", m.handleDiagnosticsCrashExport)
+	m.server.Register("diagnostics.syslog_start", m.handleDiagnosticsSyslogStart)
+	m.server.Register("diagnostics.syslog_stop", m.handleDiagnosticsSyslogStop)
 	m.server.Register("media.index", m.handleMediaIndex)
 	m.server.Register("media.thumbnail", m.handleMediaThumbnail)
 	m.server.Register("media.export", m.handleMediaExport)
@@ -1149,6 +1155,113 @@ func (m *Manager) handleRestartDevice(ctx context.Context, params json.RawMessag
 		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
 	}
 	return map[string]any{"restarting": true}, nil
+}
+
+func (m *Manager) handleAppsInstallIPA(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p struct {
+		UDID      string `json:"udid,omitempty"`
+		LocalPath string `json:"local_path"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || p.LocalPath == "" {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "local_path is required"}
+	}
+	dev, ok := m.resolveActiveDevice(ctx, p.UDID)
+	if !ok {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: "no connected USB iPhone"}
+	}
+	res, err := services.InstallIPA(ctx, m.mux, *dev, p.LocalPath)
+	if err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	// Invalidate app cache so newly installed app shows up right away
+	m.mu.Lock()
+	delete(m.appsCache, dev.UDID)
+	m.mu.Unlock()
+	return res, nil
+}
+
+func (m *Manager) handleDiagnosticsCrashes(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p OverviewParams
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	if dev, ok := m.resolveActiveDevice(ctx, p.UDID); ok {
+		res, err := services.ListCrashReports(ctx, m.mux, *dev)
+		if err != nil {
+			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+		}
+		return res, nil
+	}
+	return services.CrashReportsResult{Entries: []services.CrashReportEntry{}, Groups: []services.CrashSummaryGroup{}}, nil
+}
+
+func (m *Manager) handleDiagnosticsCrashExport(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p struct {
+		UDID       string `json:"udid,omitempty"`
+		RemotePath string `json:"remote_path"`
+		DestDir    string `json:"dest_dir,omitempty"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || p.RemotePath == "" {
+		return nil, &ipc.RPCError{Code: ipc.CodeInvalidParams, Message: "remote_path is required"}
+	}
+	dev, ok := m.resolveActiveDevice(ctx, p.UDID)
+	if !ok {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: "no connected USB iPhone"}
+	}
+	res, err := services.ExportCrashReport(ctx, m.mux, *dev, p.RemotePath, p.DestDir)
+	if err != nil {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
+	}
+	return res, nil
+}
+
+func (m *Manager) handleDiagnosticsSyslogStart(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	var p OverviewParams
+	if len(params) > 0 {
+		_ = json.Unmarshal(params, &p)
+	}
+	dev, ok := m.resolveActiveDevice(ctx, p.UDID)
+	if !ok {
+		return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: "no connected USB iPhone"}
+	}
+
+	m.mu.Lock()
+	if m.syslogCancel != nil {
+		m.syslogCancel()
+		m.syslogCancel = nil
+	}
+	streamCtx, cancel := context.WithCancel(context.Background())
+	m.syslogCancel = cancel
+	m.mu.Unlock()
+
+	attached := *dev
+	go func() {
+		defer func() {
+			m.mu.Lock()
+			if m.syslogCancel != nil {
+				m.syslogCancel = nil
+			}
+			m.mu.Unlock()
+		}()
+		_ = services.StreamSyslog(streamCtx, m.mux, attached, func(line string) {
+			m.server.Publish("event.syslog.line", map[string]any{
+				"udid": attached.UDID,
+				"line": line,
+				"ts":   time.Now().UTC().Format(time.RFC3339),
+			})
+		})
+	}()
+	return map[string]any{"streaming": true, "udid": dev.UDID}, nil
+}
+
+func (m *Manager) handleDiagnosticsSyslogStop(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {
+	m.mu.Lock()
+	if m.syslogCancel != nil {
+		m.syslogCancel()
+		m.syslogCancel = nil
+	}
+	m.mu.Unlock()
+	return map[string]any{"streaming": false}, nil
 }
 
 func (m *Manager) handleBackupList(ctx context.Context, params json.RawMessage) (any, *ipc.RPCError) {

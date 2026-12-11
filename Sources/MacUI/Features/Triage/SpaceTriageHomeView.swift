@@ -19,6 +19,7 @@ public struct SpaceTriageHomeView: View {
     @State private var highlightedBundleID: String?
     @State private var showCablePopover = false
     @State private var showSystemCachePopover = false
+    @State private var showTrendPopover = false
 
     public init(store: NestCleanAppStore, onSwitchTab: @escaping (WorkspaceTab) -> Void) {
         self.store = store
@@ -63,6 +64,8 @@ public struct SpaceTriageHomeView: View {
                             isWaitingMode: false,
                             highlightedBundleID: highlightedBundleID,
                             stagedBundleIDs: store.stagedBundleIDs,
+                            wallpaperImage: store.homeScreenWallpaperImage,
+                            wallpaperIsLight: store.wallpaperIsLight,
                             onHoverApp: { app in
                                 highlightedBundleID = app?.bundleID
                             },
@@ -119,6 +122,23 @@ public struct SpaceTriageHomeView: View {
                 Spacer()
 
                 HStack(spacing: 8) {
+                    if let hist = store.historySummary, !hist.snapshots.isEmpty {
+                        Button {
+                            showTrendPopover.toggle()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chart.line.uptrend.xyaxis")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(NestColors.celadon)
+                                Text("空间趋势")
+                            }
+                        }
+                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                        .popover(isPresented: $showTrendPopover, arrowEdge: .bottom) {
+                            storageTrendPopover(hist)
+                        }
+                    }
+
                     Button {
                         showCablePopover.toggle()
                     } label: {
@@ -676,6 +696,56 @@ public struct SpaceTriageHomeView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(tone.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func storageTrendPopover(_ hist: DeviceHistorySummary) -> some View {
+        let recent = Array(hist.snapshots.suffix(12))
+        let maxAvail = max(1, recent.map(\.availableBytes).max() ?? 1)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("空间与清理趋势")
+                    .font(NestFont.rowTitle)
+                    .foregroundStyle(NestColors.textPrimary)
+                Spacer()
+                Text("共 \(hist.snapshots.count) 次实测")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+            NestInsetHairline()
+
+            if recent.count >= 2 {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("近期可用空间走势")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(NestColors.textTertiary)
+                    HStack(alignment: .bottom, spacing: 5) {
+                        ForEach(Array(recent.enumerated()), id: \.offset) { idx, snap in
+                            let h = max(8, CGFloat(Double(snap.availableBytes) / Double(maxAvail)) * 56)
+                            VStack(spacing: 2) {
+                                Capsule(style: .continuous)
+                                    .fill(idx == recent.count - 1 ? NestColors.persimmon : NestColors.celadon.opacity(0.65))
+                                    .frame(height: h)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .bottom)
+                        }
+                    }
+                    .frame(height: 62, alignment: .bottom)
+                }
+            }
+
+            HStack {
+                Text("累计清理释放")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary)
+                Spacer()
+                Text(ByteFormat.gbString(hist.totalReclaimedBytes))
+                    .font(NestFont.captionMedium)
+                    .monospacedDigit()
+                    .foregroundStyle(NestColors.celadon)
+            }
+        }
+        .padding(16)
+        .frame(width: 280)
     }
 
     private func pickArchiveDirectory() {

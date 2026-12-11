@@ -17,6 +17,7 @@ import (
 	"github.com/nestclean/daemon/internal/device"
 	"github.com/nestclean/daemon/internal/ipc"
 	"github.com/nestclean/daemon/internal/logx"
+	"github.com/nestclean/daemon/internal/services"
 	"github.com/nestclean/daemon/internal/transport/usbmux"
 )
 
@@ -56,6 +57,16 @@ func main() {
 		runCleanup(args)
 	case "backups":
 		runBackups(args)
+	case "inspect":
+		runInspect(args)
+	case "profiles":
+		runProfiles(args)
+	case "wallpaper":
+		runWallpaper(args)
+	case "crashes":
+		runCrashes(args)
+	case "upload":
+		runUpload(args)
 	case "rpc":
 		runRawRPC(args)
 	case "logs":
@@ -86,6 +97,11 @@ Commands:
   photos      List iPhone /DCIM photos & videos inventory (--refresh, --json)
   cleanup     Dual iPhone+Mac safe cleanup: 'cleanup scan [--json]' | 'cleanup run [--dry-run] [--json]'
   backups     List discovered local & external SSD backups (--json)
+  inspect     Show genuine iPhone hardware inspection (sales channel, MDM, battery OEM) (--json)
+  profiles    List installed iOS MCInstall configuration profiles & certificates (--json)
+  wallpaper   Fetch real iPhone HD Home Screen wallpaper PNG (--refresh, --json)
+  crashes     List and group iOS .ips/.crash reports from crashreportcopymobile (--json)
+  upload      Upload a local Mac file to iPhone AFC /Downloads or App HouseArrest (--bundle-id, --dir)
   logs        Inspect unified App + Daemon JSONL execution logs (--tail N, --follow, --level, --json)
   doctor      Run full environment & USB connection self-check (--json)
   rpc         Call any JSON-RPC method directly: nestclean rpc <method> ['<json-params>']
@@ -623,4 +639,135 @@ func runDoctor(args []string) {
 	fmt.Printf("usbmuxd (/var/run/usbmuxd): %v\n", usbmuxErr == nil)
 	fmt.Printf("daemon socket healthy:      %v (%s)\n", pingErr == nil, *socketPath)
 	fmt.Printf("structured JSONL log:       %s (exists=%v)\n", logx.DefaultLogPath(), logErr == nil)
+}
+
+func runInspect(args []string) {
+	fs := flag.NewFlagSet("inspect", flag.ExitOnError)
+	socketPath := fs.String("socket", defaultSocketPath(), "Unix domain socket path")
+	asJSON := fs.Bool("json", false, "Output structured JSON")
+	_ = fs.Parse(args)
+	raw, err := callDaemon(*socketPath, "device.overview", map[string]any{}, 10*time.Second)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+	if *asJSON {
+		printPrettyJSON(raw)
+		return
+	}
+	var ov struct {
+		Device struct {
+			Name            string `json:"name"`
+			ModelName       string `json:"model_name"`
+			ModelNumber     string `json:"model_number"`
+			RegionInfo      string `json:"region_info"`
+			SalesChannel    string `json:"sales_channel"`
+			SerialNumber    string `json:"serial_number"`
+			IsSupervised    bool   `json:"is_supervised"`
+			WifiSyncEnabled bool   `json:"wifi_sync_enabled"`
+		} `json:"device"`
+		Battery struct {
+			HealthPercent *int   `json:"health_percent"`
+			CycleCount    *int   `json:"cycle_count"`
+			BatteryVendor string `json:"battery_vendor"`
+		} `json:"battery"`
+	}
+	_ = json.Unmarshal(raw, &ov)
+	fmt.Printf("Device:   %s (%s)\n", ov.Device.Name, ov.Device.ModelName)
+	fmt.Printf("Channel:  %s (%s %s)\n", ov.Device.SalesChannel, ov.Device.ModelNumber, ov.Device.RegionInfo)
+	fmt.Printf("Serial:   %s\n", ov.Device.SerialNumber)
+	fmt.Printf("MDM Lock: %v\n", ov.Device.IsSupervised)
+	fmt.Printf("WiFiSync: %v\n", ov.Device.WifiSyncEnabled)
+	if ov.Battery.HealthPercent != nil && ov.Battery.CycleCount != nil {
+		fmt.Printf("Battery:  %d%% health, %d cycles, vendor=%s\n", *ov.Battery.HealthPercent, *ov.Battery.CycleCount, ov.Battery.BatteryVendor)
+	}
+}
+
+func runProfiles(args []string) {
+	fs := flag.NewFlagSet("profiles", flag.ExitOnError)
+	socketPath := fs.String("socket", defaultSocketPath(), "Unix domain socket path")
+	asJSON := fs.Bool("json", false, "Output structured JSON")
+	_ = fs.Parse(args)
+	raw, err := callDaemon(*socketPath, "profiles.list", map[string]any{}, 12*time.Second)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+	if *asJSON {
+		printPrettyJSON(raw)
+		return
+	}
+	var res services.ProfilesListResult
+	_ = json.Unmarshal(raw, &res)
+	fmt.Printf("Installed configuration profiles: %d\n", len(res.Profiles))
+	for _, p := range res.Profiles {
+		fmt.Printf("  - %s (%s) managed=%v\n", p.DisplayName, p.Identifier, p.IsManaged)
+	}
+}
+
+func runWallpaper(args []string) {
+	fs := flag.NewFlagSet("wallpaper", flag.ExitOnError)
+	socketPath := fs.String("socket", defaultSocketPath(), "Unix domain socket path")
+	refresh := fs.Bool("refresh", false, "Force re-read from iPhone")
+	asJSON := fs.Bool("json", false, "Output structured JSON")
+	_ = fs.Parse(args)
+	raw, err := callDaemon(*socketPath, "homescreen.wallpaper", map[string]any{"force_refresh": *refresh}, 15*time.Second)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+	if *asJSON {
+		printPrettyJSON(raw)
+		return
+	}
+	var res services.HomeScreenWallpaperResult
+	_ = json.Unmarshal(raw, &res)
+	fmt.Printf("Wallpaper PNG: %s (%s, cached=%v)\n", res.LocalPath, formatBytes(res.ByteSize), res.Cached)
+}
+
+func runCrashes(args []string) {
+	fs := flag.NewFlagSet("crashes", flag.ExitOnError)
+	socketPath := fs.String("socket", defaultSocketPath(), "Unix domain socket path")
+	asJSON := fs.Bool("json", false, "Output structured JSON")
+	_ = fs.Parse(args)
+	raw, err := callDaemon(*socketPath, "diagnostics.crashes", map[string]any{}, 15*time.Second)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+	if *asJSON {
+		printPrettyJSON(raw)
+		return
+	}
+	var res services.CrashReportsResult
+	_ = json.Unmarshal(raw, &res)
+	fmt.Printf("Crash reports: %d files (%s)\n", res.TotalCount, formatBytes(res.TotalBytes))
+	for _, g := range res.Groups {
+		fmt.Printf("  %-26s  %3d crashes  %8s\n", g.ProcessName, g.Count, formatBytes(g.TotalBytes))
+	}
+}
+
+func runUpload(args []string) {
+	fs := flag.NewFlagSet("upload", flag.ExitOnError)
+	socketPath := fs.String("socket", defaultSocketPath(), "Unix domain socket path")
+	bundleID := fs.String("bundle-id", "", "Target App Bundle ID (HouseArrest /Documents)")
+	remoteDir := fs.String("dir", "/Downloads", "Target AFC directory (when --bundle-id is omitted)")
+	_ = fs.Parse(args)
+	if fs.NArg() < 1 {
+		fmt.Fprintln(os.Stderr, "Usage: nestclean upload [--bundle-id <id> | --dir /Downloads] <local-file>")
+		os.Exit(2)
+	}
+	localPath := fs.Arg(0)
+	var raw json.RawMessage
+	var err error
+	if *bundleID != "" {
+		raw, err = callDaemon(*socketPath, "apps.shared_file_upload", map[string]any{"bundle_id": *bundleID, "local_path": localPath}, 120*time.Second)
+	} else {
+		raw, err = callDaemon(*socketPath, "files.upload", map[string]any{"local_path": localPath, "remote_dir": *remoteDir}, 120*time.Second)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+	printPrettyJSON(raw)
 }

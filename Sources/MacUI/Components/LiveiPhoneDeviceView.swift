@@ -16,6 +16,8 @@ public struct LiveiPhoneDeviceView: View {
     let isWaitingMode: Bool
     let highlightedBundleID: String?
     let stagedBundleIDs: Set<String>
+    let wallpaperImage: NSImage?
+    let wallpaperIsLight: Bool
     let onHoverApp: ((InstalledApp?) -> Void)?
     let onTapApp: ((InstalledApp) -> Void)?
     let onTapBattery: (() -> Void)?
@@ -27,6 +29,8 @@ public struct LiveiPhoneDeviceView: View {
         isWaitingMode: Bool = false,
         highlightedBundleID: String? = nil,
         stagedBundleIDs: Set<String> = [],
+        wallpaperImage: NSImage? = nil,
+        wallpaperIsLight: Bool = false,
         onHoverApp: ((InstalledApp?) -> Void)? = nil,
         onTapApp: ((InstalledApp) -> Void)? = nil,
         onTapBattery: (() -> Void)? = nil
@@ -37,6 +41,8 @@ public struct LiveiPhoneDeviceView: View {
         self.isWaitingMode = isWaitingMode
         self.highlightedBundleID = highlightedBundleID
         self.stagedBundleIDs = stagedBundleIDs
+        self.wallpaperImage = wallpaperImage
+        self.wallpaperIsLight = wallpaperIsLight
         self.onHoverApp = onHoverApp
         self.onTapApp = onTapApp
         self.onTapBattery = onTapBattery
@@ -105,20 +111,37 @@ public struct LiveiPhoneDeviceView: View {
     @ViewBuilder
     private var screenContent: some View {
         ZStack {
-            LinearGradient(
-                colors: isWaitingMode
-                    ? [
-                        Color(red: 0.12, green: 0.14, blue: 0.17),
-                        Color(red: 0.07, green: 0.08, blue: 0.10)
-                    ]
-                    : [
-                        Color(red: 0.21, green: 0.29, blue: 0.36),
-                        Color(red: 0.13, green: 0.18, blue: 0.24),
-                        Color(red: 0.08, green: 0.10, blue: 0.14)
-                    ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            if !isWaitingMode, let wp = wallpaperImage {
+                Image(nsImage: wp)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 212, height: 422)
+                    .clipped()
+                    .overlay(
+                        LinearGradient(
+                            colors: wallpaperIsLight
+                                ? [Color.black.opacity(0.08), Color.black.opacity(0.02), Color.black.opacity(0.14)]
+                                : [Color.black.opacity(0.22), Color.black.opacity(0.08), Color.black.opacity(0.32)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            } else {
+                LinearGradient(
+                    colors: isWaitingMode
+                        ? [
+                            Color(red: 0.12, green: 0.14, blue: 0.17),
+                            Color(red: 0.07, green: 0.08, blue: 0.10)
+                        ]
+                        : [
+                            Color(red: 0.21, green: 0.29, blue: 0.36),
+                            Color(red: 0.13, green: 0.18, blue: 0.24),
+                            Color(red: 0.08, green: 0.10, blue: 0.14)
+                        ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
 
             VStack(spacing: 0) {
                 // Status bar + Dynamic Island
@@ -126,23 +149,24 @@ public struct LiveiPhoneDeviceView: View {
                     HStack {
                         Text(formattedClock)
                             .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.92))
+                            .foregroundStyle((!isWaitingMode && wallpaperImage != nil && wallpaperIsLight) ? Color(white: 0.12) : .white.opacity(0.92))
                         Spacer()
                         Button {
                             onTapBattery?()
                         } label: {
                             HStack(spacing: 3) {
+                                let statusInk: Color = (!isWaitingMode && wallpaperImage != nil && wallpaperIsLight) ? Color(white: 0.12) : .white
                                 if let bat = overview?.battery {
                                     Text("\(bat.levelPercent)%")
                                         .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                                        .foregroundStyle(.white.opacity(0.88))
+                                        .foregroundStyle(statusInk.opacity(0.9))
                                     Image(systemName: bat.isCharging ? "battery.100.bolt" : "battery.100")
                                         .font(.system(size: 10.5))
-                                        .foregroundStyle(bat.levelPercent <= 20 ? NestColors.amber : .white)
+                                        .foregroundStyle(bat.levelPercent <= 20 ? NestColors.amber : statusInk)
                                 } else {
                                     Image(systemName: "wifi")
                                         .font(.system(size: 9))
-                                        .foregroundStyle(.white.opacity(0.6))
+                                        .foregroundStyle(statusInk.opacity(0.6))
                                 }
                             }
                         }

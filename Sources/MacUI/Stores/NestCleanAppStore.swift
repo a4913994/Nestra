@@ -189,11 +189,18 @@ public final class NestCleanAppStore {
     public private(set) var homeScreenJustSavedPulse = false
     public private(set) var isApplyingHomeScreen = false
     public private(set) var homeScreenWallpaperPath: String?
-    public var showHomeScreenWallpaper = false
+    public private(set) var homeScreenWallpaperImage: NSImage?
+    public private(set) var wallpaperIsLight = false
+    public var showHomeScreenWallpaper = true
     public private(set) var homeScreenSnapshots: [HomeScreenSnapshot] = []
     public private(set) var configurationProfiles: [ConfigurationProfile] = []
     public private(set) var isLoadingProfiles = false
     public private(set) var isUploadingFiles = false
+    public private(set) var isInstallingIPA = false
+    public private(set) var crashReports: CrashReportsResult?
+    public private(set) var isLoadingCrashes = false
+    public private(set) var syslogLines: [SyslogLineEvent] = []
+    public private(set) var isSyslogStreaming = false
     public private(set) var currentFilePath = "/"
     public private(set) var fileEntries: [DeviceFileEntry] = []
     public var backupConfig = BackupConfig(destinationPath: "", encrypted: true, autoOnPlugIn: false)
@@ -1673,6 +1680,14 @@ public final class NestCleanAppStore {
                         }
                         self.rebuildMissionPlan()
                     }
+                } else if note.method == "event.syslog.line",
+                          let ev = try? note.decodeParams(SyslogLineEvent.self) {
+                    if self.isSyslogStreaming {
+                        self.syslogLines.append(ev)
+                        if self.syslogLines.count > 400 {
+                            self.syslogLines.removeFirst(self.syslogLines.count - 400)
+                        }
+                    }
                 }
             }
         }
@@ -1841,6 +1856,11 @@ public final class NestCleanAppStore {
         if let res = try? await appsTask { self.apps = res.apps }
         if let layout = try? await hsTask { self.homeScreenLayout = layout }
         if let snaps = try? await snapsTask { self.homeScreenSnapshots = snaps.snapshots }
+        if !ov.device.isDemo && self.homeScreenWallpaperImage == nil {
+            Task { [weak self] in
+                await self?.loadHomeScreenWallpaper(forceRefresh: false, silent: true)
+            }
+        }
         if let files = try? await filesTask { self.fileEntries = files.entries }
         if let baks = try? await bakTask {
             self.backupConfig = baks.config
@@ -2635,17 +2655,139 @@ public final class NestCleanAppStore {
 
     // MARK: - Real USB Protocols: Wallpaper, Reverse File Upload (Mac -> iPhone), MCInstall Profiles, Wi-Fi Sync & Restart
 
-    public func loadHomeScreenWallpaper(forceRefresh: Bool = false) async {
+    private nonisolated static func decodeDownsampledWallpaper(path: String) -> (NSImage, Bool)? {
+        guard let src = NSImage(contentsOfFile: path) else { return nil }
+        let targetH: CGFloat = 720
+        let aspect = src.size.height > 0 ? (src.size.width / src.size.height) : 0.56
+        let targetSize = NSSize(width: max(200, targetH * aspect), height: targetH)
+
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(targetSize.width),
+            pixelsHigh: Int(targetSize.height),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+        guard let rep else { return (src, false) }
+        NSGraphicsContext.saveGraphicsState()
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = ctx
+            ctx.imageInterpolation = .high
+            src.draw(in: NSRect(origin: .zero, size: targetSize), from: .zero, operation: .copy, fraction: 1.0)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        // Sample 9 points across the wallpaper to detect whether it's light (like cream paper) or dark!
+        var lumSum: Double = 0
+        var samples = 0
+        for gy in [0.2, 0.5, 0.8] {
+            for gx in [0.2, 0.5, 0.8] {
+                let px = min(rep.pixelsWide - 1, max(0, Int(Double(rep.pixelsWide) * gx)))
+                let py = min(rep.pixelsHigh - 1, max(0, Int(Double(rep.pixelsHigh) * gy)))
+                if let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB) {
+                    let lum = 0.299 * Double(c.redComponent) + 0.587 * Double(c.greenComponent) + 0.114 * Double(c.blueComponent)
+                    lumSum += lum
+                    samples += 1
+                }
+            }
+        }
+        let isLight = samples > 0 && (lumSum / Double(samples)) > 0.58
+        let img = NSImage(size: targetSize)
+        img.addRepresentation(rep)
+        return (img, isLight)
+    }
+
+    public func loadHomeScreenWallpaper(forceRefresh: Bool = false, silent: Bool = false) async {
         do {
             let res = try await client.fetchHomeScreenWallpaper(udid: overview?.device.udid, forceRefresh: forceRefresh)
             if !res.localPath.isEmpty && FileManager.default.fileExists(atPath: res.localPath) {
                 self.homeScreenWallpaperPath = res.localPath
-                self.showHomeScreenWallpaper = true
-            } else {
+                let p = res.localPath
+                if let (decoded, isLight) = await Task.detached(priority: .utility, operation: {
+                    Self.decodeDownsampledWallpaper(path: p)
+                }).value {
+                    self.homeScreenWallpaperImage = decoded
+                    self.wallpaperIsLight = isLight
+                    if !silent { self.showHomeScreenWallpaper = true }
+                }
+            } else if !silent {
                 showToast(.info, "当前 iPhone 壁纸未返回静态 PNG（可能是天文/动态壁纸）")
             }
         } catch {
-            showToast(.warning, error.localizedDescription)
+            if !silent { showToast(.warning, error.localizedDescription) }
+        }
+    }
+
+    public func installLocalIPA(url: URL) async {
+        guard !isInstallingIPA else { return }
+        isInstallingIPA = true
+        defer { isInstallingIPA = false }
+        showToast(.info, "正在上传并安装「\(url.lastPathComponent)」…")
+        do {
+            let res = try await client.installLocalIPA(localPath: url.path, udid: overview?.device.udid)
+            if res.installed {
+                showToast(.success, "安装成功：\(res.packageName)")
+                await refreshAppsList()
+            }
+        } catch {
+            showToast(.error, error.localizedDescription)
+        }
+    }
+
+    public func loadCrashReports() async {
+        guard !isLoadingCrashes else { return }
+        isLoadingCrashes = true
+        defer { isLoadingCrashes = false }
+        do {
+            self.crashReports = try await client.listCrashReports(udid: overview?.device.udid)
+        } catch {
+            showToast(.warning, "读取崩溃报告失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func exportCrashReport(_ entry: CrashReportEntry) async {
+        do {
+            let res = try await client.exportCrashReport(remotePath: entry.path, udid: overview?.device.udid)
+            showToast(.success, "已导出崩溃日志「\(entry.filename)」")
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: res.localPath)])
+        } catch {
+            showToast(.error, "导出崩溃日志失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func startSyslogStream() async {
+        guard !isSyslogStreaming else { return }
+        do {
+            let res = try await client.startSyslogStream(udid: overview?.device.udid)
+            self.isSyslogStreaming = res.streaming
+        } catch {
+            showToast(.error, "启动实时日志失败：\(error.localizedDescription)")
+        }
+    }
+
+    public func stopSyslogStream() async {
+        guard isSyslogStreaming else { return }
+        isSyslogStreaming = false
+        _ = try? await client.stopSyslogStream()
+    }
+
+    public func clearSyslog() {
+        syslogLines.removeAll()
+    }
+
+    public func exportSyslogToMac() {
+        guard !syslogLines.isEmpty else { return }
+        let content = syslogLines.map { "[\($0.ts)] \($0.line)" }.joined(separator: "\n") + "\n"
+        try? FileManager.default.createDirectory(at: archiveDirectory, withIntermediateDirectories: true)
+        let out = archiveDirectory.appendingPathComponent("iPhone-Syslog-\(Int(Date().timeIntervalSince1970)).log")
+        if (try? content.write(to: out, atomically: true, encoding: .utf8)) != nil {
+            showToast(.success, "已导出 \(syslogLines.count) 条实时日志")
+            NSWorkspace.shared.activateFileViewerSelecting([out])
         }
     }
 

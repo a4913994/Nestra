@@ -250,6 +250,86 @@ public struct DeviceRestartResult: Codable, Sendable, Equatable {
     public let restarting: Bool
 }
 
+public struct CrashReportEntry: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { path }
+    public let path: String
+    public let filename: String
+    public let processName: String
+    public let kind: String
+    public let byteSize: Int64
+    public let modifiedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case path, filename, kind
+        case processName = "process_name"
+        case byteSize = "byte_size"
+        case modifiedAt = "modified_at"
+    }
+}
+
+public struct CrashSummaryGroup: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { processName }
+    public let processName: String
+    public let kind: String
+    public let count: Int
+    public let totalBytes: Int64
+    public let latestAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case kind, count
+        case processName = "process_name"
+        case totalBytes = "total_bytes"
+        case latestAt = "latest_at"
+    }
+}
+
+public struct CrashReportsResult: Codable, Sendable, Equatable {
+    public let entries: [CrashReportEntry]
+    public let groups: [CrashSummaryGroup]
+    public let totalCount: Int
+    public let totalBytes: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case entries, groups
+        case totalCount = "total_count"
+        case totalBytes = "total_bytes"
+    }
+}
+
+public struct CrashExportResult: Codable, Sendable, Equatable {
+    public let remotePath: String
+    public let localPath: String
+    public let byteSize: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case remotePath = "remote_path"
+        case localPath = "local_path"
+        case byteSize = "byte_size"
+    }
+}
+
+public struct SyslogLineEvent: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { "\(ts)-\(line.hashValue)" }
+    public let udid: String
+    public let line: String
+    public let ts: String
+}
+
+public struct SyslogToggleResult: Codable, Sendable, Equatable {
+    public let streaming: Bool
+}
+
+public struct IPAInstallResult: Codable, Sendable, Equatable {
+    public let installed: Bool
+    public let packageName: String
+    public let note: String
+
+    enum CodingKeys: String, CodingKey {
+        case installed, note
+        case packageName = "package_name"
+    }
+}
+
 public struct HomeScreenSnapshotsResult: Codable, Sendable, Equatable {
     public let snapshots: [HomeScreenSnapshot]
 }

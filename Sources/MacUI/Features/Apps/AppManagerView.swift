@@ -472,6 +472,30 @@ public struct AppManagerView: View {
                         .help("配置远程 nestclean-server 获取下架预警、热更新清理攻略与 Pro 授权")
 
                         if surfaceMode == .list {
+                            Button {
+                                pickAndInstallIPA()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    if store.isInstallingIPA {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Image(systemName: "plus.app").font(.system(size: 10.5))
+                                    }
+                                    Text(store.isInstallingIPA ? "安装中…" : "装 IPA")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
+                                .foregroundStyle(NestColors.textSecondary)
+                                .padding(.horizontal, 9)
+                                .frame(height: NestControlHeight.sm)
+                                .nestLiquidGlassCapsule(interactive: !store.isInstallingIPA)
+                            }
+                            .buttonStyle(.plain)
+                            .fixedSize()
+                            .disabled(store.isInstallingIPA)
+                            .help("选择本地已签名的 .ipa 文件安装到 iPhone")
+
                             let isSyncing = store.appsScanFraction != nil
                             let justDone = store.appsSyncJustFinished
                             Button {
@@ -916,6 +940,17 @@ public struct AppManagerView: View {
             ? ""
             : "⚠️ 注意：包含高风险/本地数据应用（\(riskyNames.joined(separator: "、"))），请务必确认已备份！\n\n"
         return "\(riskPrefix)将从 iPhone 永久卸载：\(names)\(tail)（同时清除其本地文稿与缓存，共释放约 \(ByteFormat.gbString(stagedAppsBytes))）。"
+    }
+
+    private func pickAndInstallIPA() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "安装到 iPhone"
+        if panel.runModal() == .OK, let url = panel.url {
+            Task { await store.installLocalIPA(url: url) }
+        }
     }
 
     private func subtitleLine(for app: InstalledApp) -> String {

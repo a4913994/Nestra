@@ -182,6 +182,9 @@ public struct HomeScreenWorkspaceView: View {
             if store.homeScreenLayout == nil {
                 await store.refreshHomeScreenFromDevice()
             }
+            if store.homeScreenWallpaperImage == nil && store.overview?.device.isDemo == false {
+                await store.loadHomeScreenWallpaper(forceRefresh: false, silent: true)
+            }
         }
         .alert("将「\(pendingApplyTitle)」应用到真机？", isPresented: Binding(
             get: { pendingApplyLayout != nil },
@@ -582,12 +585,88 @@ public struct HomeScreenWorkspaceView: View {
         }
     }
 
-    // MARK: - Miniature Visual iPhone Page Card (Accepts Cross-Page Drops!)
+    private var isWallpaperRendered: Bool {
+        store.showHomeScreenWallpaper && store.homeScreenWallpaperImage != nil
+    }
+
+    private var iconLabelColorOnCard: Color {
+        if isWallpaperRendered {
+            return store.wallpaperIsLight ? Color(white: 0.12) : Color.white.opacity(0.95)
+        }
+        return NestColors.textSecondary
+    }
+
+    private var iconLabelShadowOnCard: Color {
+        guard isWallpaperRendered else { return .clear }
+        return store.wallpaperIsLight ? Color.white.opacity(0.75) : Color.black.opacity(0.55)
+    }
+
+    // MARK: - Miniature Visual iPhone Page Card (Real Un-Occluded Wallpaper OR Matte `NestInsetCard`!)
 
     private func miniPhonePageCard(pageIndex: Int, nodes: [HomeScreenNode], fullLayout: HomeScreenLayout) -> some View {
         let widgets = nodes.filter { $0.type == "widget" }
         let gridItems = nodes.enumerated().filter { $0.element.type != "widget" }
         let isDropTarget = dropTargetedPage == pageIndex
+        let cardShape = RoundedRectangle(cornerRadius: NestGlassRadius.lg, style: .continuous)
+
+        let pageContent = VStack(alignment: .leading, spacing: 11) {
+            if !widgets.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(Array(widgets.enumerated()), id: \.offset) { _, w in
+                        HStack(spacing: 7) {
+                            Image(systemName: "rectangle.3.group")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(NestColors.cobalt)
+                            Text(w.displayName)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(NestColors.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            Text("锁定")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(NestColors.textTertiary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            isWallpaperRendered
+                                ? AnyShapeStyle(.ultraThinMaterial)
+                                : AnyShapeStyle(NestColors.elevatedSurface(for: scheme)),
+                            in: RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                        )
+                    }
+                }
+            }
+
+            if gridItems.isEmpty && widgets.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "arrow.down.to.line")
+                        .font(.system(size: 18, weight: .light))
+                        .foregroundStyle(iconLabelColorOnCard)
+                    Text("拖拽应用图标到此处")
+                        .font(.system(size: 11))
+                        .foregroundStyle(iconLabelColorOnCard)
+                }
+                .frame(maxWidth: .infinity, minHeight: 240)
+            } else {
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 4),
+                    alignment: .leading,
+                    spacing: 12
+                ) {
+                    ForEach(gridItems, id: \.offset) { nodeIndex, item in
+                        if item.type == "folder" {
+                            folderTile(item, pageIndex: pageIndex, folderIndex: nodeIndex, fullLayout: fullLayout)
+                        } else {
+                            appIconTile(item, pageIndex: pageIndex, fullLayout: fullLayout)
+                        }
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .frame(minWidth: 224, maxWidth: 224, minHeight: 312, alignment: .topLeading)
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
@@ -602,77 +681,40 @@ public struct HomeScreenWorkspaceView: View {
             }
             .padding(.horizontal, 4)
 
-            NestInsetCard(
-                padding: 14,
-                accentStroke: isDropTarget
-                    ? NestColors.persimmon.opacity(0.75)
-                    : (isEditingOrPreviewing ? NestColors.persimmon.opacity(0.22) : nil)
-            ) {
-                VStack(alignment: .leading, spacing: 11) {
-                    if !widgets.isEmpty {
-                        VStack(spacing: 6) {
-                            ForEach(Array(widgets.enumerated()), id: \.offset) { _, w in
-                                HStack(spacing: 7) {
-                                    Image(systemName: "rectangle.3.group")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(NestColors.cobalt)
-                                    Text(w.displayName)
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(NestColors.textPrimary)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Text("锁定")
-                                        .font(.system(size: 9.5))
-                                        .foregroundStyle(NestColors.textTertiary)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(NestColors.elevatedSurface(for: scheme), in: RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous))
-                            }
+            Group {
+                if let wp = store.homeScreenWallpaperImage, store.showHomeScreenWallpaper {
+                    // Crisp, un-buried REAL iPhone wallpaper directly behind icons (`liquid-glass.md §1/§5`)!
+                    pageContent
+                        .padding(14)
+                        .background {
+                            Image(nsImage: wp)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .overlay(
+                                    store.wallpaperIsLight
+                                        ? Color.white.opacity(0.06)
+                                        : Color.black.opacity(0.14)
+                                )
                         }
+                        .clipShape(cardShape)
+                        .overlay(
+                            cardShape.strokeBorder(
+                                isDropTarget
+                                    ? NestColors.persimmon.opacity(0.85)
+                                    : (isEditingOrPreviewing ? NestColors.persimmon.opacity(0.35) : NestColors.hairline(for: scheme)),
+                                lineWidth: isDropTarget ? 1.8 : 0.75
+                            )
+                        )
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.30 : 0.08), radius: 10, y: 4)
+                } else {
+                    NestInsetCard(
+                        padding: 14,
+                        accentStroke: isDropTarget
+                            ? NestColors.persimmon.opacity(0.75)
+                            : (isEditingOrPreviewing ? NestColors.persimmon.opacity(0.22) : nil)
+                    ) {
+                        pageContent
                     }
-
-                    if gridItems.isEmpty && widgets.isEmpty {
-                        VStack(spacing: 6) {
-                            Image(systemName: "arrow.down.to.line")
-                                .font(.system(size: 18, weight: .light))
-                                .foregroundStyle(NestColors.textTertiary)
-                            Text("拖拽应用图标到此处")
-                                .font(.system(size: 11))
-                                .foregroundStyle(NestColors.textTertiary)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 240)
-                    } else {
-                        LazyVGrid(
-                            columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 4),
-                            alignment: .leading,
-                            spacing: 12
-                        ) {
-                            ForEach(gridItems, id: \.offset) { nodeIndex, item in
-                                if item.type == "folder" {
-                                    folderTile(item, pageIndex: pageIndex, folderIndex: nodeIndex, fullLayout: fullLayout)
-                                } else {
-                                    appIconTile(item, pageIndex: pageIndex, fullLayout: fullLayout)
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(minLength: 0)
-                }
-                .frame(minWidth: 224, maxWidth: 224, minHeight: 312, alignment: .topLeading)
-            }
-            .background {
-                if store.showHomeScreenWallpaper,
-                   let path = store.homeScreenWallpaperPath,
-                   let nsImg = NSImage(contentsOfFile: path) {
-                    Image(nsImage: nsImg)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .blur(radius: 10)
-                        .overlay(Color.black.opacity(scheme == .dark ? 0.42 : 0.20))
-                        .clipShape(RoundedRectangle(cornerRadius: NestGlassRadius.lg, style: .continuous))
-                        .allowsHitTesting(false)
                 }
             }
             .dropDestination(for: String.self) { items, _ in
@@ -788,8 +830,9 @@ public struct HomeScreenWorkspaceView: View {
                 .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.74), value: isHighlighted || isMergeTarget)
 
                 Text(isMergeTarget ? "合成文件夹" : item.displayName)
-                    .font(.system(size: 10, weight: (isHighlighted || isSelected || isMergeTarget) ? .semibold : .regular))
-                    .foregroundStyle(isMergeTarget || isHighlighted ? NestColors.persimmon : (isSelected ? NestColors.cobalt : NestColors.textSecondary))
+                    .font(.system(size: 10, weight: (isHighlighted || isSelected || isMergeTarget || isWallpaperRendered) ? .semibold : .regular))
+                    .foregroundStyle(isMergeTarget || isHighlighted ? NestColors.persimmon : (isSelected ? NestColors.cobalt : iconLabelColorOnCard))
+                    .shadow(color: iconLabelShadowOnCard, radius: 2, y: 0.5)
                     .lineLimit(1)
                     .frame(height: 14)
             }
@@ -951,8 +994,9 @@ public struct HomeScreenWorkspaceView: View {
                 .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.74), value: containsHighlighted || isDropTarget)
 
                 Text(isDropTarget ? "松手放入" : "\(folder.displayName)(\(allChildren.count))")
-                    .font(.system(size: 9.5, weight: (containsHighlighted || isDropTarget) ? .semibold : .regular))
-                    .foregroundStyle((containsHighlighted || isDropTarget) ? NestColors.persimmon : NestColors.textSecondary)
+                    .font(.system(size: 9.5, weight: (containsHighlighted || isDropTarget || isWallpaperRendered) ? .semibold : .regular))
+                    .foregroundStyle((containsHighlighted || isDropTarget) ? NestColors.persimmon : iconLabelColorOnCard)
+                    .shadow(color: iconLabelShadowOnCard, radius: 2, y: 0.5)
                     .lineLimit(1)
                     .frame(height: 14)
             }
