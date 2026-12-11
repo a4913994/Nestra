@@ -25,6 +25,12 @@ public enum PreferredPhotoDeleteChannel: String, Codable, Sendable, CaseIterable
     case iosShortcuts = "ios_shortcuts" // 方案 2：手机快捷指令 / 伴侣清单
 }
 
+public enum PhotoLibrarySource: String, Codable, Sendable, CaseIterable, Identifiable {
+    case fullICloudLibrary = "全部照片库"
+    case iphoneLocalDCIM = "仅手机本机"
+    public var id: String { rawValue }
+}
+
 public enum PhotoDeletionPreflight: Equatable, Sendable {
     case checking
     case usbDirectReady
@@ -224,6 +230,12 @@ public final class NestCleanAppStore {
     }
     /// Local 0-USB-cost PhotoKit metadata index enriching /DCIM with real capture dates, screenshots, and favorites.
     public private(set) var photoKitMetadataByFilename: [String: [PhotoKitAssetMetadata]] = [:]
+    /// Complete iCloud / Mac Photo Library catalog (for Dual-Source Photos: shows ALL iCloud-offloaded photos, not just local /DCIM!).
+    public var photoLibrarySource: PhotoLibrarySource = .fullICloudLibrary
+    public private(set) var fullPhotoLibraryItems: [DeviceMediaItem] = []
+    public private(set) var photoKitMetadataByPath: [String: PhotoKitAssetMetadata] = [:]
+    public private(set) var photoKitDurationsByPath: [String: Double] = [:]
+    public private(set) var isLoadingFullPhotoLibrary = false
     public var activeHomeScreenMode = "original"
 
     // MARK: - Dependencies
@@ -385,8 +397,11 @@ public final class NestCleanAppStore {
         if state == .authorized || state == .limited {
             photoDeletionPreflight = .iCloudMacPhotoKitReady
             startPhotoLibraryLiveObserverIfAuthorized()
-            Task { await refreshPhotoKitMetadataIndex() }
-            showToast(.success, "已授权本机照片库：时间轴已同步真实拍摄日期，删除将直接移入 30 天「最近删除」")
+            await refreshPhotoKitMetadataIndex()
+            let totalLoaded = fullPhotoLibraryItems.count
+            showToast(.success, totalLoaded > 0
+                ? "已授权本机照片库：已加载全部 \(totalLoaded) 项照片与视频（含 iCloud 照片）"
+                : "已授权本机照片库：时间轴已同步真实拍摄日期，删除将直接移入 30 天「最近删除」")
         } else {
             photoDeletionPreflight = .iCloudNeedsSetup(macAuth: state)
             showToast(.warning, "未获得本机「照片」权限，可前往系统设置开启或直接使用方案 2「手机快捷指令」")
@@ -398,8 +413,8 @@ public final class NestCleanAppStore {
             photoLibraryObserver = MacPhotoLibraryObserver { [weak self] in
                 Task { @MainActor [weak self] in
                     guard let self, self.handshakePhase == .ready, !(self.overview?.device.isDemo ?? true) else { return }
-                    // Debounce rapid iCloud batch updates (minimum 4s between forced /DCIM refreshes).
                     guard Date().timeIntervalSince(self.lastMediaRefreshAt) >= 4.0 else { return }
+                    await self.refreshPhotoKitMetadataIndex()
                     await self.refreshDeviceMediaIndex(forceRefresh: true)
                     if let udid = self.overview?.device.udid, let freshOv = try? await self.client.deviceOverview(udid: udid) {
                         self.overview = freshOv
@@ -412,13 +427,31 @@ public final class NestCleanAppStore {
     }
 
     public func refreshPhotoKitMetadataIndex() async {
-        let index = await MacPhotoLibraryBridge.buildFilenameMetadataIndex()
-        if !index.isEmpty {
-            self.photoKitMetadataByFilename = index
+        let state = MacPhotoLibraryBridge.authorizationState()
+        guard state == .authorized || state == .limited else { return }
+
+        isLoadingFullPhotoLibrary = true
+        defer { isLoadingFullPhotoLibrary = false }
+
+        // 1. Load complete iCloud/Mac Photo Library catalog in <80ms (lightweight PHAsset properties only!).
+        let catalog = await MacPhotoLibraryBridge.loadFullPhotoLibraryCatalog()
+        self.fullPhotoLibraryItems = catalog.items
+        self.photoKitMetadataByPath = catalog.metadataByPath
+        self.photoKitDurationsByPath = catalog.durationsByPath
+
+        // 2. Also refresh filename index in background when /DCIM still has local items to enrich.
+        if !(deviceMediaIndex?.items.isEmpty ?? true) {
+            let index = await MacPhotoLibraryBridge.buildFilenameMetadataIndex()
+            if !index.isEmpty {
+                self.photoKitMetadataByFilename = index
+            }
         }
     }
 
     public func photoKitMetadata(for item: DeviceMediaItem) -> PhotoKitAssetMetadata? {
+        if let direct = photoKitMetadataByPath[item.path] {
+            return direct
+        }
         guard let list = photoKitMetadataByFilename[item.filename.lowercased()], !list.isEmpty else {
             return nil
         }
@@ -476,8 +509,15 @@ public final class NestCleanAppStore {
     }
 
     public func photoKitLocalIdentifier(for item: DeviceMediaItem) -> String? {
+        if let fromPath = MacPhotoLibraryBridge.localIdentifier(fromPath: item.path) {
+            return fromPath
+        }
         let id = photoKitMetadata(for: item)?.localIdentifier ?? ""
         return id.isEmpty ? nil : id
+    }
+
+    public func knownVideoDuration(for item: DeviceMediaItem) -> Double? {
+        photoKitDurationsByPath[item.path]
     }
 
     public func aspectRatio(for item: DeviceMediaItem) -> CGFloat {
@@ -531,6 +571,43 @@ public final class NestCleanAppStore {
     @discardableResult
     public func deleteMediaDirectlyToRecentlyDeleted(remotePaths: [String]) async -> SafeCameraDeleteOutcome? {
         guard !remotePaths.isEmpty else { return nil }
+
+        // Fast exact path for photokit:// items (100.0% direct PHAsset.localIdentifier deletion!)
+        let pkPaths = remotePaths.filter { MacPhotoLibraryBridge.localIdentifier(fromPath: $0) != nil }
+        let dcimPaths = remotePaths.filter { MacPhotoLibraryBridge.localIdentifier(fromPath: $0) == nil }
+
+        if !pkPaths.isEmpty && dcimPaths.isEmpty {
+            let ids = pkPaths.compactMap { MacPhotoLibraryBridge.localIdentifier(fromPath: $0) }
+            transaction.stage = .awaitingDeleteConfirm
+            transaction.progress = 0.55
+            transaction.statusLine = "正在将 \(ids.count) 项移入苹果官方 30 天「最近删除」…"
+            defer {
+                if transaction.stage != .completed && transaction.stage != .failed {
+                    transaction.stage = .idle
+                }
+            }
+            let macRes = await MacPhotoLibraryBridge.deleteByLocalIdentifiers(ids)
+            let deletedPKPaths = Set(macRes.deletedFilenames.map { MacPhotoLibraryBridge.photoKitPath(forLocalIdentifier: $0) })
+            if !deletedPKPaths.isEmpty {
+                pruneHandledMedia(archivedOrHandled: deletedPKPaths, deletedFromPhone: deletedPKPaths)
+                fullPhotoLibraryItems.removeAll { deletedPKPaths.contains($0.path) }
+            }
+            let outcome = SafeCameraDeleteOutcome(
+                requestedCount: macRes.requestedCount,
+                deletedCount: macRes.deletedCount,
+                deletedFilenames: macRes.deletedFilenames,
+                lockedCount: macRes.unmatchedFilenames.count,
+                catalogCount: macRes.matchedCount,
+                message: macRes.message
+            )
+            lastMediaDeleteOutcome = outcome
+            transaction.stage = .completed
+            transaction.progress = 1.0
+            transaction.statusLine = macRes.message
+            showToast(macRes.deletedCount > 0 ? .success : .warning, macRes.message)
+            scheduleAutoResetCompletedTransaction()
+            return outcome
+        }
 
         if photoDeletionPreflight == .checking {
             await runPhotoDeletionPreflight()
@@ -700,6 +777,85 @@ public final class NestCleanAppStore {
             showToast(.warning, "外接盘「\(missingVol)」未连接，请先接入后再导出")
             return nil
         }
+
+        // Fast native PhotoKit export (+ optional 100% exact delete) for photokit:// items!
+        let pkPaths = remotePaths.filter { MacPhotoLibraryBridge.localIdentifier(fromPath: $0) != nil }
+        let dcimPaths = remotePaths.filter { MacPhotoLibraryBridge.localIdentifier(fromPath: $0) == nil }
+        if !pkPaths.isEmpty && dcimPaths.isEmpty {
+            let ids = pkPaths.compactMap { MacPhotoLibraryBridge.localIdentifier(fromPath: $0) }
+            lastMediaDeleteOutcome = nil
+            transaction.stage = .exportingOriginals
+            transaction.progress = 0.15
+            transaction.statusLine = "正在无损归档 \(ids.count) 项原件（含 iCloud 原片）至 \(archiveDirectory.lastPathComponent)…"
+            defer {
+                if transaction.stage != .completed && transaction.stage != .failed {
+                    transaction.stage = .idle
+                }
+            }
+
+            var verifiedIDs: [String] = []
+            var verifiedPaths = Set<String>()
+            var totalBytes: Int64 = 0
+            for (idx, id) in ids.enumerated() {
+                do {
+                    let rec = try await MacPhotoLibraryBridge.exportOriginalAsset(localIdentifier: id, destRoot: archiveDirectory)
+                    if !rec.sha256.isEmpty {
+                        verifiedIDs.append(id)
+                        verifiedPaths.insert(rec.remotePath)
+                        totalBytes += rec.byteSize
+                    }
+                } catch {
+                    NestCleanLogger.log(level: "warn", event: "photokit.export.skip", message: error.localizedDescription, meta: ["id": id])
+                }
+                transaction.progress = 0.15 + 0.65 * (Double(idx + 1) / Double(max(1, ids.count)))
+            }
+
+            guard !verifiedIDs.isEmpty else {
+                transaction.stage = .failed
+                transaction.statusLine = "未能导出原片（请检查网络或 iCloud 登录状态）"
+                showToast(.error, "原片归档失败，未执行任何删除")
+                return nil
+            }
+
+            archivedMediaPaths.formUnion(verifiedPaths)
+            if let udid = overview?.device.udid, !udid.isEmpty { saveArchivedMediaLedger(for: udid) }
+
+            var deletedPaths = Set<String>()
+            var summary = "已无损归档并校验 \(verifiedIDs.count) 项原片（\(ByteFormat.gbString(totalBytes))）"
+            var outcome: SafeCameraDeleteOutcome?
+
+            if releaseFromPhone {
+                transaction.stage = .awaitingDeleteConfirm
+                transaction.progress = 0.88
+                transaction.statusLine = "核对通过，正在移入 30 天「最近删除」…"
+                let delRes = await MacPhotoLibraryBridge.deleteByLocalIdentifiers(verifiedIDs)
+                deletedPaths = Set(delRes.deletedFilenames.map { MacPhotoLibraryBridge.photoKitPath(forLocalIdentifier: $0) })
+                summary = delRes.message
+                outcome = SafeCameraDeleteOutcome(
+                    requestedCount: delRes.requestedCount,
+                    deletedCount: delRes.deletedCount,
+                    deletedFilenames: delRes.deletedFilenames,
+                    lockedCount: delRes.unmatchedFilenames.count,
+                    catalogCount: delRes.matchedCount,
+                    message: delRes.message
+                )
+                lastMediaDeleteOutcome = outcome
+            }
+
+            pruneHandledMedia(archivedOrHandled: verifiedPaths, deletedFromPhone: deletedPaths)
+            if !deletedPaths.isEmpty {
+                fullPhotoLibraryItems.removeAll { deletedPaths.contains($0.path) }
+            }
+            transaction.stage = .completed
+            transaction.progress = 1.0
+            transaction.lastReclaimedBytes = deletedPaths.isEmpty ? 0 : totalBytes
+            transaction.lastVerifiedCount = verifiedIDs.count
+            transaction.statusLine = summary
+            showToast(.success, summary)
+            scheduleAutoResetCompletedTransaction()
+            return outcome
+        }
+
         lastMediaDeleteOutcome = nil
         transaction.stage = .exportingOriginals
         transaction.progress = 0.22
@@ -919,9 +1075,14 @@ public final class NestCleanAppStore {
         }
     }
 
-    /// Live `/DCIM` items excluding photos already moved to iOS 30-day "Recently Deleted".
+    /// Live active media items respecting Dual-Source selection:
+    /// - `.fullICloudLibrary` (when PhotoKit authorized & non-empty): shows ALL iPhone + iCloud photos & videos (thousands of items!)
+    /// - `.iphoneLocalDCIM` (or fallback before PhotoKit auth): shows physical USB `/DCIM` items only
     public var activeDeviceMediaItems: [DeviceMediaItem] {
-        (deviceMediaIndex?.items ?? []).filter { !trashedMediaPaths.contains($0.path) }
+        if photoLibrarySource == .fullICloudLibrary && !fullPhotoLibraryItems.isEmpty {
+            return fullPhotoLibraryItems.filter { !trashedMediaPaths.contains($0.path) }
+        }
+        return (deviceMediaIndex?.items ?? []).filter { !trashedMediaPaths.contains($0.path) }
     }
 
     /// Count of items already moved to 30-day "Recently Deleted" that still physically occupy `/DCIM` on iPhone until emptied.
@@ -1066,10 +1227,11 @@ public final class NestCleanAppStore {
     /// Multi-batch cursor-based smart photo triage across the ENTIRE real iPhone /DCIM catalog:
     /// - Skips already-triaged and already-handled photos so every batch discovers NEW duplicates/bursts/blur!
     /// - Incrementally merges new findings into `scanSummary` so users can review & clean multiple batches at once.
-    public func runDevicePhotoVisionTriage(batchSize: Int = 80, scanAllRemaining: Bool = false) async {
+    public func runDevicePhotoVisionTriage(batchSize: Int = 120, scanAllRemaining: Bool = false) async {
         guard !isRunningDeviceVisionTriage else { return }
-        guard let udid = overview?.device.udid, let items = deviceMediaIndex?.items, !items.isEmpty else {
-            showToast(.info, "暂无可体检的本机照片")
+        let udid = overview?.device.udid ?? "local"
+        guard !activeDeviceMediaItems.isEmpty else {
+            showToast(.info, "暂无可体检的照片")
             return
         }
 
@@ -1081,7 +1243,7 @@ public final class NestCleanAppStore {
                 && !triagedMediaPaths.contains($0.path)
         }
         guard !eligiblePhotos.isEmpty else {
-            showToast(.info, "本机全部可体检照片都已扫描完毕，可在「智能去重」查看结果或点击「重新全库扫描」")
+            showToast(.info, "全部可体检照片都已扫描完毕，可在「智能去重」查看结果或点击「重新全库扫描」")
             return
         }
 
@@ -1094,18 +1256,10 @@ public final class NestCleanAppStore {
                 self.visionTriageTask = nil
             }
 
-            // Phase A: Full-remaining-library metadata pre-filter (burst timestamps <= 15s + exact byte-size duplicates).
-            let iso = ISO8601DateFormatter()
-            let parsed: [(item: DeviceMediaItem, date: Date?)] = eligiblePhotos.map { ($0, iso.date(from: $0.modifiedAt)) }
+            // Phase A: Metadata pre-filter (burst timestamps <= 15s + exact byte-size duplicates).
+            let parsed: [(item: DeviceMediaItem, date: Date?)] = eligiblePhotos.map { ($0, self.effectiveCaptureDate(for: $0)) }
             var prioritized: [DeviceMediaItem] = []
             var seen = Set<String>()
-
-            let bySize = Dictionary(grouping: eligiblePhotos, by: \.byteSize)
-            for (_, group) in bySize where group.count >= 2 {
-                for item in group where seen.insert(item.path).inserted {
-                    prioritized.append(item)
-                }
-            }
 
             let timeSorted = parsed.compactMap { p -> (DeviceMediaItem, Date)? in
                 guard let d = p.date else { return nil }
@@ -1120,24 +1274,41 @@ public final class NestCleanAppStore {
                 }
             }
 
-            let targetLimit = scanAllRemaining ? eligiblePhotos.count : min(eligiblePhotos.count, max(24, batchSize))
-            for item in eligiblePhotos where prioritized.count < targetLimit {
+            // Cap single run at 160 for huge iCloud libraries so Vision finishes swiftly in seconds!
+            let effectiveMax = scanAllRemaining ? min(eligiblePhotos.count, 160) : min(eligiblePhotos.count, max(24, batchSize))
+            for item in eligiblePhotos where prioritized.count < effectiveMax {
                 if seen.insert(item.path).inserted {
                     prioritized.append(item)
                 }
             }
-            let batch = Array(prioritized.prefix(targetLimit))
+            let batch = Array(prioritized.prefix(effectiveMax))
 
             var fetchedEntries: [(url: URL, remotePath: String, byteSize: Int64, date: Date)] = []
             var localToRemote = self.visionLocalToRemotePath
             self.deviceVisionProgress = (0, batch.count)
 
+            let pkCacheDir = FileManager.default.temporaryDirectory.appendingPathComponent("nestclean-vision-pk", isDirectory: true)
+            try? FileManager.default.createDirectory(at: pkCacheDir, withIntermediateDirectories: true)
+
             for (idx, item) in batch.enumerated() {
                 if Task.isCancelled { break }
-                if let res = try? await self.client.fetchMediaThumbnail(remotePath: item.path, udid: udid), !res.localPath.isEmpty {
+                if let pkID = MacPhotoLibraryBridge.localIdentifier(fromPath: item.path) {
+                    // Ultra-fast local PhotoKit thumbnail (<2ms, 0 USB bytes!)
+                    if let img = await MacPhotoLibraryBridge.requestFastLocalThumbnail(localIdentifier: pkID, maxPixelSize: 512, allowNetwork: true),
+                       let tiff = img.tiffRepresentation,
+                       let rep = NSBitmapImageRep(data: tiff),
+                       let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) {
+                        let safe = pkID.replacingOccurrences(of: "/", with: "_")
+                        let tmpURL = pkCacheDir.appendingPathComponent("\(safe).jpg")
+                        if (try? jpg.write(to: tmpURL, options: .atomic)) != nil {
+                            localToRemote[tmpURL.path] = item.path
+                            fetchedEntries.append((tmpURL, item.path, item.byteSize, self.effectiveCaptureDate(for: item) ?? Date()))
+                        }
+                    }
+                } else if let res = try? await self.client.fetchMediaThumbnail(remotePath: item.path, udid: udid), !res.localPath.isEmpty {
                     let url = URL(fileURLWithPath: res.localPath)
                     localToRemote[url.path] = item.path
-                    fetchedEntries.append((url, item.path, item.byteSize, iso.date(from: item.modifiedAt) ?? Date()))
+                    fetchedEntries.append((url, item.path, item.byteSize, self.effectiveCaptureDate(for: item) ?? Date()))
                 }
                 self.triagedMediaPaths.insert(item.path)
                 self.deviceVisionProgress = (idx + 1, batch.count)

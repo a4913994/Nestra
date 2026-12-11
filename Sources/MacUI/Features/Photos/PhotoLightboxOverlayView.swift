@@ -20,6 +20,8 @@ public struct PhotoLightboxOverlayView: View {
     @State private var fullImage: NSImage?
     @State private var player: AVPlayer?
     @State private var exif: LocalMediaEXIFMetadata?
+    @State private var resolvedDisplayName: String?
+    @State private var resolvedByteSize: Int64?
     @State private var isLoadingMedia = false
     @State private var isDeletingCurrent = false
     @State private var loadError: String?
@@ -180,7 +182,7 @@ public struct PhotoLightboxOverlayView: View {
         HStack(spacing: 12) {
             if let item = currentItem {
                 HStack(spacing: 10) {
-                    Text(item.filename)
+                    Text(resolvedDisplayName ?? item.filename)
                         .font(NestFont.rowTitle)
                         .foregroundStyle(.white)
                     Text("\(currentIndex + 1) / \(items.count)")
@@ -393,7 +395,7 @@ public struct PhotoLightboxOverlayView: View {
                     // 2×2 Compact Hardware Spec Badges (single-layer dark inset cards, 0.5pt hairline!)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                         exifBadgeTile("格式", ext.isEmpty ? "MEDIA" : ext)
-                        exifBadgeTile("文件体积", ByteFormat.gbString(item.byteSize))
+                        exifBadgeTile("文件体积", ByteFormat.gbString(resolvedByteSize ?? item.byteSize))
                         exifBadgeTile("像素密度", mpText)
                         exifBadgeTile("色域", colorText)
                     }
@@ -575,6 +577,8 @@ public struct PhotoLightboxOverlayView: View {
         player = nil
         fullImage = nil
         exif = nil
+        resolvedDisplayName = nil
+        resolvedByteSize = nil
         localURL = nil
         loadError = nil
         zoomScale = 1.0
@@ -582,7 +586,37 @@ public struct PhotoLightboxOverlayView: View {
         dragStartOffset = .zero
         isVideoPlaying = true
 
-        guard let item = currentItem, let udid = store.overview?.device.udid else { return }
+        guard let item = currentItem else { return }
+
+        // Direct native PhotoKit path (supports ALL iCloud photos & videos seamlessly!)
+        if let pkID = MacPhotoLibraryBridge.localIdentifier(fromPath: item.path) {
+            isLoadingMedia = true
+            defer { isLoadingMedia = false }
+
+            async let exifTask = MacPhotoLibraryBridge.fetchDetailedEXIF(localIdentifier: pkID)
+            if item.kind == "video" {
+                if let pItem = await MacPhotoLibraryBridge.requestLightboxPlayerItem(localIdentifier: pkID) {
+                    let avPlayer = AVPlayer(playerItem: pItem)
+                    self.player = avPlayer
+                    avPlayer.play()
+                } else {
+                    loadError = "正在从 iCloud 加载视频，请稍后重试"
+                }
+            } else {
+                if let img = await MacPhotoLibraryBridge.requestLightboxImage(localIdentifier: pkID) {
+                    self.fullImage = img
+                } else {
+                    loadError = "正在从 iCloud 加载高清原图，请稍后重试"
+                }
+            }
+            let detail = await exifTask
+            self.resolvedDisplayName = detail.filename
+            self.resolvedByteSize = detail.byteSize
+            self.exif = detail.meta
+            return
+        }
+
+        guard let udid = store.overview?.device.udid else { return }
         let limit: Int64 = item.kind == "video" ? 80_000_000 : 25_000_000
         guard item.byteSize <= limit else { return }
 

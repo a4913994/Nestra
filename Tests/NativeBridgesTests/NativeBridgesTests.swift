@@ -152,6 +152,14 @@ final class NativeBridgesTests: XCTestCase {
         ))
     }
 
+    func testPhotoKitPathEncodingRoundTrip() {
+        let id = "A1B2C3D4-E5F6-7890-ABCD-EF1234567890/L0/001"
+        let encoded = MacPhotoLibraryBridge.photoKitPath(forLocalIdentifier: id)
+        XCTAssertTrue(encoded.hasPrefix("photokit://"))
+        XCTAssertEqual(MacPhotoLibraryBridge.localIdentifier(fromPath: encoded), id)
+        XCTAssertNil(MacPhotoLibraryBridge.localIdentifier(fromPath: "/DCIM/102APPLE/IMG_2487.JPG"))
+    }
+
     func testCompanionDeleteHandoffExportsTextAndSHA256Batch() throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("nc-handoff-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }

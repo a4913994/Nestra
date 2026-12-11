@@ -220,6 +220,24 @@ public struct DeviceMediaItem: Codable, Sendable, Equatable, Identifiable {
         case modifiedAt = "modified_at"
         case isLargeVideo = "is_large_video"
     }
+
+    public init(
+        path: String,
+        filename: String,
+        folder: String,
+        kind: String,
+        byteSize: Int64,
+        modifiedAt: String,
+        isLargeVideo: Bool
+    ) {
+        self.path = path
+        self.filename = filename
+        self.folder = folder
+        self.kind = kind
+        self.byteSize = byteSize
+        self.modifiedAt = modifiedAt
+        self.isLargeVideo = isLargeVideo
+    }
 }
 
 public struct DeviceMediaIndexResult: Codable, Sendable, Equatable {

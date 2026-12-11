@@ -98,10 +98,11 @@ public struct PhotoLibraryView: View {
     private var dataRebuildKey: String {
         let idxKey = store.deviceMediaIndex?.indexedAt ?? "nil"
         let itemCount = store.deviceMediaIndex?.items.count ?? 0
+        let fullPKCount = store.fullPhotoLibraryItems.count
         let trashedCount = store.trashedMediaPaths.count
         let archCount = store.archivedMediaPaths.count
         let pkCount = store.photoKitMetadataByFilename.count
-        return "\(idxKey):\(itemCount):\(trashedCount):\(archCount):\(pkCount):\(subFilter.rawValue):\(sortOrder.rawValue):\(searchQuery)"
+        return "\(store.photoLibrarySource.rawValue):\(fullPKCount):\(idxKey):\(itemCount):\(trashedCount):\(archCount):\(pkCount):\(subFilter.rawValue):\(sortOrder.rawValue):\(searchQuery)"
     }
 
     private func rebuildGalleryCache() {
@@ -413,12 +414,44 @@ public struct PhotoLibraryView: View {
                 .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: surfaceMode)
 
                 HStack(spacing: 10) {
-                    // Left: Title + Calm Single-Line Telemetry
+                    // Left: Title + Calm Single-Line Telemetry + Dual-Source Switcher (when PhotoKit loaded)
                     HStack(alignment: .firstTextBaseline, spacing: 9) {
                         Text("照片")
                             .font(NestFont.pageTitle)
                             .foregroundStyle(NestColors.textPrimary)
-                        if store.deviceMediaIndex != nil {
+                        if !store.fullPhotoLibraryItems.isEmpty {
+                            Menu {
+                                Button {
+                                    store.photoLibrarySource = .fullICloudLibrary
+                                } label: {
+                                    HStack {
+                                        Text("全部照片库（含 iCloud · \(store.fullPhotoLibraryItems.count)）")
+                                        if store.photoLibrarySource == .fullICloudLibrary { Image(systemName: "checkmark") }
+                                    }
+                                }
+                                Button {
+                                    store.photoLibrarySource = .iphoneLocalDCIM
+                                } label: {
+                                    HStack {
+                                        Text("仅手机本机原片 /DCIM（\(store.deviceMediaIndex?.items.count ?? 0)）")
+                                        if store.photoLibrarySource == .iphoneLocalDCIM { Image(systemName: "checkmark") }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(store.photoLibrarySource == .fullICloudLibrary ? "全部图库" : "仅本机")
+                                        .font(NestFont.captionMedium)
+                                    Text("\(gallery.activePhotoCount) 照 · \(gallery.activeVideoCount) 视频")
+                                        .font(NestFont.caption)
+                                        .monospacedDigit()
+                                    Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
+                                }
+                                .foregroundStyle(NestColors.textSecondary)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                        } else if store.deviceMediaIndex != nil {
                             Text("\(gallery.activePhotoCount) 照 · \(gallery.activeVideoCount) 视频 · \(ByteFormat.gbString(gallery.activeTotalBytes))")
                                 .font(NestFont.caption)
                                 .monospacedDigit()
@@ -839,6 +872,7 @@ public struct PhotoLibraryView: View {
             item: item,
             udid: udid,
             photoKitLocalID: store.photoKitLocalIdentifier(for: item),
+            knownDuration: store.knownVideoDuration(for: item),
             client: store.client,
             height: height,
             isSelected: selectedPaths.contains(item.path),
@@ -947,16 +981,29 @@ public struct PhotoLibraryView: View {
                 .font(NestFont.caption)
                 .monospacedDigit()
                 .foregroundStyle(NestColors.textTertiary)
-            Text("·")
+            if store.fullPhotoLibraryItems.isEmpty && store.overview?.device.isDemo == false {
+                Text("·")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary.opacity(0.6))
+                Button("授权照片库加载全部 iCloud 照片") {
+                    Task { await store.requestMacPhotoLibraryAccessForDeletion() }
+                }
+                .buttonStyle(.plain)
                 .font(NestFont.caption)
-                .foregroundStyle(NestColors.textTertiary.opacity(0.6))
-            Button("查看本机归档目录") {
-                NSWorkspace.shared.open(store.archiveDirectory)
+                .underline()
+                .foregroundStyle(NestColors.persimmon)
+            } else {
+                Text("·")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary.opacity(0.6))
+                Button("查看本机归档目录") {
+                    NSWorkspace.shared.open(store.archiveDirectory)
+                }
+                .buttonStyle(.plain)
+                .font(NestFont.caption)
+                .underline()
+                .foregroundStyle(NestColors.textSecondary)
             }
-            .buttonStyle(.plain)
-            .font(NestFont.caption)
-            .underline()
-            .foregroundStyle(NestColors.textSecondary)
             Spacer()
         }
         .padding(.top, 24)
@@ -998,6 +1045,7 @@ public struct PhotoLibraryView: View {
                                 item: item,
                                 udid: udid,
                                 photoKitLocalID: store.photoKitLocalIdentifier(for: item),
+                                knownDuration: store.knownVideoDuration(for: item),
                                 client: store.client,
                                 height: 148
                             )
@@ -1151,6 +1199,7 @@ private struct GalleryPhotoCellView: View {
     let item: DeviceMediaItem
     let udid: String?
     let photoKitLocalID: String?
+    let knownDuration: Double?
     let client: NestCleanClient
     let height: CGFloat
     let isSelected: Bool
@@ -1174,6 +1223,7 @@ private struct GalleryPhotoCellView: View {
                 item: item,
                 udid: udid,
                 photoKitLocalID: photoKitLocalID,
+                knownDuration: knownDuration,
                 client: client,
                 height: height
             )
@@ -1317,12 +1367,19 @@ private actor DeviceMediaThumbnailLoader {
         }
         if Task.isCancelled { return nil }
 
-        // Fast path: <2ms local macOS PhotoKit hardware thumbnail (0 USB bandwidth!)
-        if item.kind == "photo", let pkID = photoKitLocalID,
-           let fastImg = await MacPhotoLibraryBridge.requestFastLocalThumbnail(localIdentifier: pkID, maxPixelSize: 380) {
-            let res = MediaPreviewResult(image: fastImg, durationSeconds: nil)
-            SyncThumbnailMemoryStore.shared.set(key: key, result: res)
-            return res
+        // Fast path: <2ms macOS PhotoKit hardware thumbnail (0 USB bandwidth! Supports both photos & videos, including iCloud-only!)
+        if let pkID = photoKitLocalID ?? MacPhotoLibraryBridge.localIdentifier(fromPath: item.path) {
+            let isDirectPK = MacPhotoLibraryBridge.localIdentifier(fromPath: item.path) != nil
+            if let fastImg = await MacPhotoLibraryBridge.requestFastLocalThumbnail(
+                localIdentifier: pkID,
+                maxPixelSize: 380,
+                allowNetwork: isDirectPK
+            ) {
+                let res = MediaPreviewResult(image: fastImg, durationSeconds: nil)
+                SyncThumbnailMemoryStore.shared.set(key: key, result: res)
+                return res
+            }
+            if isDirectPK { return nil }
         }
         if Task.isCancelled { return nil }
 
@@ -1401,6 +1458,7 @@ public struct DeviceMediaThumbnailView: View {
         item: DeviceMediaItem,
         udid: String?,
         photoKitLocalID: String? = nil,
+        knownDuration: Double? = nil,
         client: NestCleanClient,
         height: CGFloat = 136
     ) {
@@ -1409,11 +1467,12 @@ public struct DeviceMediaThumbnailView: View {
         self.photoKitLocalID = photoKitLocalID
         self.client = client
         self.height = height
-        // 0ms synchronous warm memory lookup — eliminates gray flash when scrolling back over viewed photos!
         let key = "\(udid ?? "demo")::\(item.path)"
         if let hit = SyncThumbnailMemoryStore.shared.get(key: key) {
             _image = State(initialValue: hit.image)
-            _durationSeconds = State(initialValue: hit.durationSeconds)
+            _durationSeconds = State(initialValue: hit.durationSeconds ?? knownDuration)
+        } else {
+            _durationSeconds = State(initialValue: knownDuration)
         }
     }
 
@@ -1474,7 +1533,7 @@ public struct DeviceMediaThumbnailView: View {
                     client: client
                 ) {
                     image = res.image
-                    durationSeconds = res.durationSeconds
+                    if let d = res.durationSeconds { durationSeconds = d }
                 }
             }
     }
