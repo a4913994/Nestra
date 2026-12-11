@@ -68,6 +68,24 @@ public struct CloudReceiptPayload: Codable, Sendable, Equatable {
     public let issuedAt: String
     public let expiresAt: String?
 
+    public init(
+        licenseKey: String,
+        plan: String,
+        deviceHash: String,
+        activeCount: Int,
+        maxDevices: Int,
+        issuedAt: String,
+        expiresAt: String?
+    ) {
+        self.licenseKey = licenseKey
+        self.plan = plan
+        self.deviceHash = deviceHash
+        self.activeCount = activeCount
+        self.maxDevices = maxDevices
+        self.issuedAt = issuedAt
+        self.expiresAt = expiresAt
+    }
+
     enum CodingKeys: String, CodingKey {
         case licenseKey = "license_key"
         case plan
@@ -84,6 +102,12 @@ public struct CloudSignedReceipt: Codable, Sendable, Equatable {
     public let signature: String
     public let publicKey: String
 
+    public init(payload: CloudReceiptPayload, signature: String, publicKey: String) {
+        self.payload = payload
+        self.signature = signature
+        self.publicKey = publicKey
+    }
+
     enum CodingKeys: String, CodingKey {
         case payload, signature
         case publicKey = "public_key"
@@ -99,6 +123,19 @@ public struct CloudServerHealth: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case status, service, time
         case publicKey = "public_key"
+    }
+}
+
+public struct CloudLatestRelease: Codable, Sendable, Equatable {
+    public let version: String
+    public let publishedAt: String
+    public let notes: String
+    public let downloadURL: String?
+
+    enum CodingKeys: String, CodingKey {
+        case version, notes
+        case publishedAt = "published_at"
+        case downloadURL = "download_url"
     }
 }
 
@@ -158,6 +195,31 @@ public actor NestCleanCloudClient {
             throw NSError(domain: "NestCleanCloudClient", code: 502, userInfo: [NSLocalizedDescriptionKey: "远程服务无响应"])
         }
         return try JSONDecoder().decode(CloudServerHealth.self, from: data)
+    }
+
+    public func fetchLatestRelease(baseURL: String) async throws -> CloudLatestRelease {
+        let trimmed = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard let url = URL(string: "\(trimmed)/v1/releases/latest") else {
+            throw NSError(domain: "NestCleanCloudClient", code: 400, userInfo: [NSLocalizedDescriptionKey: "无效的服务端地址"])
+        }
+        let (data, resp) = try await session.data(from: url)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw NSError(domain: "NestCleanCloudClient", code: 502, userInfo: [NSLocalizedDescriptionKey: "无法获取最新版本信息"])
+        }
+        return try JSONDecoder().decode(CloudLatestRelease.self, from: data)
+    }
+
+    /// Semantic version comparator ("0.3.0" > "0.2.0", "1.0.0" > "0.9.9").
+    public static func isVersion(_ remote: String, newerThan current: String) -> Bool {
+        let rParts = remote.trimmingCharacters(in: CharacterSet(charactersIn: "vV ")).split(separator: ".").compactMap { Int($0) }
+        let cParts = current.trimmingCharacters(in: CharacterSet(charactersIn: "vV ")).split(separator: ".").compactMap { Int($0) }
+        let n = max(rParts.count, cParts.count)
+        for i in 0..<n {
+            let rv = i < rParts.count ? rParts[i] : 0
+            let cv = i < cParts.count ? cParts[i] : 0
+            if rv != cv { return rv > cv }
+        }
+        return false
     }
 
     /// Sends ONLY public bundle IDs to `/v1/apps/enrich` and merges into local 24h cache.
@@ -248,6 +310,26 @@ public actor NestCleanCloudClient {
         return receipt
     }
 
+    /// Produces the exact canonical JSON byte string signed by Go's `server/internal/license` (`json.Marshal(ReceiptPayload)`).
+    public static func canonicalPayloadData(for payload: CloudReceiptPayload) -> Data {
+        func esc(_ s: String) -> String {
+            s.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+        }
+        var parts = [
+            "\"license_key\":\"\(esc(payload.licenseKey))\"",
+            "\"plan\":\"\(esc(payload.plan))\"",
+            "\"device_hash\":\"\(esc(payload.deviceHash))\"",
+            "\"active_count\":\(payload.activeCount)",
+            "\"max_devices\":\(payload.maxDevices)",
+            "\"issued_at\":\"\(esc(payload.issuedAt))\"",
+        ]
+        if let exp = payload.expiresAt, !exp.isEmpty {
+            parts.append("\"expires_at\":\"\(esc(exp))\"")
+        }
+        return Data(("{" + parts.joined(separator: ",") + "}").utf8)
+    }
+
     /// Offline Ed25519 signature verification (works 100% offline without contacting the server!).
     public static func verifyOfflineSignature(for receipt: CloudSignedReceipt) -> Bool {
         guard let pubData = Data(base64Encoded: receipt.publicKey),
@@ -261,14 +343,8 @@ public actor NestCleanCloudClient {
            Date() > expDate {
             return false
         }
-        // Re-encode payload matching Go's struct field order to verify signature.
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        guard let canonical = try? encoder.encode(receipt.payload) else { return false }
-        if pubKey.isValidSignature(sigData, for: canonical) {
-            return true
-        }
-        return false
+        let canonical = canonicalPayloadData(for: receipt.payload)
+        return pubKey.isValidSignature(sigData, for: canonical)
     }
 
     /// Returns a privacy-preserving SHA-256 hash of this Mac's hardware UUID (never exposes raw hardware serial).

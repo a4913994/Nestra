@@ -75,6 +75,12 @@ struct NestCleanCommands: Commands {
             .keyboardShortcut("i", modifiers: [.command, .option])
         }
 
+        CommandGroup(after: .appInfo) {
+            Button("检查更新…") {
+                Task { await store.checkForUpdates(silent: false) }
+            }
+        }
+
         CommandMenu("设备") {
             Button("命令面板…") {
                 store.showCommandPalette.toggle()

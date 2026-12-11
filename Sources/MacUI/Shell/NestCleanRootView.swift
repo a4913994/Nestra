@@ -171,6 +171,23 @@ public struct NestCleanRootView: View {
                 .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
 
+            if store.showUpdateNoticeModal {
+                Color.black.opacity(resolvedScheme == .dark ? 0.48 : 0.22)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+                    .onTapGesture {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0)) {
+                            store.showUpdateNoticeModal = false
+                        }
+                    }
+                UpdateNoticeModalView(store: store) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0)) {
+                        store.showUpdateNoticeModal = false
+                    }
+                }
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
+            }
+
             // Instant 0ms ⌘K Command Palette
             if store.showCommandPalette {
                 Color.black.opacity(resolvedScheme == .dark ? 0.42 : 0.20)
@@ -202,6 +219,7 @@ public struct NestCleanRootView: View {
         }
         .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0), value: store.showHardwareReport)
         .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0), value: store.showBatteryHealthModal)
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0), value: store.showUpdateNoticeModal)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: store.lightboxMediaPath != nil)
         .preferredColorScheme(effectiveColorScheme)
         .alert("确认安全重启此 iPhone？", isPresented: $showConfirmRestartDevice) {
@@ -228,6 +246,10 @@ public struct NestCleanRootView: View {
             }
             if store.showPhotoDeleteHandoffModal {
                 store.showPhotoDeleteHandoffModal = false
+                return .handled
+            }
+            if store.showUpdateNoticeModal {
+                store.showUpdateNoticeModal = false
                 return .handled
             }
             if store.showLicenseModal {
@@ -420,11 +442,33 @@ public struct NestCleanRootView: View {
                             .frame(width: 6, height: 6)
 
                         Menu {
+                            let physicalDevices = store.connectedDevices
+                            if physicalDevices.count > 1 {
+                                Section("切换已连接设备") {
+                                    ForEach(physicalDevices, id: \.udid) { dev in
+                                        Button {
+                                            Task { await store.switchActiveDevice(udid: dev.udid) }
+                                        } label: {
+                                            HStack {
+                                                Text("\(dev.name)（\(dev.modelName)）")
+                                                if store.overview?.device.udid == dev.udid {
+                                                    Image(systemName: "checkmark")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Divider()
+                            }
+
                             Button("硬件验机与描述文件审计…") {
                                 store.showHardwareReport = true
                             }
                             Button("电池深度健康档案…") {
                                 store.showBatteryHealthModal = true
+                            }
+                            Button(store.hasNewerVersionAvailable ? "发现新版本 — 查看更新…" : "检查客户端更新…") {
+                                Task { await store.checkForUpdates(silent: false) }
                             }
                             Button("重新检测连接") {
                                 Task { await store.evaluateConnectionState() }

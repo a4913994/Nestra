@@ -724,6 +724,25 @@ public struct PhotoLibraryView: View {
                             .lineLimit(1)
                     }
                 } else {
+                    let selectedVideos = selectedItemsInView.filter { $0.kind == "video" }
+                    if !selectedVideos.isEmpty {
+                        Button {
+                            let videoPaths = selectedVideos.map(\.path)
+                            isExecutingAction = true
+                            Task {
+                                await store.archiveAndSlimSelectedVideos(paths: videoPaths)
+                                isExecutingAction = false
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "film.stack").font(.system(size: 10.5))
+                                Text("HEVC 瘦身")
+                            }
+                        }
+                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                        .help("先保留无损原片，再用 Apple 芯片硬件引擎转码 HEVC 节省 50–70% 体积")
+                    }
+
                     Button("仅导出备份") { runExportOnlySelected() }
                         .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
 

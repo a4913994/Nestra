@@ -83,5 +83,10 @@ let package = Package(
             dependencies: ["MacUI", "DeviceModels"],
             path: "Tests/MacUITests"
         ),
+        .testTarget(
+            name: "CloudClientTests",
+            dependencies: ["CloudClient"],
+            path: "Tests/CloudClientTests"
+        ),
     ]
 )

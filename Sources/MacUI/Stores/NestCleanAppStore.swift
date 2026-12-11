@@ -239,7 +239,17 @@ public final class NestCleanAppStore {
     public var showStandaloneMacCleaner = false
     public var showPhotoDeleteHandoffModal = false
     public var showLicenseModal = false
+    public var showUpdateNoticeModal = false
     public var lightboxMediaPath: String?
+    public private(set) var latestReleaseInfo: CloudLatestRelease?
+    public var hasNewerVersionAvailable: Bool {
+        guard let latest = latestReleaseInfo else { return false }
+        let cur = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.2.0"
+        return NestCleanCloudClient.isVersion(latest.version, newerThan: cur)
+    }
+    public private(set) var connectedDevices: [DeviceSummary] = []
+    public private(set) var activeDeviceUDID: String?
+    public private(set) var isTranscodingVideos = false
 
     // MARK: - Optional Remote Cloud Catalog & Ed25519 Pro License
     public var cloudServerURL: String = "" {
@@ -1771,16 +1781,18 @@ public final class NestCleanAppStore {
 
         if let list = try? await client.listDevices() {
             let realDevices = list.devices.filter { !$0.isDemo }
-            if let firstReal = realDevices.first {
+            self.connectedDevices = realDevices
+            if let chosenReal = realDevices.first(where: { $0.udid == activeDeviceUDID }) ?? realDevices.first {
                 self.isSandboxPreview = false
-                if !firstReal.paired {
+                if !chosenReal.paired {
                     self.handshakePhase = .detectedUntrusted
                     scheduleTransientTrustRecheck()
                     return
                 }
-                if let ov = try? await client.deviceOverview(udid: firstReal.udid) {
+                if let ov = try? await client.deviceOverview(udid: chosenReal.udid) {
                     trustPollTask?.cancel()
                     trustPollTask = nil
+                    self.activeDeviceUDID = chosenReal.udid
                     self.overview = ov
                     self.hasCompletedOnboarding = true
                     self.handshakePhase = .ready
@@ -2961,6 +2973,107 @@ public final class NestCleanAppStore {
         if let receipt = await cloudClient.loadPersistedReceipt(),
            NestCleanCloudClient.verifyOfflineSignature(for: receipt) {
             self.licenseReceipt = receipt
+        }
+        if !cloudServerURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            await checkForUpdates(silent: true)
+        }
+    }
+
+    public func checkForUpdates(silent: Bool = false) async {
+        let trimmed = cloudServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            if !silent {
+                showToast(.info, "请先在「云端攻略」中配置 nestclean-server 服务端地址")
+                showLicenseModal = true
+            }
+            return
+        }
+        do {
+            let rel = try await cloudClient.fetchLatestRelease(baseURL: trimmed)
+            self.latestReleaseInfo = rel
+            if !silent {
+                showUpdateNoticeModal = true
+            }
+        } catch {
+            if !silent {
+                showToast(.warning, "检查更新失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Hot-switches the active controlled device when multiple iPhones/iPads are attached simultaneously.
+    public func switchActiveDevice(udid: String) async {
+        guard overview?.device.udid != udid else { return }
+        activeDeviceUDID = udid
+        homeScreenLayout = nil
+        homeScreenPreviewLayout = nil
+        homeScreenWallpaperImage = nil
+        homeScreenWallpaperPath = nil
+        configurationProfiles = []
+        crashReports = nil
+        stagedBundleIDs.removeAll()
+        stagedMediaPaths.removeAll()
+
+        do {
+            let ov = try await client.deviceOverview(udid: udid)
+            self.overview = ov
+            await loadWorkspaceData(for: ov)
+            showToast(.success, "已切换至「\(ov.device.name)」")
+        } catch {
+            showToast(.error, "切换设备失败：\(error.localizedDescription)")
+        }
+    }
+
+    /// Exports original videos losslessly first, then compresses them with Apple Silicon hardware HEVC
+    /// into `~/Downloads/NestClean-Archive/SlimmedVideos/` (preserving creation date & metadata).
+    public func archiveAndSlimSelectedVideos(paths: [String]) async {
+        guard !paths.isEmpty, !isTranscodingVideos else { return }
+        isTranscodingVideos = true
+        defer { isTranscodingVideos = false }
+
+        let origDir = archiveDirectory.appendingPathComponent("OriginalVideos", isDirectory: true)
+        let slimDir = archiveDirectory.appendingPathComponent("SlimmedVideos", isDirectory: true)
+        try? FileManager.default.createDirectory(at: origDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: slimDir, withIntermediateDirectories: true)
+
+        var totalOrig: Int64 = 0
+        var totalComp: Int64 = 0
+        var slimmedCount = 0
+
+        for (idx, path) in paths.enumerated() {
+            transaction.statusLine = "正在硬件 HEVC 瘦身 (\(idx + 1)/\(paths.count))…"
+            var localSourceURL: URL?
+
+            if let localID = MacPhotoLibraryBridge.localIdentifier(fromPath: path) {
+                if let exp = try? await MacPhotoLibraryBridge.exportOriginalAsset(
+                    localIdentifier: localID,
+                    destRoot: origDir
+                ) {
+                    localSourceURL = URL(fileURLWithPath: exp.localPath)
+                }
+            } else {
+                if let exp = try? await client.exportDeviceMedia(remotePaths: [path], destDir: origDir.path, udid: overview?.device.udid),
+                   let first = exp.exported.first {
+                    localSourceURL = URL(fileURLWithPath: first.localPath)
+                }
+            }
+
+            guard let src = localSourceURL else { continue }
+            if let receipt = try? await VideoTranscoder.transcodeToHEVC(sourceURL: src, outputDirectory: slimDir, preset: .hevc1080p) {
+                totalOrig += receipt.originalBytes
+                totalComp += receipt.compressedBytes
+                slimmedCount += 1
+            }
+        }
+        transaction.statusLine = ""
+
+        if slimmedCount > 0 {
+            let saved = max(0, totalOrig - totalComp)
+            let pct = totalOrig > 0 ? Int((Double(saved) / Double(totalOrig) * 100.0).rounded()) : 0
+            showToast(.success, "已完成 \(slimmedCount) 段视频 HEVC 瘦身，原片已留存，瘦身版立省 \(ByteFormat.gbString(saved))（-\(pct)%）")
+            NSWorkspace.shared.open(slimDir)
+        } else {
+            showToast(.warning, "未能导出或转码所选视频，请确认所选为有效视频文件")
         }
     }
 

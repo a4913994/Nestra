@@ -176,4 +176,26 @@ final class MediaPipelineTests: XCTestCase {
         XCTAssertTrue(cities.contains("杭州市"))
         XCTAssertTrue(cities.contains("东京"))
     }
+
+    func testVideoTranscoderRejectsMissingSourceAndComputesSavings() async {
+        let missing = URL(fileURLWithPath: "/tmp/nonexistent-nestclean-video-9999.mov")
+        do {
+            _ = try await VideoTranscoder.transcodeToHEVC(
+                sourceURL: missing,
+                outputDirectory: FileManager.default.temporaryDirectory
+            )
+            XCTFail("Expected missing source file error")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("找不到源视频文件"))
+        }
+
+        let receipt = VideoTranscodeReceipt(
+            sourceURL: URL(fileURLWithPath: "/tmp/a.mov"),
+            outputURL: URL(fileURLWithPath: "/tmp/a-HEVC.mp4"),
+            originalBytes: 1_000_000_000,
+            compressedBytes: 320_000_000
+        )
+        XCTAssertEqual(receipt.savedBytes, 680_000_000)
+        XCTAssertEqual(receipt.savedPercent, 68)
+    }
 }
