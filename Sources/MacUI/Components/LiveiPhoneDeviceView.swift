@@ -1,13 +1,15 @@
+import AppKit
 import DesignTokens
 import DeviceModels
 import IPCClient
 import SwiftUI
 
-/// Living physical iPhone chassis mirroring the REAL connected iPhone Home Screen (`springboardservices`):
-/// - Renders the real iPhone wallpaper (`wallpaperImage`) with adaptive light/dark text contrast
-/// - Renders exact real multi-page Home Screen layouts (`homeScreenLayout`): Widgets + 4-column real HD App icons + 2×2 Folders + real Dock
-/// - Supports clicking real pagination dots, `‹ / ›` page buttons, OR swiping left/right across the iPhone screen
-/// - Automatically flips to the exact page & highlights the icon/folder when hovering a Heavy App card on the left!
+/// Living physical iPhone chassis with native macOS 120Hz Trackpad SpringBoard physics:
+/// - Native `ScrollView(.horizontal)` + `.scrollTargetBehavior(.paging)` + `.scrollPosition(id:)` for 1:1 two-finger Trackpad swiping & rubber-band edge bounce
+/// - Interactive `.scrollTransition` depth + subtle real-wallpaper perspective parallax across pages
+/// - Horizontal two-finger Trackpad swipe works EVEN when the pointer rests directly over the bottom Dock!
+/// - Real iOS 15+ drag-scrubbing across the bottom Page Indicator capsule (`• • • • • •`)
+/// - Bidirectional auto-page-follow when hovering Heavy App cards on the left
 public struct LiveiPhoneDeviceView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -26,8 +28,10 @@ public struct LiveiPhoneDeviceView: View {
     let onTapBattery: (() -> Void)?
     let onTapOpenHomeScreenStudio: (() -> Void)?
 
-    @State private var currentPageIndex: Int = 0
-    @State private var dragOffsetX: CGFloat = 0
+    @State private var scrolledPageID: Int? = 0
+
+    private let screenWidth: CGFloat = 211
+    private let screenHeight: CGFloat = 421
 
     public init(
         overview: DeviceOverview?,
@@ -77,7 +81,7 @@ public struct LiveiPhoneDeviceView: View {
 
     private var safePageIndex: Int {
         guard !realPages.isEmpty else { return 0 }
-        return max(0, min(realPages.count - 1, currentPageIndex))
+        return max(0, min(realPages.count - 1, scrolledPageID ?? 0))
     }
 
     public var body: some View {
@@ -123,15 +127,21 @@ public struct LiveiPhoneDeviceView: View {
         .onChange(of: highlightedBundleID) { _, newID in
             guard let target = newID, !realPages.isEmpty else { return }
             if let pageIdx = pageIndex(containing: target), pageIdx != safePageIndex {
-                withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.90)) {
-                    currentPageIndex = pageIdx
-                }
+                jumpToPage(pageIdx)
             }
         }
         .onChange(of: realPages.count) { _, newCount in
-            if currentPageIndex >= newCount {
-                currentPageIndex = max(0, newCount - 1)
+            if (scrolledPageID ?? 0) >= newCount {
+                scrolledPageID = max(0, newCount - 1)
             }
+        }
+    }
+
+    private func jumpToPage(_ target: Int) {
+        let clamped = max(0, min(max(0, realPages.count - 1), target))
+        guard clamped != safePageIndex else { return }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
+            scrolledPageID = clamped
         }
     }
 
@@ -152,12 +162,22 @@ public struct LiveiPhoneDeviceView: View {
     }
 
     private var screenInterior: some View {
-        ZStack {
+        let parallaxOffset: CGFloat = {
+            guard !reduceMotion, realPages.count > 1 else { return 0 }
+            let center = CGFloat(realPages.count - 1) / 2.0
+            return (center - CGFloat(safePageIndex)) * 4.0
+        }()
+
+        return ZStack {
+            // Layer 1: Real iPhone Wallpaper with subtle iOS Perspective Parallax
             if !isWaitingMode, let wp = wallpaperImage {
                 Image(nsImage: wp)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: 212, height: 422)
+                    .frame(width: screenWidth + 36, height: screenHeight)
+                    .offset(x: parallaxOffset)
+                    .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.90), value: safePageIndex)
+                    .frame(width: screenWidth, height: screenHeight)
                     .clipped()
                     .overlay(
                         LinearGradient(
@@ -185,70 +205,15 @@ public struct LiveiPhoneDeviceView: View {
                 )
             }
 
+            // Layer 2: Status Bar + Dynamic Island + Paged Home Screen + Floating Dock
             VStack(spacing: 0) {
-                // Status bar + Dynamic Island
-                ZStack {
-                    HStack {
-                        Text(formattedClock)
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(labelInk)
-                        Spacer()
-                        Button {
-                            onTapBattery?()
-                        } label: {
-                            HStack(spacing: 3) {
-                                if let bat = overview?.battery {
-                                    Text("\(bat.levelPercent)%")
-                                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                                        .foregroundStyle(labelInk.opacity(0.92))
-                                    Image(systemName: bat.isCharging ? "battery.100.bolt" : "battery.100")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(bat.levelPercent <= 20 ? NestColors.amber : labelInk)
-                                } else {
-                                    Image(systemName: "wifi")
-                                        .font(.system(size: 9))
-                                        .foregroundStyle(labelInk.opacity(0.6))
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .help("点击查看电池与硬件档案")
-                    }
-                    .padding(.horizontal, 13)
-
-                    Capsule()
-                        .fill(Color.black)
-                        .frame(width: 48, height: 14)
-                        .overlay(alignment: .trailing) {
-                            Circle()
-                                .fill(Color(red: 0.14, green: 0.20, blue: 0.34))
-                                .frame(width: 5, height: 5)
-                                .padding(.trailing, 4.5)
-                        }
-                }
-                .padding(.top, 8)
+                statusBarAndDynamicIsland
+                    .padding(.top, 8)
 
                 if isWaitingMode || overview == nil {
-                    Spacer()
-                    VStack(spacing: 10) {
-                        ZStack {
-                            Circle()
-                                .strokeBorder(NestColors.persimmon.opacity(0.45), lineWidth: 1)
-                                .frame(width: 54, height: 54)
-                            Image(systemName: "cable.connector")
-                                .font(.system(size: 20, weight: .light))
-                                .foregroundStyle(.white.opacity(0.88))
-                        }
-                        Text("等待连接")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.9))
-                        Text("插上数据线即自动识别")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.white.opacity(0.55))
-                    }
-                    Spacer()
+                    waitingPlaceholder
                 } else if !realPages.isEmpty, let layout = homeScreenLayout {
-                    realHomeScreenMirror(layout: layout)
+                    nativeSpringBoardPager(layout: layout)
                 } else {
                     fallbackTopAppsMirror
                 }
@@ -261,152 +226,264 @@ public struct LiveiPhoneDeviceView: View {
         }
     }
 
-    // MARK: - 1:1 Real Multi-Page iPhone Home Screen Mirror (Interactive Swiping + Page Dots + Real Dock!)
+    private var statusBarAndDynamicIsland: some View {
+        ZStack {
+            HStack {
+                Text(formattedClock)
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(labelInk)
+                Spacer()
+                Button {
+                    onTapBattery?()
+                } label: {
+                    HStack(spacing: 3) {
+                        if let bat = overview?.battery {
+                            Text("\(bat.levelPercent)%")
+                                .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(labelInk.opacity(0.92))
+                            Image(systemName: bat.isCharging ? "battery.100.bolt" : "battery.100")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(bat.levelPercent <= 20 ? NestColors.amber : labelInk)
+                        } else {
+                            Image(systemName: "wifi")
+                                .font(.system(size: 9))
+                                .foregroundStyle(labelInk.opacity(0.6))
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("点击查看电池与硬件档案")
+            }
+            .padding(.horizontal, 13)
 
-    private func realHomeScreenMirror(layout: HomeScreenLayout) -> some View {
+            Capsule()
+                .fill(Color.black)
+                .frame(width: 48, height: 14)
+                .overlay(alignment: .trailing) {
+                    Circle()
+                        .fill(Color(red: 0.14, green: 0.20, blue: 0.34))
+                        .frame(width: 5, height: 5)
+                        .padding(.trailing, 4.5)
+                }
+        }
+    }
+
+    private var waitingPlaceholder: some View {
+        VStack(spacing: 10) {
+            Spacer()
+            ZStack {
+                Circle()
+                    .strokeBorder(NestColors.persimmon.opacity(0.45), lineWidth: 1)
+                    .frame(width: 54, height: 54)
+                Image(systemName: "cable.connector")
+                    .font(.system(size: 20, weight: .light))
+                    .foregroundStyle(.white.opacity(0.88))
+            }
+            Text("等待连接")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.9))
+            Text("插上数据线即自动识别")
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.55))
+            Spacer()
+        }
+    }
+
+    // MARK: - Native 120Hz macOS Trackpad Paging Engine + Floating Real Dock & Scrubbable Page Dots
+
+    private func nativeSpringBoardPager(layout: HomeScreenLayout) -> some View {
         let udid = overview?.device.udid
         let pages = layout.pages
-        let pageNodes = pages.indices.contains(safePageIndex) ? pages[safePageIndex] : []
+        let rm = reduceMotion
+
+        return ZStack(alignment: .bottom) {
+            // Native 120Hz Horizontal Paged ScrollView (1:1 Mac Trackpad two-finger swipe + rubber-band edge bounce!)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 0) {
+                    ForEach(Array(pages.enumerated()), id: \.offset) { idx, pageNodes in
+                        singleRealPageView(pageNodes: pageNodes, udid: udid)
+                            .frame(width: screenWidth)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                content
+                                    .scaleEffect(rm || phase.isIdentity ? 1.0 : 0.95)
+                                    .opacity(phase.isIdentity ? 1.0 : 0.78)
+                            }
+                            .id(idx)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $scrolledPageID)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Bottom Floating Page Indicator Pill (Scrubbable!) + Real Physical iPhone Dock (Trackpad-Swipe Enabled!)
+            VStack(spacing: 6) {
+                if pages.count > 1 {
+                    scrubbablePageIndicator(pageCount: pages.count)
+                }
+
+                if let client, !layout.dock.isEmpty {
+                    floatingRealDock(dock: layout.dock, udid: udid, client: client)
+                }
+            }
+            .padding(.bottom, 8)
+            // Forward horizontal two-finger Trackpad swipes even when pointer is directly over the Dock or Page Dots!
+            .background {
+                TrackpadHorizontalSwipeCatcher { direction in
+                    jumpToPage(safePageIndex + direction)
+                }
+            }
+        }
+    }
+
+    private func singleRealPageView(pageNodes: [HomeScreenNode], udid: String?) -> some View {
         let widgets = pageNodes.filter { $0.type == "widget" }
         let gridNodes = Array(pageNodes.filter { $0.type != "widget" }.prefix(widgets.isEmpty ? 24 : 20))
 
-        return VStack(spacing: 0) {
-            // Swipeable Real Page Stage
-            VStack(spacing: 7) {
-                if !widgets.isEmpty {
-                    ForEach(Array(widgets.prefix(1).enumerated()), id: \.offset) { _, w in
-                        HStack(spacing: 5) {
-                            Image(systemName: "rectangle.3.group")
-                                .font(.system(size: 9))
-                                .foregroundStyle(NestColors.cobalt)
-                            Text(w.displayName)
-                                .font(.system(size: 8.5, weight: .medium))
-                                .foregroundStyle(labelInk)
-                                .lineLimit(1)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 36)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(onLightWallpaper ? Color.black.opacity(0.08) : Color.white.opacity(0.18), lineWidth: 0.5)
-                        )
+        return VStack(spacing: 7) {
+            if !widgets.isEmpty {
+                ForEach(Array(widgets.prefix(1).enumerated()), id: \.offset) { _, w in
+                    HStack(spacing: 5) {
+                        Image(systemName: "rectangle.3.group")
+                            .font(.system(size: 9))
+                            .foregroundStyle(NestColors.cobalt)
+                        Text(w.displayName)
+                            .font(.system(size: 8.5, weight: .medium))
+                            .foregroundStyle(labelInk)
+                            .lineLimit(1)
+                        Spacer()
                     }
+                    .padding(.horizontal, 8)
+                    .frame(height: 36)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(onLightWallpaper ? Color.black.opacity(0.08) : Color.white.opacity(0.18), lineWidth: 0.5)
+                    )
                 }
-
-                if let client {
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: 4),
-                        alignment: .leading,
-                        spacing: 6
-                    ) {
-                        ForEach(Array(gridNodes.enumerated()), id: \.offset) { _, node in
-                            if node.type == "folder" {
-                                realFolderIcon(node: node, udid: udid, client: client)
-                            } else {
-                                realAppNodeIcon(node: node, udid: udid, client: client, size: 28, showLabel: true)
-                            }
-                        }
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 11)
-            .padding(.top, 10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .offset(x: dragOffsetX)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 18)
-                    .onChanged { value in
-                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                        dragOffsetX = max(-36, min(36, value.translation.width * 0.35))
-                    }
-                    .onEnded { value in
-                        let dx = value.translation.width
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.90)) {
-                            dragOffsetX = 0
-                            if dx < -24 && safePageIndex < pages.count - 1 {
-                                currentPageIndex = safePageIndex + 1
-                            } else if dx > 24 && safePageIndex > 0 {
-                                currentPageIndex = safePageIndex - 1
-                            }
-                        }
-                    }
-            )
-
-            // Interactive iOS Page Indicator Capsule + Subtle Left/Right Chevrons
-            if pages.count > 1 {
-                HStack(spacing: 5) {
-                    Button {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90)) {
-                            currentPageIndex = max(0, safePageIndex - 1)
-                        }
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 7.5, weight: .bold))
-                            .foregroundStyle(labelInk.opacity(safePageIndex > 0 ? 0.8 : 0.25))
-                            .frame(width: 12, height: 14)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(safePageIndex == 0)
-
-                    HStack(spacing: 4) {
-                        ForEach(0..<pages.count, id: \.self) { idx in
-                            let active = idx == safePageIndex
-                            Button {
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90)) {
-                                    currentPageIndex = idx
-                                }
-                            } label: {
-                                Circle()
-                                    .fill(active ? NestColors.persimmon : labelInk.opacity(0.32))
-                                    .frame(width: active ? 4.8 : 3.6, height: active ? 4.8 : 3.6)
-                                    .padding(.vertical, 3)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    Button {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90)) {
-                            currentPageIndex = min(pages.count - 1, safePageIndex + 1)
-                        }
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 7.5, weight: .bold))
-                            .foregroundStyle(labelInk.opacity(safePageIndex < pages.count - 1 ? 0.8 : 0.25))
-                            .frame(width: 12, height: 14)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(safePageIndex >= pages.count - 1)
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 1.5)
-                .background(.ultraThinMaterial, in: Capsule(style: .continuous))
-                .padding(.bottom, 6)
             }
 
-            // Real Physical iPhone Dock (`layout.dock`)
-            if let client, !layout.dock.isEmpty {
-                HStack(spacing: 11) {
-                    ForEach(Array(layout.dock.prefix(4).enumerated()), id: \.offset) { _, dockNode in
-                        realAppNodeIcon(node: dockNode, udid: udid, client: client, size: 30, showLabel: false)
+            if let client {
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: 4),
+                    alignment: .leading,
+                    spacing: 6
+                ) {
+                    ForEach(Array(gridNodes.enumerated()), id: \.offset) { _, node in
+                        if node.type == "folder" {
+                            realFolderIcon(node: node, udid: udid, client: client)
+                        } else {
+                            realAppNodeIcon(node: node, udid: udid, client: client, size: 28, showLabel: true, isDockItem: false)
+                        }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(onLightWallpaper ? Color.black.opacity(0.08) : Color.white.opacity(0.20), lineWidth: 0.5)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 11)
+        .padding(.top, 10)
+        .padding(.bottom, 78) // Clearance for floating Page Dots + Real Dock
+    }
+
+    /// Real iOS 15+ Scrubbable Page Indicator Pill (tap dot, click chevron, OR drag horizontally across dots to scrub!)
+    private func scrubbablePageIndicator(pageCount: Int) -> some View {
+        HStack(spacing: 5) {
+            Button { jumpToPage(safePageIndex - 1) } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(labelInk.opacity(safePageIndex > 0 ? 0.8 : 0.25))
+                    .frame(width: 12, height: 14)
+            }
+            .buttonStyle(.plain)
+            .disabled(safePageIndex == 0)
+
+            GeometryReader { geo in
+                HStack(spacing: 4.5) {
+                    ForEach(0..<pageCount, id: \.self) { idx in
+                        let active = idx == safePageIndex
+                        Button { jumpToPage(idx) } label: {
+                            Circle()
+                                .fill(active ? NestColors.persimmon : labelInk.opacity(0.32))
+                                .frame(width: active ? 5.0 : 3.6, height: active ? 5.0 : 3.6)
+                                .padding(.vertical, 3)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 6)
+                        .onChanged { value in
+                            let w = max(1, geo.size.width)
+                            let frac = max(0, min(0.999, value.location.x / w))
+                            let idx = Int(frac * CGFloat(pageCount))
+                            if idx != safePageIndex {
+                                jumpToPage(idx)
+                            }
+                        }
                 )
-                .padding(.horizontal, 10)
-                .padding(.bottom, 8)
+            }
+            .frame(width: CGFloat(pageCount) * 9.5 + 4, height: 14)
+
+            Button { jumpToPage(safePageIndex + 1) } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(labelInk.opacity(safePageIndex < pageCount - 1 ? 0.8 : 0.25))
+                    .frame(width: 12, height: 14)
+            }
+            .buttonStyle(.plain)
+            .disabled(safePageIndex >= pageCount - 1)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(.ultraThinMaterial, in: Capsule(style: .continuous))
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(onLightWallpaper ? Color.black.opacity(0.08) : Color.white.opacity(0.18), lineWidth: 0.5)
+        )
+        .help("双指左右滑动或拖动页码胶囊切屏")
+    }
+
+    private func floatingRealDock(dock: [HomeScreenNode], udid: String?, client: NestCleanClient) -> some View {
+        HStack(spacing: 12) {
+            ForEach(Array(dock.prefix(4).enumerated()), id: \.offset) { _, dockNode in
+                DockHoverIconView(
+                    node: dockNode,
+                    udid: udid,
+                    client: client,
+                    isHighlighted: !(dockNode.bundleID ?? "").isEmpty && highlightedBundleID == dockNode.bundleID,
+                    onTap: {
+                        if let bid = dockNode.bundleID, let app = topApps.first(where: { $0.bundleID == bid }) {
+                            onTapApp?(app)
+                        } else {
+                            onTapOpenHomeScreenStudio?()
+                        }
+                    }
+                )
             }
         }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 7.5)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: onLightWallpaper
+                            ? [Color.white.opacity(0.65), Color.black.opacity(0.10)]
+                            : [Color.white.opacity(0.32), Color.white.opacity(0.10)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.65
+                )
+        )
+        .shadow(color: .black.opacity(onLightWallpaper ? 0.10 : 0.28), radius: 10, y: 4)
+        .padding(.horizontal, 10)
     }
 
     private func realAppNodeIcon(
@@ -414,7 +491,8 @@ public struct LiveiPhoneDeviceView: View {
         udid: String?,
         client: NestCleanClient,
         size: CGFloat,
-        showLabel: Bool
+        showLabel: Bool,
+        isDockItem: Bool
     ) -> some View {
         let bid = node.bundleID ?? ""
         let matchedInstalled = topApps.first { $0.bundleID == bid }
@@ -473,7 +551,7 @@ public struct LiveiPhoneDeviceView: View {
             }
         }
         .onHover { h in
-            if let app = matchedInstalled {
+            if !isDockItem, let app = matchedInstalled {
                 onHoverApp?(h ? app : nil)
             }
         }
@@ -529,8 +607,6 @@ public struct LiveiPhoneDeviceView: View {
         .help("文件夹「\(node.displayName)」（\(node.children?.count ?? 0) 个应用）· 点击进入主屏整理")
     }
 
-    // MARK: - Fallback before HomeScreenLayout finishes hydrating
-
     private var fallbackTopAppsMirror: some View {
         let gridApps = Array(topApps.prefix(16))
         let dockApps = Array(topApps.dropFirst(16).prefix(4))
@@ -545,7 +621,7 @@ public struct LiveiPhoneDeviceView: View {
                 ) {
                     ForEach(gridApps) { app in
                         let node = HomeScreenNode(type: "app", bundleID: app.bundleID, displayName: app.name, category: app.category)
-                        realAppNodeIcon(node: node, udid: udid, client: client, size: 30, showLabel: true)
+                        realAppNodeIcon(node: node, udid: udid, client: client, size: 30, showLabel: true, isDockItem: false)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -561,7 +637,7 @@ public struct LiveiPhoneDeviceView: View {
                 HStack(spacing: 9) {
                     ForEach(effectiveDock) { app in
                         let node = HomeScreenNode(type: "app", bundleID: app.bundleID, displayName: app.name, category: app.category)
-                        realAppNodeIcon(node: node, udid: udid, client: client, size: 30, showLabel: false)
+                        realAppNodeIcon(node: node, udid: udid, client: client, size: 30, showLabel: false, isDockItem: true)
                     }
                 }
                 .padding(.horizontal, 11)
@@ -589,5 +665,118 @@ public struct LiveiPhoneDeviceView: View {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
         return f.string(from: Date())
+    }
+}
+
+/// Isolated Dock icon with subtle macOS-grade hover elevation (zero parent redraw!).
+private struct DockHoverIconView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let node: HomeScreenNode
+    let udid: String?
+    let client: NestCleanClient
+    let isHighlighted: Bool
+    let onTap: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let bid = node.bundleID ?? ""
+        Group {
+            if !bid.isEmpty {
+                DeviceAppIconView(
+                    bundleID: bid,
+                    appName: node.displayName,
+                    udid: udid,
+                    client: client,
+                    size: 31
+                )
+            } else {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.white.opacity(0.25))
+                    .frame(width: 31, height: 31)
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 31 * 0.225, style: .continuous)
+                .strokeBorder(isHighlighted ? NestColors.persimmon : Color.clear, lineWidth: 2)
+        )
+        .scaleEffect(!reduceMotion && (isHovered || isHighlighted) ? 1.09 : 1.0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovered || isHighlighted)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
+        .onHover { isHovered = $0 }
+        .help(node.displayName)
+    }
+}
+
+/// Lightweight AppKit bridge that catches ONLY horizontal two-finger Trackpad swipes when the cursor
+/// rests directly over the Dock or Page Indicator (while passing clicks & vertical scroll 100% untouched!).
+private struct TrackpadHorizontalSwipeCatcher: NSViewRepresentable {
+    let onSwipePage: (Int) -> Void
+
+    func makeNSView(context: Context) -> HorizontalSwipeNSView {
+        let v = HorizontalSwipeNSView()
+        v.onSwipePage = onSwipePage
+        return v
+    }
+
+    func updateNSView(_ nsView: HorizontalSwipeNSView, context: Context) {
+        nsView.onSwipePage = onSwipePage
+    }
+
+    final class HorizontalSwipeNSView: NSView {
+        var onSwipePage: ((Int) -> Void)?
+        private var monitor: Any?
+        private var accumulatedX: CGFloat = 0
+        private var triggeredInCurrentGesture = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil && monitor == nil {
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                    guard let self, let win = self.window, event.window === win else { return event }
+                    let pt = self.convert(event.locationInWindow, from: nil)
+                    guard self.bounds.contains(pt) else { return event }
+
+                    let dx = event.scrollingDeltaX
+                    let dy = event.scrollingDeltaY
+                    guard abs(dx) > abs(dy) * 1.15 else { return event }
+
+                    if !event.momentumPhase.isEmpty {
+                        return nil
+                    }
+                    if event.phase == .began || event.phase == .mayBegin {
+                        self.accumulatedX = 0
+                        self.triggeredInCurrentGesture = false
+                    }
+                    if !self.triggeredInCurrentGesture {
+                        self.accumulatedX += dx
+                        if self.accumulatedX <= -18 {
+                            self.triggeredInCurrentGesture = true
+                            DispatchQueue.main.async { self.onSwipePage?(1) }
+                        } else if self.accumulatedX >= 18 {
+                            self.triggeredInCurrentGesture = true
+                            DispatchQueue.main.async { self.onSwipePage?(-1) }
+                        }
+                    }
+                    if event.phase == .ended || event.phase == .cancelled {
+                        self.accumulatedX = 0
+                        self.triggeredInCurrentGesture = false
+                    }
+                    return nil
+                }
+            } else if window == nil, let m = monitor {
+                NSEvent.removeMonitor(m)
+                monitor = nil
+            }
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil, let m = monitor {
+                NSEvent.removeMonitor(m)
+                monitor = nil
+            }
+        }
     }
 }
