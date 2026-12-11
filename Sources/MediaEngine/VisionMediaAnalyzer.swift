@@ -1,8 +1,10 @@
 import CoreGraphics
 import CoreImage
+import CoreML
 import DeviceModels
 import Foundation
 import ImageIO
+import Metal
 import Vision
 
 /// Immutable Vision feature-print observation safely passed across concurrency boundaries.
@@ -249,8 +251,22 @@ public final class VisionMediaAnalyzer: Sendable {
         textReq.recognitionLevel = .fast
         let classifyReq = VNClassifyImageRequest()
 
+        let requests: [VNRequest] = [featureReq, faceReq, textReq, classifyReq]
+        // Headless / virtualized macOS VMs (e.g. GitHub Actions) lack Metal/ANE hardware;
+        // pin Vision requests to CPU when no Metal GPU is present or under CI to avoid ANE deadlock.
+        if MTLCreateSystemDefaultDevice() == nil || ProcessInfo.processInfo.environment["CI"] != nil {
+            if let cpuDevice = MLComputeDevice.allComputeDevices.first(where: {
+                if case .cpu = $0 { return true }
+                return false
+            }) {
+                for req in requests {
+                    req.setComputeDevice(cpuDevice, for: .main)
+                }
+            }
+        }
+
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-        try? handler.perform([featureReq, faceReq, textReq, classifyReq])
+        try? handler.perform(requests)
 
         let featureBox = (featureReq.results?.first as? VNFeaturePrintObservation).map(FeaturePrintBox.init)
         let faceQualities = (faceReq.results ?? []).compactMap { $0.faceCaptureQuality }.map(Double.init)
