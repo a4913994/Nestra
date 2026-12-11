@@ -130,6 +130,26 @@ final class NativeBridgesTests: XCTestCase {
             assetCreationDate: now,
             spec: spec
         ))
+
+        // Video with unique filename in library (even with slight iCloud transcode byte-size delta & nil pixelWidth) => MUST match!
+        let videoSpec = VerifiedPhotoMatchSpec(
+            remotePath: "/DCIM/103APPLE/IMG_2940.MP4",
+            filename: "IMG_2940.MP4",
+            byteSize: 13_400_000,
+            sha256: "",
+            createdAt: now.addingTimeInterval(-86400 * 30),
+            pixelWidth: nil,
+            pixelHeight: nil
+        )
+        XCTAssertTrue(MacPhotoLibraryBridge.matchesSpec(
+            resourceFilename: "IMG_2940.MP4",
+            resourceByteSize: 12_950_000,
+            assetPixelWidth: 1920,
+            assetPixelHeight: 1080,
+            assetCreationDate: now.addingTimeInterval(-86400 * 90),
+            isUniqueFilenameInLibrary: true,
+            spec: videoSpec
+        ))
     }
 
     func testCompanionDeleteHandoffExportsTextAndSHA256Batch() throws {

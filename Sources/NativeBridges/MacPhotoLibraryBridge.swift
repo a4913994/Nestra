@@ -256,9 +256,10 @@ public enum MacPhotoLibraryBridge {
         )
     }
 
-    /// 3-tier anti-false-delete matcher:
+    /// 3-tier anti-false-delete matcher (supports both photos and .MOV/.MP4 videos):
     /// Tier 1: Exact case-insensitive filename + exact byte size.
     /// Tier 2: Exact case-insensitive filename + exact pixel dimensions (handles iCloud PNG/HEIC metadata deltas).
+    /// Tier 2c: Unique filename in the entire library + same media type (handles iCloud transcoded/optimized videos whose fileSize differs slightly).
     /// Tier 3: Exact pixel dimensions + (exact byte size OR EXIF DateTimeOriginal within ±3s) — handles renamed WeChat/PNG/WEBP saves!
     public static func matchesSpec(
         resourceFilename: String,
@@ -266,6 +267,7 @@ public enum MacPhotoLibraryBridge {
         assetPixelWidth: Int? = nil,
         assetPixelHeight: Int? = nil,
         assetCreationDate: Date?,
+        isUniqueFilenameInLibrary: Bool = false,
         spec: VerifiedPhotoMatchSpec
     ) -> Bool {
         let sameName = resourceFilename.lowercased() == spec.filename.lowercased()
@@ -274,7 +276,6 @@ public enum MacPhotoLibraryBridge {
             guard let aw = assetPixelWidth, let ah = assetPixelHeight,
                   let sw = spec.pixelWidth, let sh = spec.pixelHeight,
                   aw > 0, ah > 0, sw > 0, sh > 0 else { return false }
-            // Accept both normal and rotated orientation (EXIF orientation swap).
             return (aw == sw && ah == sh) || (aw == sh && ah == sw)
         }()
 
@@ -283,14 +284,27 @@ public enum MacPhotoLibraryBridge {
             return true
         }
 
-        // Tier 2: Exact filename + exact pixel dimensions (prevents matching a different photo of same IMG_xxxx).
+        // Tier 2: Exact filename + exact pixel dimensions.
         if sameName && exactPixels {
             return true
         }
 
-        // Tier 2b: Exact filename + close timestamp (±120s) when pixel dimensions weren't supplied.
+        // Tier 2b: Exact filename + close timestamp (±120s).
         if sameName, let assetDate = assetCreationDate, let specDate = spec.createdAt {
             if abs(assetDate.timeIntervalSince(specDate)) <= 120 {
+                return true
+            }
+        }
+
+        // Tier 2c: Exact filename that appears ONLY ONCE in the entire Photo Library (unambiguous — critical for iCloud .MOV/.MP4 videos!).
+        if sameName && isUniqueFilenameInLibrary {
+            if let resSize = resourceByteSize, resSize > 0, spec.byteSize > 0 {
+                let ratio = Double(min(resSize, spec.byteSize)) / Double(max(resSize, spec.byteSize))
+                // Accept exact or within 35% (iCloud video re-mux / HEVC container size delta) or when no conflicting dimensions exist.
+                if ratio >= 0.65 || spec.pixelWidth == nil {
+                    return true
+                }
+            } else {
                 return true
             }
         }
@@ -306,7 +320,7 @@ public enum MacPhotoLibraryBridge {
             }
         }
 
-        // Fallback only when both resourceByteSize AND pixel dimensions are unknown and filenames match.
+        // Fallback when both resourceByteSize AND pixel dimensions are unknown and filenames match.
         if sameName && (resourceByteSize == nil || resourceByteSize == 0) && (spec.pixelWidth == nil || assetPixelWidth == nil) {
             if let assetDate = assetCreationDate, let specDate = spec.createdAt {
                 return abs(assetDate.timeIntervalSince(specDate)) <= 48 * 3600
@@ -413,36 +427,66 @@ public enum MacPhotoLibraryBridge {
             fetchOpts.includeHiddenAssets = false
             let allAssets = PHAsset.fetchAssets(with: fetchOpts)
 
-            var found: [(PHAsset, String)] = []
-            var matchedRemoteIDs = Set<String>()
+            // First quick pass: count filename occurrences among candidate filenames so unique names (especially .MOV/.MP4 videos) match safely!
+            var filenameCounts: [String: Int] = [:]
+            var candidateAssets: [(asset: PHAsset, resources: [PHAssetResource], pxKey: String)] = []
 
-            allAssets.enumerateObjects { asset, _, stop in
+            allAssets.enumerateObjects { asset, _, _ in
                 let aw = asset.pixelWidth
                 let ah = asset.pixelHeight
                 let pxKey = "\(min(aw, ah))x\(max(aw, ah))"
                 let resources = PHAssetResource.assetResources(for: asset)
+                var interesting = byPixelKey[pxKey] != nil
+                for res in resources {
+                    let lower = res.originalFilename.lowercased()
+                    if byLowerFilename[lower] != nil {
+                        filenameCounts[lower, default: 0] += 1
+                        interesting = true
+                    }
+                }
+                if interesting {
+                    candidateAssets.append((asset, resources, pxKey))
+                }
+            }
+
+            let videoExts: Set<String> = ["mov", "mp4", "m4v"]
+            var found: [(PHAsset, String)] = []
+            var matchedRemoteIDs = Set<String>()
+
+            for entry in candidateAssets {
+                let asset = entry.asset
+                let aw = asset.pixelWidth
+                let ah = asset.pixelHeight
 
                 var candidateSpecs: [VerifiedPhotoMatchSpec] = []
-                for res in resources {
+                for res in entry.resources {
                     if let byName = byLowerFilename[res.originalFilename.lowercased()] {
                         candidateSpecs.append(contentsOf: byName)
                     }
                 }
-                if let byPx = byPixelKey[pxKey] {
+                if let byPx = byPixelKey[entry.pxKey] {
                     candidateSpecs.append(contentsOf: byPx)
                 }
-                guard !candidateSpecs.isEmpty else { return }
+                guard !candidateSpecs.isEmpty else { continue }
 
                 var matchedThisAsset = false
-                for res in resources where !matchedThisAsset {
+                for res in entry.resources where !matchedThisAsset {
+                    let lower = res.originalFilename.lowercased()
+                    let isUniqueName = (filenameCounts[lower] ?? 0) == 1
                     let resSize = (res.value(forKey: "fileSize") as? NSNumber)?.int64Value
                     for spec in candidateSpecs where !matchedRemoteIDs.contains(spec.remotePath) {
+                        // Guard: never match a photo spec against a video asset or vice versa!
+                        let specIsVideo = videoExts.contains((spec.filename as NSString).pathExtension.lowercased())
+                        let assetIsVideo = (asset.mediaType == .video)
+                        if specIsVideo != assetIsVideo { continue }
+
                         if matchesSpec(
                             resourceFilename: res.originalFilename,
                             resourceByteSize: resSize,
                             assetPixelWidth: aw,
                             assetPixelHeight: ah,
                             assetCreationDate: asset.creationDate,
+                            isUniqueFilenameInLibrary: isUniqueName,
                             spec: spec
                         ) {
                             matchedRemoteIDs.insert(spec.remotePath)
@@ -453,7 +497,7 @@ public enum MacPhotoLibraryBridge {
                     }
                 }
                 if matchedRemoteIDs.count == validSpecs.count {
-                    stop.pointee = true
+                    break
                 }
             }
             return found
