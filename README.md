@@ -8,7 +8,7 @@ Built with **SwiftUI + Liquid Glass**, **Pure Go (`CGO_ENABLED=0`)**, and **Appl
 
 English | [简体中文](README_ZH.md)
 
-[![CI](https://github.com/OWNER/Nestra/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/Nestra/actions/workflows/ci.yml)
+[![CI](https://github.com/a4913994/Nestra/actions/workflows/ci.yml/badge.svg)](https://github.com/a4913994/Nestra/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform: macOS 14+](https://img.shields.io/badge/macOS-14.0%2B%20%7C%20Liquid%20Glass%2026%2B-black.svg)](#requirements)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138.svg)](Package.swift)
@@ -117,7 +117,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), and [docs/SAFETY
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/OWNER/Nestra.git
+git clone https://github.com/a4913994/Nestra.git
 cd Nestra
 
 # 2. Run the full verification suite (IPC contract + Go daemon tests + Swift tests)

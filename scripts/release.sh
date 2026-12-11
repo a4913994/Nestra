@@ -10,7 +10,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build"
 APP_BUNDLE="$BUILD_DIR/Nestra.app"
-DMG_PATH="$BUILD_DIR/Nestra-0.2.0.dmg"
+DMG_PATH="$BUILD_DIR/Nestra-1.0.0-arm64.dmg"
 RW_DMG="$BUILD_DIR/Nestra-rw.dmg"
 STAGE_DIR="$BUILD_DIR/dmg-stage"
 BG_PNG="$BUILD_DIR/dmg-bg.png"

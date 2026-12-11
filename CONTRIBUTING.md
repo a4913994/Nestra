@@ -12,7 +12,7 @@ Thank you for your interest in contributing to **Nestra**! Every bug report, loc
 ## Getting Started
 
 ```bash
-git clone https://github.com/OWNER/Nestra.git
+git clone https://github.com/a4913994/Nestra.git
 cd Nestra
 
 # Build daemon, verify IPC contract, run Go & Swift test suites

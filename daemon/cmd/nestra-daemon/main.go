@@ -21,7 +21,7 @@ import (
 	"github.com/nestra/daemon/internal/transport/usbmux"
 )
 
-const daemonVersion = "0.2.0"
+const daemonVersion = "1.0.0"
 
 func defaultSocketPath() string {
 	home, err := os.UserHomeDir()

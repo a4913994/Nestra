@@ -8,7 +8,7 @@
 
 [English](README.md) | 简体中文
 
-[![CI](https://github.com/OWNER/Nestra/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/Nestra/actions/workflows/ci.yml)
+[![CI](https://github.com/a4913994/Nestra/actions/workflows/ci.yml/badge.svg)](https://github.com/a4913994/Nestra/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform: macOS 14+](https://img.shields.io/badge/macOS-14.0%2B%20%7C%20Liquid%20Glass%2026%2B-black.svg)](#环境要求)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138.svg)](Package.swift)
@@ -92,7 +92,7 @@
 
 ```bash
 # 1. 克隆仓库
-git clone https://github.com/OWNER/Nestra.git
+git clone https://github.com/a4913994/Nestra.git
 cd Nestra
 
 # 2. 运行全量测试套件（IPC 契约校验 + Go 守护进程单测 + Swift 单测）
