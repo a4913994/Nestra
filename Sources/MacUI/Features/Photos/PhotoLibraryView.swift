@@ -280,7 +280,7 @@ public struct PhotoLibraryView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeOut(duration: 0.16), value: selectedPaths.isEmpty)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedPaths.isEmpty)
         .onAppear { rebuildGalleryCache() }
         .onChange(of: dataRebuildKey) { _, _ in rebuildGalleryCache() }
         .onChange(of: initialFilter) { _, newVal in

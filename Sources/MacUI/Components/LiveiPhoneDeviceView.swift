@@ -9,6 +9,7 @@ import SwiftUI
 /// - Clicking the top-right battery indicator opens the 2-column Hardware Diagnostics report
 public struct LiveiPhoneDeviceView: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let overview: DeviceOverview?
     let topApps: [InstalledApp]
@@ -291,8 +292,8 @@ public struct LiveiPhoneDeviceView: View {
                             lineWidth: isHighlighted ? 2.2 : 1.5
                         )
                 )
-                .scaleEffect(isHighlighted ? 1.10 : 1.0)
-                .animation(NestMotion.snappy, value: isHighlighted)
+                .scaleEffect(!reduceMotion && isHighlighted ? 1.10 : 1.0)
+                .animation(reduceMotion ? nil : NestMotion.snappy, value: isHighlighted)
 
                 if isStaged {
                     Circle()
@@ -303,9 +304,11 @@ public struct LiveiPhoneDeviceView: View {
             }
 
             if showLabel {
+                let onLightWP = !isWaitingMode && wallpaperImage != nil && wallpaperIsLight
                 Text(app.name)
-                    .font(.system(size: 7.5, weight: isHighlighted ? .semibold : .medium))
-                    .foregroundStyle(isHighlighted ? .white : .white.opacity(0.84))
+                    .font(.system(size: 7.5, weight: isHighlighted || onLightWP ? .semibold : .medium))
+                    .foregroundStyle(onLightWP ? Color(white: 0.12) : (isHighlighted ? .white : .white.opacity(0.86)))
+                    .shadow(color: onLightWP ? Color.white.opacity(0.75) : Color.black.opacity(0.45), radius: 1.5, y: 0.5)
                     .lineLimit(1)
             }
         }

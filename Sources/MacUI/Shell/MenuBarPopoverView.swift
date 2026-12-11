@@ -3,8 +3,9 @@ import DesignTokens
 import DeviceModels
 import SwiftUI
 
-/// Native macOS MenuBarExtra popover panel for quick status, clipboard-to-iPhone transfer, and main window activation.
+/// Native Liquid-Glass-Design-Spec macOS MenuBarExtra live control hub (100% real telemetry, zero fake buttons!).
 public struct MenuBarPopoverView: View {
+    @Environment(\.colorScheme) private var scheme
     let store: NestCleanAppStore
     let onOpenMainWindow: () -> Void
 
@@ -15,72 +16,162 @@ public struct MenuBarPopoverView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            // Header: Connected iPhone identity + live status glow dot
             HStack(spacing: 10) {
-                Image(systemName: "iphone.gen3")
-                    .font(.title2)
-                    .foregroundStyle(NestColors.brandAccent)
+                ZStack {
+                    RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                        .fill(NestColors.persimmon.opacity(0.14))
+                        .frame(width: 34, height: 34)
+                    Image(systemName: "iphone.gen3")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(NestColors.persimmon)
+                }
+
                 VStack(alignment: .leading, spacing: 2) {
                     Text(store.overview?.device.name ?? "NestClean")
-                        .font(.headline)
-                    Text(store.overview.map { "\($0.device.modelName) · 剩余 \(ByteFormat.gbString($0.storage.availableBytes))" } ?? "等待 iPhone 连接")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .font(NestFont.rowTitle)
+                        .foregroundStyle(NestColors.textPrimary)
+                        .lineLimit(1)
+                    if let ov = store.overview {
+                        Text("\(ov.device.modelName) · iOS \(ov.device.productVersion)")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(NestColors.textTertiary)
+                    } else {
+                        Text("等待 iPhone 接入…")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(NestColors.textTertiary)
+                    }
                 }
                 Spacer()
-                Circle()
-                    .fill(store.isDaemonConnected ? NestColors.statusOnline : NestColors.statusCaution)
-                    .frame(width: 8, height: 8)
+                NestStatusGlowDot(store.overview != nil ? NestColors.celadon : NestColors.amber)
             }
 
-            Divider()
+            // Live Storage + Battery Single-Layer Inset Card (`14pt`)
+            if let ov = store.overview {
+                let total = max(1.0, Double(ov.storage.totalBytes))
+                let usedFrac = min(1.0, Double(ov.storage.usedBytes) / total)
 
-            VStack(spacing: 6) {
+                NestInsetCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("剩余 \(ByteFormat.gbString(ov.storage.availableBytes))")
+                                .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(NestColors.textPrimary)
+                            Spacer()
+                            Text("共 \(ByteFormat.gbString(ov.storage.totalBytes))")
+                                .font(.system(size: 10.5).monospacedDigit())
+                                .foregroundStyle(NestColors.textTertiary)
+                        }
+
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(NestColors.barTrack.opacity(0.5))
+                                Capsule()
+                                    .fill(usedFrac > 0.85 ? NestColors.persimmon : NestColors.celadon)
+                                    .frame(width: max(6, geo.size.width * CGFloat(usedFrac)))
+                            }
+                        }
+                        .frame(height: 5)
+                        .clipShape(Capsule())
+
+                        NestInsetHairline()
+
+                        HStack(spacing: 8) {
+                            Image(systemName: ov.battery.isCharging ? "battery.100.bolt" : "battery.100")
+                                .font(.system(size: 11))
+                                .foregroundStyle(NestColors.celadon)
+                            Text("\(ov.battery.levelPercent)%")
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(NestColors.textPrimary)
+                            if let health = ov.battery.healthPercent {
+                                Text("· 健康 \(health)%")
+                                    .font(.system(size: 10.5).monospacedDigit())
+                                    .foregroundStyle(NestColors.textSecondary)
+                            }
+                            if let cycles = ov.battery.cycleCount {
+                                Text("· \(cycles) 次")
+                                    .font(.system(size: 10.5).monospacedDigit())
+                                    .foregroundStyle(NestColors.textTertiary)
+                            }
+                            Spacer()
+                        }
+                    }
+                }
+            }
+
+            // Real 1-Click Actions
+            VStack(spacing: 7) {
                 Button {
                     onOpenMainWindow()
                 } label: {
-                    Label("打开 NestClean 主窗口", systemImage: "macwindow")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(NestColors.brandAccent)
-
-                Button {
-                    if let str = NSPasteboard.general.string(forType: .string), !str.isEmpty {
-                        store.showToast(.info, "已准备加密发送剪贴板文本（\(str.count) 字）到 iPhone")
+                    HStack {
+                        Image(systemName: "macwindow").font(.system(size: 11))
+                        Text("打开 NestClean 主窗口")
+                        Spacer()
                     }
-                } label: {
-                    Label("发送剪贴板到 iPhone", systemImage: "doc.on.clipboard")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(NestPrimaryButtonStyle(compact: false))
 
-                Button {
-                    Task { await store.evaluateConnectionState() }
-                } label: {
-                    Label("刷新设备与存储状态", systemImage: "arrow.clockwise")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 8) {
+                    Button {
+                        store.router.navigate(to: .cleanup)
+                        onOpenMainWindow()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "sparkles").font(.system(size: 10.5))
+                            Text("双端清理")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+
+                    Button {
+                        store.showHardwareReport = true
+                        onOpenMainWindow()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark.shield").font(.system(size: 10.5))
+                            Text("硬件验机")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                 }
-                .buttonStyle(.bordered)
             }
 
-            Divider()
+            NestInsetHairline()
 
             HStack {
                 SettingsLink {
                     Text("设置…")
-                        .font(.caption)
+                        .font(NestFont.caption)
+                        .foregroundStyle(NestColors.textSecondary)
                 }
                 .buttonStyle(.plain)
+
                 Spacer()
-                Button("退出 NestClean") {
+
+                Button {
+                    Task { await store.evaluateConnectionState() }
+                } label: {
+                    Text("刷新")
+                        .font(NestFont.caption)
+                        .foregroundStyle(NestColors.textSecondary)
+                }
+                .buttonStyle(.plain)
+
+                Text("·").foregroundStyle(NestColors.textTertiary)
+
+                Button("退出") {
                     NSApp.terminate(nil)
                 }
                 .buttonStyle(.plain)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(NestFont.caption)
+                .foregroundStyle(NestColors.textTertiary)
             }
         }
         .padding(14)
-        .frame(width: 280)
+        .frame(width: 292)
     }
 }

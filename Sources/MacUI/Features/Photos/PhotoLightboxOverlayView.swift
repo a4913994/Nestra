@@ -8,6 +8,7 @@ import SwiftUI
 /// Immersive Pitch-Black High-Resolution Lightbox + Native AVPlayer Video Playback + `I` Key EXIF Camera Inspector.
 /// Keyboard: `←` / `→` navigate · `Space` / `ESC` close · `I` toggle EXIF inspector · `S` toggle staging tray.
 public struct PhotoLightboxOverlayView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let store: NestCleanAppStore
     let items: [DeviceMediaItem]
     let initialPath: String
@@ -119,19 +120,19 @@ public struct PhotoLightboxOverlayView: View {
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "+=")) { _ in
             guard currentItem?.kind != "video" else { return .ignored }
-            withAnimation(.easeOut(duration: 0.16)) { zoomScale = min(4.0, zoomScale + 0.5) }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { zoomScale = min(4.0, zoomScale + 0.5) }
             return .handled
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "-_")) { _ in
             guard currentItem?.kind != "video" else { return .ignored }
-            withAnimation(.easeOut(duration: 0.16)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                 zoomScale = max(1.0, zoomScale - 0.5)
                 if zoomScale <= 1.01 { panOffset = .zero; dragStartOffset = .zero }
             }
             return .handled
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "0")) { _ in
-            withAnimation(.easeOut(duration: 0.16)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                 zoomScale = 1.0
                 panOffset = .zero
                 dragStartOffset = .zero
@@ -141,7 +142,7 @@ public struct PhotoLightboxOverlayView: View {
         .onKeyPress(.leftArrow) { step(-1); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }
         .onKeyPress(characters: CharacterSet(charactersIn: "iI")) { _ in
-            withAnimation(.easeInOut(duration: 0.16)) { showEXIFInspector.toggle() }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { showEXIFInspector.toggle() }
             return .handled
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "sS")) { _ in
@@ -201,7 +202,7 @@ public struct PhotoLightboxOverlayView: View {
                 HStack(spacing: 8) {
                     if let item = currentItem, item.kind != "video" {
                         Button {
-                            withAnimation(.easeOut(duration: 0.18)) {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                                 if zoomScale > 1.05 {
                                     zoomScale = 1.0
                                     panOffset = .zero
@@ -277,7 +278,7 @@ public struct PhotoLightboxOverlayView: View {
                     }
 
                     Button {
-                        withAnimation(.easeInOut(duration: 0.16)) { showEXIFInspector.toggle() }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { showEXIFInspector.toggle() }
                     } label: {
                         Image(systemName: "info.circle")
                             .font(.system(size: 12.5))
@@ -339,7 +340,7 @@ public struct PhotoLightboxOverlayView: View {
                         }
                 )
                 .onTapGesture(count: 2) {
-                    withAnimation(.easeOut(duration: 0.18)) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                         if zoomScale > 1.05 {
                             zoomScale = 1.0
                             panOffset = .zero

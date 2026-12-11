@@ -215,6 +215,7 @@ public struct AppDetailInspectorView: View {
                                 Spacer()
                                 Text(app.totalDiskBytes > 0 ? ByteFormat.gbString(app.totalDiskBytes) : "统计中")
                                     .font(.system(size: 17, weight: .semibold).monospacedDigit())
+                                    .contentTransition(.numericText())
                                     .foregroundStyle(NestColors.textPrimary)
                             }
 
@@ -236,6 +237,7 @@ public struct AppDetailInspectorView: View {
                                                 .frame(width: max(4, w * CGFloat(dynFrac)))
                                         }
                                     }
+                                    .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.88), value: app.bundleID)
                                 }
                                 .frame(height: 7)
                                 .clipShape(Capsule())
@@ -592,7 +594,11 @@ public struct AppDetailInspectorView: View {
                 Text(label).font(NestFont.caption).foregroundStyle(NestColors.textSecondary)
             }
             Spacer()
-            Text(value).font(NestFont.captionMedium).monospacedDigit().foregroundStyle(NestColors.textPrimary)
+            Text(value)
+                .font(NestFont.captionMedium)
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .foregroundStyle(NestColors.textPrimary)
         }
     }
 

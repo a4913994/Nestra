@@ -24,7 +24,6 @@ public struct VaultWorkspaceView: View {
 
     @State private var surfaceMode: VaultSurfaceMode = .backups
     @State private var isDropTargeted = false
-    @State private var hoveredFileID: String?
     @State private var fileQuery = ""
     @State private var selectedFilePaths: Set<String> = []
     @State private var pendingDeleteBackup: BackupRecord?
@@ -615,96 +614,27 @@ public struct VaultWorkspaceView: View {
 
     private func deviceFileRow(_ entry: DeviceFileEntry) -> some View {
         let isChecked = selectedFilePaths.contains(entry.path)
-        let isHovered = hoveredFileID == entry.path
-
-        return HStack(spacing: 12) {
-            if !entry.isDirectory {
-                Button {
-                    if isChecked { selectedFilePaths.remove(entry.path) } else { selectedFilePaths.insert(entry.path) }
-                } label: {
-                    NestCheckCircle(isSelected: isChecked)
-                        .frame(width: 22, height: 22)
-                        .opacity(isChecked || isHovered || !selectedFilePaths.isEmpty ? 1.0 : 0.35)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } else {
-                Spacer().frame(width: 22)
-            }
-
-            Image(systemName: entry.isDirectory ? "folder.fill" : "doc.fill")
-                .font(.system(size: 15))
-                .foregroundStyle(entry.isDirectory ? NestColors.cobalt : NestColors.textTertiary)
-                .frame(width: 20)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.name)
-                    .font(NestFont.bodyMedium)
-                    .foregroundStyle(NestColors.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(entry.domain == "afc" ? "iPhone 公共媒体目录 (AFC)" : "App 共享文稿")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(NestColors.textTertiary)
-            }
-
-            Spacer()
-
-            if !entry.isDirectory {
-                Text(ByteFormat.gbString(entry.byteSize))
-                    .font(NestFont.captionMedium)
-                    .monospacedDigit()
-                    .foregroundStyle(NestColors.textSecondary)
-
-                if isHovered {
-                    Button("导出到 Mac") {
-                        Task { await store.exportDeviceFilesToMac([entry.path]) }
-                    }
-                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                }
-            } else {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(NestColors.textTertiary)
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 50)
-        .background(
-            RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
-                .fill(isChecked ? NestColors.selectionFill(for: scheme) : (isHovered ? NestColors.hoverFill(for: scheme) : Color.clear))
-        )
-        .contentShape(RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous))
-        .onTapGesture {
-            if entry.isDirectory {
+        return DeviceFileRowView(
+            entry: entry,
+            isChecked: isChecked,
+            hasAnySelected: !selectedFilePaths.isEmpty,
+            onToggleCheck: {
+                if isChecked { selectedFilePaths.remove(entry.path) } else { selectedFilePaths.insert(entry.path) }
+            },
+            onOpenDirectory: {
                 selectedFilePaths.removeAll()
                 fileQuery = ""
                 Task { await store.loadFiles(path: entry.path) }
-            } else {
-                if isChecked { selectedFilePaths.remove(entry.path) } else { selectedFilePaths.insert(entry.path) }
-            }
-        }
-        .onHover { hovering in
-            hoveredFileID = hovering ? entry.path : (hoveredFileID == entry.path ? nil : hoveredFileID)
-        }
-        .contextMenu {
-            if !entry.isDirectory {
-                Button("无损导出到 Mac") {
-                    Task { await store.exportDeviceFilesToMac([entry.path]) }
-                }
-            } else {
-                Button("打开目录") {
-                    selectedFilePaths.removeAll()
-                    Task { await store.loadFiles(path: entry.path) }
-                }
-            }
-            Divider()
-            Button("拷贝设备路径") {
+            },
+            onExportFile: {
+                Task { await store.exportDeviceFilesToMac([entry.path]) }
+            },
+            onCopyPath: {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(entry.path, forType: .string)
                 store.showToast(.info, "已拷贝 \(entry.path)")
             }
-        }
+        )
     }
 
     private var bottomBatchExportBar: some View {
@@ -813,5 +743,89 @@ public struct VaultWorkspaceView: View {
             }
         }
         return true
+    }
+}
+
+/// Isolated per-row view for AFC Device Files so mouse hover NEVER redraws the whole directory list!
+private struct DeviceFileRowView: View {
+    @Environment(\.colorScheme) private var scheme
+    let entry: DeviceFileEntry
+    let isChecked: Bool
+    let hasAnySelected: Bool
+    let onToggleCheck: () -> Void
+    let onOpenDirectory: () -> Void
+    let onExportFile: () -> Void
+    let onCopyPath: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if !entry.isDirectory {
+                Button(action: onToggleCheck) {
+                    NestCheckCircle(isSelected: isChecked)
+                        .frame(width: 22, height: 22)
+                        .opacity(isChecked || isHovered || hasAnySelected ? 1.0 : 0.35)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Spacer().frame(width: 22)
+            }
+
+            Image(systemName: entry.isDirectory ? "folder.fill" : "doc.fill")
+                .font(.system(size: 15))
+                .foregroundStyle(entry.isDirectory ? NestColors.cobalt : NestColors.textTertiary)
+                .frame(width: 20)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name)
+                    .font(NestFont.bodyMedium)
+                    .foregroundStyle(NestColors.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(entry.domain == "afc" ? "iPhone 公共媒体目录 (AFC)" : "App 共享文稿")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+
+            Spacer()
+
+            if !entry.isDirectory {
+                Text(ByteFormat.gbString(entry.byteSize))
+                    .font(NestFont.captionMedium)
+                    .monospacedDigit()
+                    .foregroundStyle(NestColors.textSecondary)
+
+                if isHovered {
+                    Button("导出到 Mac", action: onExportFile)
+                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                }
+            } else {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 50)
+        .background(
+            RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                .fill(isChecked ? NestColors.selectionFill(for: scheme) : (isHovered ? NestColors.hoverFill(for: scheme) : Color.clear))
+        )
+        .contentShape(RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous))
+        .onTapGesture {
+            if entry.isDirectory { onOpenDirectory() } else { onToggleCheck() }
+        }
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            if !entry.isDirectory {
+                Button("无损导出到 Mac", action: onExportFile)
+            } else {
+                Button("打开目录", action: onOpenDirectory)
+            }
+            Divider()
+            Button("拷贝设备路径", action: onCopyPath)
+        }
     }
 }

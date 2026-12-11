@@ -135,7 +135,7 @@ public struct SpaceTriageHomeView: View {
                         }
                         .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                         .popover(isPresented: $showTrendPopover, arrowEdge: .bottom) {
-                            storageTrendPopover(hist)
+                            StorageTrendPopoverView(history: hist, totalBytes: ov.storage.totalBytes)
                         }
                     }
 
@@ -698,56 +698,6 @@ public struct SpaceTriageHomeView: View {
         .background(tone.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    private func storageTrendPopover(_ hist: DeviceHistorySummary) -> some View {
-        let recent = Array(hist.snapshots.suffix(12))
-        let maxAvail = max(1, recent.map(\.availableBytes).max() ?? 1)
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("空间与清理趋势")
-                    .font(NestFont.rowTitle)
-                    .foregroundStyle(NestColors.textPrimary)
-                Spacer()
-                Text("共 \(hist.snapshots.count) 次实测")
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textTertiary)
-            }
-            NestInsetHairline()
-
-            if recent.count >= 2 {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("近期可用空间走势")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(NestColors.textTertiary)
-                    HStack(alignment: .bottom, spacing: 5) {
-                        ForEach(Array(recent.enumerated()), id: \.offset) { idx, snap in
-                            let h = max(8, CGFloat(Double(snap.availableBytes) / Double(maxAvail)) * 56)
-                            VStack(spacing: 2) {
-                                Capsule(style: .continuous)
-                                    .fill(idx == recent.count - 1 ? NestColors.persimmon : NestColors.celadon.opacity(0.65))
-                                    .frame(height: h)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .bottom)
-                        }
-                    }
-                    .frame(height: 62, alignment: .bottom)
-                }
-            }
-
-            HStack {
-                Text("累计清理释放")
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textTertiary)
-                Spacer()
-                Text(ByteFormat.gbString(hist.totalReclaimedBytes))
-                    .font(NestFont.captionMedium)
-                    .monospacedDigit()
-                    .foregroundStyle(NestColors.celadon)
-            }
-        }
-        .padding(16)
-        .frame(width: 280)
-    }
-
     private func pickArchiveDirectory() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -758,5 +708,163 @@ public struct SpaceTriageHomeView: View {
             store.archiveDirectory = url
             store.showToast(.success, "原图归档位置已设为 \(url.lastPathComponent)")
         }
+    }
+}
+
+/// Isolated interactive Storage & Battery Trend Popover (hovering bars ONLY redraws this tiny popover, zero parent churn!).
+private struct StorageTrendPopoverView: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let history: DeviceHistorySummary
+    let totalBytes: Int64
+
+    @State private var hoveredIndex: Int?
+
+    private var recent: [DeviceHealthSnapshot] {
+        Array(history.snapshots.suffix(12))
+    }
+
+    private var activeIndex: Int {
+        if let h = hoveredIndex, recent.indices.contains(h) { return h }
+        return max(0, recent.count - 1)
+    }
+
+    var body: some View {
+        let activeSnap = recent.indices.contains(activeIndex) ? recent[activeIndex] : nil
+        let prevSnap = activeIndex > 0 && recent.indices.contains(activeIndex - 1) ? recent[activeIndex - 1] : nil
+        let maxAvail = max(1, recent.map(\.availableBytes).max() ?? 1)
+        let minAvail = recent.map(\.availableBytes).min() ?? 0
+        let span = max(1, maxAvail - minAvail)
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("空间与清理趋势")
+                    .font(NestFont.rowTitle)
+                    .foregroundStyle(NestColors.textPrimary)
+                Spacer()
+                Text("共 \(history.snapshots.count) 次实测")
+                    .font(NestFont.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+
+            if let snap = activeSnap {
+                let effectiveTotal = max(totalBytes, snap.usedBytes + snap.availableBytes)
+                let usedPct = effectiveTotal > 0 ? Int((Double(snap.usedBytes) / Double(effectiveTotal) * 100.0).rounded()) : 0
+                let deltaBytes: Int64? = prevSnap.map { snap.availableBytes - $0.availableBytes }
+
+                NestInsetCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("可用 \(ByteFormat.gbString(snap.availableBytes))")
+                                .font(.system(size: 16, weight: .semibold).monospacedDigit())
+                                .contentTransition(.numericText())
+                                .foregroundStyle(NestColors.textPrimary)
+                            if let delta = deltaBytes, abs(delta) >= 5_000_000 {
+                                let positive = delta > 0
+                                Text("\(positive ? "+" : "-")\(ByteFormat.gbString(abs(delta)))")
+                                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(positive ? NestColors.celadon : NestColors.amber)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background((positive ? NestColors.celadon : NestColors.amber).opacity(0.14), in: Capsule())
+                            }
+                            Spacer()
+                            Text(shortTimestamp(snap.timestamp))
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(NestColors.textTertiary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Text("已用 \(ByteFormat.gbString(snap.usedBytes)) (\(usedPct)%)")
+                                .font(.system(size: 10.5).monospacedDigit())
+                                .foregroundStyle(NestColors.textSecondary)
+                            if snap.batteryHealthPct > 0 {
+                                Text("· 电池 \(snap.batteryHealthPct)% · \(snap.batteryCycleCount) 次")
+                                    .font(.system(size: 10.5).monospacedDigit())
+                                    .foregroundStyle(NestColors.textTertiary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !recent.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("移至柱条查看每次实测详情")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(NestColors.textTertiary)
+                        Spacer()
+                        Text("最高 \(ByteFormat.gbString(maxAvail))")
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(NestColors.textTertiary)
+                    }
+
+                    HStack(alignment: .bottom, spacing: 5) {
+                        ForEach(Array(recent.enumerated()), id: \.offset) { idx, snap in
+                            let isSelected = idx == activeIndex
+                            let normalized = span > 10_000_000
+                                ? 0.25 + 0.75 * (Double(snap.availableBytes - minAvail) / Double(span))
+                                : Double(snap.availableBytes) / Double(maxAvail)
+                            let barH = max(12, CGFloat(normalized) * 62)
+
+                            VStack(spacing: 3) {
+                                Text(isSelected ? ByteFormat.gbString(snap.availableBytes) : "")
+                                    .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(NestColors.persimmon)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .frame(height: 11)
+
+                                Capsule(style: .continuous)
+                                    .fill(
+                                        isSelected
+                                            ? NestColors.persimmon
+                                            : (idx == recent.count - 1 ? NestColors.celadon : NestColors.celadon.opacity(hoveredIndex == nil ? 0.62 : 0.34))
+                                    )
+                                    .frame(height: barH)
+                                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 78, alignment: .bottom)
+                            .contentShape(Rectangle())
+                            .onHover { hovering in
+                                if hovering {
+                                    hoveredIndex = idx
+                                } else if hoveredIndex == idx {
+                                    hoveredIndex = nil
+                                }
+                            }
+                        }
+                    }
+                    .frame(height: 78, alignment: .bottom)
+                }
+            }
+
+            NestInsetHairline()
+
+            HStack {
+                Text("累计清理释放")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary)
+                Spacer()
+                Text(ByteFormat.gbString(history.totalReclaimedBytes))
+                    .font(NestFont.captionMedium)
+                    .monospacedDigit()
+                    .foregroundStyle(NestColors.celadon)
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
+    }
+
+    private func shortTimestamp(_ iso: String) -> String {
+        let clean = iso.replacingOccurrences(of: "T", with: " ")
+        if clean.count >= 16 {
+            let start = clean.index(clean.startIndex, offsetBy: 5)
+            let end = clean.index(clean.startIndex, offsetBy: 16)
+            return String(clean[start..<end])
+        }
+        return clean
     }
 }

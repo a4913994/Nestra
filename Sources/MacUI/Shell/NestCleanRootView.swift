@@ -96,26 +96,44 @@ public struct NestCleanRootView: View {
                 }
             }
 
-            // Centered Hardware Diagnostics Modal
+            // Centered Hardware Diagnostics Modal (unified critically damped spring + scale(0.96))
             if store.showHardwareReport {
                 Color.black.opacity(resolvedScheme == .dark ? 0.48 : 0.22)
                     .ignoresSafeArea()
-                    .onTapGesture { store.showHardwareReport = false }
+                    .transition(.opacity)
+                    .onTapGesture {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0)) {
+                            store.showHardwareReport = false
+                        }
+                    }
                 HardwareDiagnosticsModalView(store: store) {
-                    store.showHardwareReport = false
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0)) {
+                        store.showHardwareReport = false
+                    }
                 }
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
             }
 
-            // Dedicated Deep Battery & Power Telemetry Modal
+            // Dedicated Deep Battery & Power Telemetry Modal (unified critically damped spring + scale(0.96))
             if store.showBatteryHealthModal {
                 Color.black.opacity(resolvedScheme == .dark ? 0.48 : 0.22)
                     .ignoresSafeArea()
-                    .onTapGesture { store.showBatteryHealthModal = false }
+                    .transition(.opacity)
+                    .onTapGesture {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0)) {
+                            store.showBatteryHealthModal = false
+                        }
+                    }
                 BatteryHealthModalView(
                     store: store,
                     onOpenHardware: { store.showHardwareReport = true },
-                    onClose: { store.showBatteryHealthModal = false }
+                    onClose: {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0)) {
+                            store.showBatteryHealthModal = false
+                        }
+                    }
                 )
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
             }
 
             // Scheme 1 + Scheme 2 iCloud Photo Deletion Bridge Modal (critically damped spring + scale(0.96))
@@ -175,10 +193,16 @@ public struct NestCleanRootView: View {
                     items: store.activeDeviceMediaItems,
                     initialPath: lbPath
                 ) {
-                    store.lightboxMediaPath = nil
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                        store.lightboxMediaPath = nil
+                    }
                 }
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.98).combined(with: .opacity))
             }
         }
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0), value: store.showHardwareReport)
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0), value: store.showBatteryHealthModal)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: store.lightboxMediaPath != nil)
         .preferredColorScheme(effectiveColorScheme)
         .alert("确认安全重启此 iPhone？", isPresented: $showConfirmRestartDevice) {
             Button("取消", role: .cancel) {}

@@ -71,12 +71,8 @@ public struct HomeScreenWorkspaceView: View {
         store.homeScreenPreviewLayout ?? store.homeScreenLayout
     }
 
-    private var appByBundleID: [String: InstalledApp] {
-        Dictionary(uniqueKeysWithValues: store.apps.map { ($0.bundleID, $0) })
-    }
-
-    private var appSizesByBundleID: [String: Int64] {
-        Dictionary(uniqueKeysWithValues: store.apps.map { ($0.bundleID, $0.totalDiskBytes) })
+    private func appInfo(for bundleID: String) -> InstalledApp? {
+        store.apps.first { $0.bundleID == bundleID }
     }
 
     public var body: some View {
@@ -1100,7 +1096,7 @@ public struct HomeScreenWorkspaceView: View {
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(NestColors.textPrimary)
                                     .lineLimit(1)
-                                if let sz = appSizesByBundleID[cbid], sz > 0 {
+                                if let sz = appInfo(for: cbid)?.totalDiskBytes, sz > 0 {
                                     Text(ByteFormat.gbString(sz))
                                         .font(.system(size: 9.5).monospacedDigit())
                                         .foregroundStyle(NestColors.textTertiary)
@@ -1357,7 +1353,7 @@ public struct HomeScreenWorkspaceView: View {
     }
 
     private func appMetadataTooltipPopover(node: HomeScreenNode, bundleID: String) -> some View {
-        let installed = appByBundleID[bundleID]
+        let installed = appInfo(for: bundleID)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 DeviceAppIconView(

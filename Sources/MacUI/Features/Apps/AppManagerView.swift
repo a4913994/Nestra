@@ -2,6 +2,7 @@ import AppKit
 import CloudClient
 import DesignTokens
 import DeviceModels
+import IPCClient
 import SwiftUI
 
 /// Flagship Master-Detail App Manager strictly adhering to Duoasa/Liquid-Glass-Design-Spec & Apple Design:
@@ -51,7 +52,6 @@ public struct AppManagerView: View {
     @State private var sortKey: SortKey = .total
     @State private var query = ""
     @State private var showSearch = false
-    @State private var hoveredID: String?
     @State private var lastAnchorBundleID: String?
     @State private var showConfirmBatchUninstall = false
     @State private var pendingSingleUninstallApp: InstalledApp?
@@ -674,161 +674,43 @@ public struct AppManagerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - App List Row (2-Segment Binary/Data Bar + Inset 10pt Selection + High-Signal Micro-Badges)
+    // MARK: - App List Row (Isolated Per-Row Hover for 120fps Scrolling!)
 
     private func appRow(_ app: InstalledApp) -> some View {
         let isChecked = store.stagedBundleIDs.contains(app.bundleID)
         let isInspected = inspectedApp?.bundleID == app.bundleID
-        let isHovered = hoveredID == app.bundleID
-        let showCheckboxProminent = isChecked || isHovered || !store.stagedBundleIDs.isEmpty
-        let totalFrac = CGFloat(Double(app.totalDiskBytes) / maxFilteredAppBytes)
-        let staticFrac = CGFloat(Double(app.staticDiskBytes) / maxFilteredAppBytes)
-        let dynFrac = CGFloat(Double(app.dynamicDiskBytes) / maxFilteredAppBytes)
         let storeMeta = store.cloudAppMetadata[app.bundleID]?.store
         let isDelisted = storeMeta?.delisted == true || app.appStoreDelisted
         let isStale = storeMeta?.staleOverYear == true
 
-        return HStack(spacing: 12) {
-            // Leading 2.5pt Signal Persimmon active indicator
-            Capsule(style: .continuous)
-                .fill(isInspected ? NestColors.persimmon : Color.clear)
-                .frame(width: 2.5, height: 24)
-
-            // Explicit uninstall checkbox (receded when idle, illuminated on hover/checked/batch mode; supports Shift+Click!)
-            Button {
-                handleCheckboxClick(for: app)
-            } label: {
-                NestCheckCircle(isSelected: isChecked)
-                    .frame(width: 22, height: 22)
-                    .opacity(showCheckboxProminent ? 1.0 : 0.32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            DeviceAppIconView(
-                bundleID: app.bundleID,
-                appName: app.name,
-                udid: store.overview?.device.udid,
-                client: store.client,
-                size: 34
-            )
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(app.name)
-                        .font(NestFont.rowTitle)
-                        .foregroundStyle(NestColors.textPrimary)
-                        .lineLimit(1)
-                    if app.fileSharingEnabled {
-                        NestGlassMicroBadge("共享文档", tint: NestColors.cobalt)
-                    }
-                    if isDelisted {
-                        NestGlassMicroBadge("已下架", tint: NestColors.amber)
-                    } else if isStale {
-                        NestGlassMicroBadge("超1年未更", tint: NestColors.amber)
-                    }
-                    if app.isDemotedApp {
-                        NestGlassMicroBadge("云端空壳", tint: NestColors.amber)
-                    }
+        return AppListRowView(
+            app: app,
+            udid: store.overview?.device.udid,
+            client: store.client,
+            isChecked: isChecked,
+            isInspected: isInspected,
+            hasAnyStaged: !store.stagedBundleIDs.isEmpty,
+            isDelisted: isDelisted,
+            isStale: isStale,
+            isScanningSizes: store.appsScanFraction != nil,
+            maxBytes: maxFilteredAppBytes,
+            subtitle: subtitleLine(for: app),
+            isVisibleOnHomeScreen: store.isAppVisibleOnHomeScreen(app.bundleID),
+            onToggleCheck: { handleCheckboxClick(for: app) },
+            onSelectRow: {
+                if NSEvent.modifierFlags.contains(.shift) {
+                    handleCheckboxClick(for: app)
                 }
-
-                Text(subtitleLine(for: app))
-                    .font(NestFont.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(NestColors.textTertiary)
-                    .lineLimit(1)
-
-                // 2-Segment Proportional Bar: Binary (`systemSlate`) + Documents & Cache (`sand`) — or soft shimmer while streaming!
-                if app.totalDiskBytes > 0 {
-                    GeometryReader { geo in
-                        let w = geo.size.width
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(NestColors.barTrack.opacity(0.45))
-                            HStack(spacing: 1) {
-                                if app.staticDiskBytes > 0 {
-                                    Capsule()
-                                        .fill(NestColors.systemSlate.opacity(0.75))
-                                        .frame(width: max(2.5, w * staticFrac))
-                                }
-                                if app.dynamicDiskBytes > 0 {
-                                    Capsule()
-                                        .fill(NestColors.sand.opacity(0.88))
-                                        .frame(width: max(2.5, w * dynFrac))
-                                }
-                            }
-                            .frame(maxWidth: max(4, w * totalFrac), alignment: .leading)
-                            .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: app.totalDiskBytes)
-                        }
-                    }
-                    .frame(maxWidth: 196)
-                    .frame(height: 3)
-                    .padding(.top, 1)
-                } else if store.appsScanFraction != nil {
-                    NestShimmerBar(width: 112, height: 3)
-                        .padding(.top, 1)
-                }
-            }
-
-            Spacer()
-
-            if app.totalDiskBytes > 0 {
-                Text(ByteFormat.gbString(app.totalDiskBytes))
-                    .font(NestFont.rowMetric)
-                    .contentTransition(.numericText())
-                    .foregroundStyle(NestColors.textPrimary)
-            } else if store.appsScanFraction != nil {
-                NestShimmerBar(width: 48, height: 12)
-            } else {
-                Text("—")
-                    .font(NestFont.rowMetric)
-                    .foregroundStyle(NestColors.textTertiary)
-            }
-        }
-        .padding(.leading, 8)
-        .padding(.trailing, 14)
-        .frame(height: 60)
-        .background(
-            RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
-                .fill(
-                    isInspected
-                        ? NestColors.selectionFill(for: scheme)
-                        : (isHovered ? NestColors.hoverFill(for: scheme) : Color.clear)
-                )
-        )
-        .contentShape(RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous))
-        .onTapGesture {
-            if NSEvent.modifierFlags.contains(.shift) {
-                handleCheckboxClick(for: app)
-            }
-            store.selectedAppBundleID = app.bundleID
-        }
-        .onHover { hovering in
-            hoveredID = hovering ? app.bundleID : (hoveredID == app.bundleID ? nil : hoveredID)
-        }
-        .contextMenu {
-            Button("查看详情与瘦身指引") {
                 store.selectedAppBundleID = app.bundleID
-            }
-            Button(isChecked ? "取消勾选卸载" : "勾选加入批量卸载") {
-                store.toggleStagedApp(app.bundleID)
-                lastAnchorBundleID = app.bundleID
-            }
-            if store.isAppVisibleOnHomeScreen(app.bundleID) {
-                Button("在主屏高亮定位") {
-                    store.focusAppOnHomeScreen(app.bundleID)
-                }
-            }
-            Divider()
-            Button("拷贝 Bundle ID") {
+            },
+            onFocusHomeScreen: { store.focusAppOnHomeScreen(app.bundleID) },
+            onCopyBundleID: {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(app.bundleID, forType: .string)
                 store.showToast(.info, "已拷贝 \(app.bundleID)")
-            }
-            Divider()
-            Button("卸载「\(app.name)」", role: .destructive) {
-                pendingSingleUninstallApp = app
-            }
-        }
+            },
+            onRequestUninstall: { pendingSingleUninstallApp = app }
+        )
     }
 
     // MARK: - Unified Bottom 44pt Liquid Glass Batch Uninstall Bar (`separatesTint` + `NestGlassGroup`)
@@ -979,5 +861,154 @@ public struct AppManagerView: View {
         let idx = list.firstIndex { $0.bundleID == inspectedApp?.bundleID } ?? 0
         let next = max(0, min(list.count - 1, idx + delta))
         store.selectedAppBundleID = list[next].bundleID
+    }
+}
+
+/// Isolated per-row view so hovering over 40+ apps NEVER triggers a parent `AppManagerView` redraw (120fps silky!).
+private struct AppListRowView: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let app: InstalledApp
+    let udid: String?
+    let client: NestCleanClient
+    let isChecked: Bool
+    let isInspected: Bool
+    let hasAnyStaged: Bool
+    let isDelisted: Bool
+    let isStale: Bool
+    let isScanningSizes: Bool
+    let maxBytes: Double
+    let subtitle: String
+    let isVisibleOnHomeScreen: Bool
+    let onToggleCheck: () -> Void
+    let onSelectRow: () -> Void
+    let onFocusHomeScreen: () -> Void
+    let onCopyBundleID: () -> Void
+    let onRequestUninstall: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let showCheckboxProminent = isChecked || isHovered || hasAnyStaged
+        let totalFrac = CGFloat(Double(app.totalDiskBytes) / maxBytes)
+        let staticFrac = CGFloat(Double(app.staticDiskBytes) / maxBytes)
+        let dynFrac = CGFloat(Double(app.dynamicDiskBytes) / maxBytes)
+
+        HStack(spacing: 12) {
+            Capsule(style: .continuous)
+                .fill(isInspected ? NestColors.persimmon : Color.clear)
+                .frame(width: 2.5, height: 24)
+
+            Button(action: onToggleCheck) {
+                NestCheckCircle(isSelected: isChecked)
+                    .frame(width: 22, height: 22)
+                    .opacity(showCheckboxProminent ? 1.0 : 0.32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            DeviceAppIconView(
+                bundleID: app.bundleID,
+                appName: app.name,
+                udid: udid,
+                client: client,
+                size: 34
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(app.name)
+                        .font(NestFont.rowTitle)
+                        .foregroundStyle(NestColors.textPrimary)
+                        .lineLimit(1)
+                    if app.fileSharingEnabled {
+                        NestGlassMicroBadge("共享文档", tint: NestColors.cobalt)
+                    }
+                    if isDelisted {
+                        NestGlassMicroBadge("已下架", tint: NestColors.amber)
+                    } else if isStale {
+                        NestGlassMicroBadge("超1年未更", tint: NestColors.amber)
+                    }
+                    if app.isDemotedApp {
+                        NestGlassMicroBadge("云端空壳", tint: NestColors.amber)
+                    }
+                }
+
+                Text(subtitle)
+                    .font(NestFont.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(NestColors.textTertiary)
+                    .lineLimit(1)
+
+                if app.totalDiskBytes > 0 {
+                    GeometryReader { geo in
+                        let w = geo.size.width
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(NestColors.barTrack.opacity(0.45))
+                            HStack(spacing: 1) {
+                                if app.staticDiskBytes > 0 {
+                                    Capsule()
+                                        .fill(NestColors.systemSlate.opacity(0.75))
+                                        .frame(width: max(2.5, w * staticFrac))
+                                }
+                                if app.dynamicDiskBytes > 0 {
+                                    Capsule()
+                                        .fill(NestColors.sand.opacity(0.88))
+                                        .frame(width: max(2.5, w * dynFrac))
+                                }
+                            }
+                            .frame(maxWidth: max(4, w * totalFrac), alignment: .leading)
+                            .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: app.totalDiskBytes)
+                        }
+                    }
+                    .frame(maxWidth: 196)
+                    .frame(height: 3)
+                    .padding(.top, 1)
+                } else if isScanningSizes {
+                    NestShimmerBar(width: 112, height: 3)
+                        .padding(.top, 1)
+                }
+            }
+
+            Spacer()
+
+            if app.totalDiskBytes > 0 {
+                Text(ByteFormat.gbString(app.totalDiskBytes))
+                    .font(NestFont.rowMetric)
+                    .contentTransition(.numericText())
+                    .foregroundStyle(NestColors.textPrimary)
+            } else if isScanningSizes {
+                NestShimmerBar(width: 48, height: 12)
+            } else {
+                Text("—")
+                    .font(NestFont.rowMetric)
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 14)
+        .frame(height: 60)
+        .background(
+            RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                .fill(
+                    isInspected
+                        ? NestColors.selectionFill(for: scheme)
+                        : (isHovered ? NestColors.hoverFill(for: scheme) : Color.clear)
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous))
+        .onTapGesture(perform: onSelectRow)
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            Button("查看详情与瘦身指引", action: onSelectRow)
+            Button(isChecked ? "取消勾选卸载" : "勾选加入批量卸载", action: onToggleCheck)
+            if isVisibleOnHomeScreen {
+                Button("在主屏高亮定位", action: onFocusHomeScreen)
+            }
+            Divider()
+            Button("拷贝 Bundle ID", action: onCopyBundleID)
+            Divider()
+            Button("卸载「\(app.name)」", role: .destructive, action: onRequestUninstall)
+        }
     }
 }
