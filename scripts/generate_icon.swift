@@ -3,7 +3,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Generates a crisp macOS squircle AppIcon.iconset (16..1024px) for NestClean.
+// Generates a crisp macOS squircle AppIcon.iconset (16..1024px) for Nestra.
 guard CommandLine.arguments.count >= 2 else {
     fputs("Usage: generate_icon.swift <output.iconset>\n", stderr)
     exit(1)

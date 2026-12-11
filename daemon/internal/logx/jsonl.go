@@ -9,7 +9,7 @@ import (
 )
 
 // Entry is the unified JSONL log record shared by both the Go daemon and Swift macOS app
-// at ~/Library/Logs/NestClean/nestclean.jsonl (human-readable & AI-agent-friendly).
+// at ~/Library/Logs/Nestra/nestra.jsonl (human-readable & AI-agent-friendly).
 type Entry struct {
 	Timestamp string            `json:"ts"`
 	Source    string            `json:"source"` // "daemon" | "app" | "cli"
@@ -21,13 +21,13 @@ type Entry struct {
 
 var writeMu sync.Mutex
 
-// DefaultLogPath returns ~/Library/Logs/NestClean/nestclean.jsonl.
+// DefaultLogPath returns ~/Library/Logs/Nestra/nestra.jsonl.
 func DefaultLogPath() string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return filepath.Join(os.TempDir(), "nestclean.jsonl")
+		return filepath.Join(os.TempDir(), "nestra.jsonl")
 	}
-	return filepath.Join(home, "Library", "Logs", "NestClean", "nestclean.jsonl")
+	return filepath.Join(home, "Library", "Logs", "Nestra", "nestra.jsonl")
 }
 
 // Append writes a single structured JSONL entry with automatic 5 MB log rotation.

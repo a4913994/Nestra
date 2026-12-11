@@ -10,7 +10,7 @@ public struct SmartCleanupView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var cleanupScopeNS
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     @State private var activeScope: CleanupScopeTab = .all
     @State private var showConfirmExecute = false
 
@@ -21,7 +21,7 @@ public struct SmartCleanupView: View {
         var id: String { rawValue }
     }
 
-    public init(store: NestCleanAppStore) {
+    public init(store: NestraAppStore) {
         self.store = store
     }
 

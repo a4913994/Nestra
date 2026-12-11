@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p build
           cd daemon
-          CGO_ENABLED=0 go build -o ../build/nestclean-daemon ./cmd/nestclean-daemon
+          CGO_ENABLED=0 go build -o ../build/nestra-daemon ./cmd/nestra-daemon
           CGO_ENABLED=0 go test -v ./...
 
       - name: Run Swift package build & tests

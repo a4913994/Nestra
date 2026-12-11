@@ -9,8 +9,8 @@ import (
 	"net"
 	"time"
 
-	"github.com/nestclean/daemon/internal/protocol/plist"
-	"github.com/nestclean/daemon/internal/transport/usbmux"
+	"github.com/nestra/daemon/internal/protocol/plist"
+	"github.com/nestra/daemon/internal/transport/usbmux"
 )
 
 const LockdownPort uint16 = 62078
@@ -32,7 +32,7 @@ func Dial(ctx context.Context, mux *usbmux.Client, deviceID int64) (*Client, err
 func (c *Client) Close() error {
 	if c.sessionID != "" {
 		_, _ = c.sendAndReceive(map[string]any{
-			"Label":     "NestClean",
+			"Label":     "Nestra",
 			"Request":   "StopSession",
 			"SessionID": c.sessionID,
 		})
@@ -87,7 +87,7 @@ func (c *Client) sendAndReceive(req map[string]any) (map[string]any, error) {
 // StartSession establishes an authenticated TLS lockdownd session using the host's PairRecord.
 func (c *Client) StartSession(pair *usbmux.PairRecord) error {
 	resp, err := c.sendAndReceive(map[string]any{
-		"Label":           "NestClean",
+		"Label":           "Nestra",
 		"ProtocolVersion": "2",
 		"Request":         "StartSession",
 		"HostID":          pair.HostID,
@@ -118,7 +118,7 @@ func (c *Client) StartSession(pair *usbmux.PairRecord) error {
 // GetValue queries a lockdownd domain (or root domain when domain=="") and optional key.
 func (c *Client) GetValue(domain, key string) (any, error) {
 	req := map[string]any{
-		"Label":   "NestClean",
+		"Label":   "Nestra",
 		"Request": "GetValue",
 	}
 	if domain != "" {
@@ -137,7 +137,7 @@ func (c *Client) GetValue(domain, key string) (any, error) {
 // SetValue updates a writable lockdownd domain key (e.g., com.apple.mobile.wireless_lockdown EnableWifiConnections).
 func (c *Client) SetValue(domain, key string, value any) error {
 	req := map[string]any{
-		"Label":   "NestClean",
+		"Label":   "Nestra",
 		"Request": "SetValue",
 		"Value":   value,
 	}
@@ -155,7 +155,7 @@ func (c *Client) SetValue(domain, key string, value any) error {
 // and returns the service port and whether SSL is required.
 func (c *Client) StartService(serviceName string) (uint16, bool, error) {
 	resp, err := c.sendAndReceive(map[string]any{
-		"Label":   "NestClean",
+		"Label":   "Nestra",
 		"Request": "StartService",
 		"Service": serviceName,
 	})

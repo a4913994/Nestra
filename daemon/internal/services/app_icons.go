@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nestclean/daemon/internal/transport/usbmux"
+	"github.com/nestra/daemon/internal/transport/usbmux"
 )
 
 type AppIconResult struct {
@@ -29,7 +29,7 @@ func NewAppIconFetcher(stateDir string) *AppIconFetcher {
 	base := stateDir
 	if base == "" {
 		if home, err := os.UserHomeDir(); err == nil {
-			base = filepath.Join(home, "Library", "Caches", "com.nestclean.app")
+			base = filepath.Join(home, "Library", "Caches", "com.nestra.app")
 		} else {
 			base = os.TempDir()
 		}

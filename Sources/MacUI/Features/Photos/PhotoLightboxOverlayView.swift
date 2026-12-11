@@ -9,7 +9,7 @@ import SwiftUI
 /// Keyboard: `←` / `→` navigate · `Space` / `ESC` close · `I` toggle EXIF inspector · `S` toggle staging tray.
 public struct PhotoLightboxOverlayView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let items: [DeviceMediaItem]
     let initialPath: String
     let onClose: () -> Void
@@ -32,7 +32,7 @@ public struct PhotoLightboxOverlayView: View {
     @State private var isVideoPlaying = true
 
     public init(
-        store: NestCleanAppStore,
+        store: NestraAppStore,
         items: [DeviceMediaItem],
         initialPath: String,
         onClose: @escaping () -> Void

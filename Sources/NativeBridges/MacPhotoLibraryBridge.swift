@@ -292,7 +292,7 @@ public enum MacPhotoLibraryBridge {
                 }
             }
 
-            NestCleanLogger.log(
+            NestraLogger.log(
                 event: "photokit.catalog.loaded",
                 message: "Loaded \(items.count) items from complete iCloud/Mac Photo Library",
                 meta: ["total": "\(items.count)"]
@@ -370,7 +370,7 @@ public enum MacPhotoLibraryBridge {
             try await PHPhotoLibrary.shared().performChanges {
                 PHAssetChangeRequest.deleteAssets(assets as NSFastEnumeration)
             }
-            NestCleanLogger.log(
+            NestraLogger.log(
                 event: "photokit.delete.direct_id",
                 message: "Moved \(assets.count)/\(localIDs.count) exact PHAssets into 30-day Recently Deleted",
                 meta: ["deleted": "\(assets.count)"]
@@ -835,7 +835,7 @@ public enum MacPhotoLibraryBridge {
         let videoExts: Set<String> = ["mov", "mp4", "m4v"]
         let videoSpecs = validSpecs.filter { videoExts.contains(($0.filename as NSString).pathExtension.lowercased()) }
 
-        NestCleanLogger.log(
+        NestraLogger.log(
             event: "photokit.delete.start",
             message: "Matching \(validSpecs.count) items in Mac Photo Library (videos=\(videoSpecs.count))",
             meta: ["require_sha": "\(requireArchiveSHA256)"]
@@ -954,7 +954,7 @@ public enum MacPhotoLibraryBridge {
 
         let matchedFilenames = Set(matchedPairs.map(\.filename))
         let unmatched = validSpecs.map(\.filename).filter { !matchedFilenames.contains($0) }
-        NestCleanLogger.log(
+        NestraLogger.log(
             level: unmatched.isEmpty ? "info" : "warn",
             event: "photokit.delete.matched",
             message: "Matched \(matchedPairs.count)/\(validSpecs.count) items in Mac Photo Library",

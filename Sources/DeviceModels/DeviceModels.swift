@@ -420,15 +420,15 @@ public enum IPCClientError: Error, LocalizedError, Sendable {
         case .connectionFailed(let reason):
             return "Failed to connect to daemon socket: \(reason)"
         case .notConnected:
-            return "Not connected to nestclean-daemon."
+            return "Not connected to nestra-daemon."
         case .disconnected:
-            return "Connection to nestclean-daemon was closed."
+            return "Connection to nestra-daemon was closed."
         case .invalidResponse(let detail):
             return "Invalid IPC response: \(detail)"
         case .daemonBinaryNotFound(let paths):
-            return "Could not locate nestclean-daemon binary. Checked: \(paths.joined(separator: ", "))"
+            return "Could not locate nestra-daemon binary. Checked: \(paths.joined(separator: ", "))"
         case .daemonFailedToStart(let reason):
-            return "nestclean-daemon failed to become ready: \(reason)"
+            return "nestra-daemon failed to become ready: \(reason)"
         case .timeout(let method, let seconds):
             return "RPC request '\(method)' timed out after \(Int(seconds))s."
         case .protocolVersionMismatch(let expected, let actual):

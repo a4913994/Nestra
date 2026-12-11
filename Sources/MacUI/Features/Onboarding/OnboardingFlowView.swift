@@ -5,9 +5,9 @@ import SwiftUI
 /// Stage 0 Connection Canvas featuring the frosted waiting iPhone silhouette (`LiveiPhoneDeviceView`)
 /// for seamless visual continuity from waiting -> connected. Zero idle animations (0.0% CPU).
 public struct OnboardingFlowView: View {
-    let store: NestCleanAppStore
+    let store: NestraAppStore
 
-    public init(store: NestCleanAppStore) {
+    public init(store: NestraAppStore) {
         self.store = store
     }
 

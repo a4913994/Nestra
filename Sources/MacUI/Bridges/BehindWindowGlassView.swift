@@ -103,7 +103,7 @@ public struct FramelessWindowConfigurator: NSViewRepresentable {
             window.titlebarSeparatorStyle = .none
             window.autorecalculatesKeyViewLoop = true
             if window.frameAutosaveName.isEmpty {
-                window.setFrameAutosaveName("NestCleanMainWindow")
+                window.setFrameAutosaveName("NestraMainWindow")
             }
         }
         if coordinator.lastAppearanceMode != appearanceMode {

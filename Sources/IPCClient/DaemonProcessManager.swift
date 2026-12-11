@@ -1,8 +1,8 @@
 import DeviceModels
 import Foundation
 
-/// Supervises the Go `nestclean-daemon` helper process with strict stdin-pipe ownership
-/// so quitting or crashing NestClean.app NEVER leaves zombie daemon processes (Ship-Readiness #10).
+/// Supervises the Go `nestra-daemon` helper process with strict stdin-pipe ownership
+/// so quitting or crashing Nestra.app NEVER leaves zombie daemon processes (Ship-Readiness #10).
 public actor DaemonProcessManager {
     public let socketPath: String
     private let explicitBinaryURL: URL?
@@ -17,13 +17,13 @@ public actor DaemonProcessManager {
     public static func defaultSocketPath() -> String {
         let fm = FileManager.default
         if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            let dir = appSupport.appendingPathComponent("com.nestclean.app", isDirectory: true)
+            let dir = appSupport.appendingPathComponent("com.nestra.app", isDirectory: true)
             let candidate = dir.appendingPathComponent("daemon.sock").path
             if candidate.utf8.count <= 100 {
                 return candidate
             }
         }
-        return "/tmp/nestclean-daemon.sock"
+        return "/tmp/nestra-daemon.sock"
     }
 
     public func resolveBinaryURL() throws -> URL {
@@ -35,22 +35,22 @@ public actor DaemonProcessManager {
         }
 
         var candidates: [URL] = []
-        if let envPath = ProcessInfo.processInfo.environment["NESTCLEAN_DAEMON_PATH"], !envPath.isEmpty {
+        if let envPath = ProcessInfo.processInfo.environment["NESTRA_DAEMON_PATH"], !envPath.isEmpty {
             candidates.append(URL(fileURLWithPath: envPath))
         }
-        candidates.append(Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/nestclean-daemon"))
+        candidates.append(Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/nestra-daemon"))
         if let execURL = Bundle.main.executableURL {
             let dir = execURL.deletingLastPathComponent()
-            candidates.append(dir.appendingPathComponent("nestclean-daemon"))
+            candidates.append(dir.appendingPathComponent("nestra-daemon"))
             let repoRootGuess = dir
                 .deletingLastPathComponent()
                 .deletingLastPathComponent()
                 .deletingLastPathComponent()
-            candidates.append(repoRootGuess.appendingPathComponent("build/nestclean-daemon"))
+            candidates.append(repoRootGuess.appendingPathComponent("build/nestra-daemon"))
         }
         candidates.append(
             URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-                .appendingPathComponent("build/nestclean-daemon")
+                .appendingPathComponent("build/nestra-daemon")
         )
 
         for url in candidates {
@@ -61,7 +61,7 @@ public actor DaemonProcessManager {
         throw IPCClientError.daemonBinaryNotFound(candidates.map(\.path))
     }
 
-    /// Launches a freshly owned `nestclean-daemon` bound to our stdin pipe and verifies schema compatibility.
+    /// Launches a freshly owned `nestra-daemon` bound to our stdin pipe and verifies schema compatibility.
     @discardableResult
     public func ensureRunning() async throws -> DaemonPingResult {
         if let proc = process, proc.isRunning, let pong = try? await probePing() {
@@ -146,7 +146,7 @@ public actor DaemonProcessManager {
     }
 
     private func probePing() async throws -> DaemonPingResult {
-        let client = NestCleanClient(socketPath: socketPath)
+        let client = NestraClient(socketPath: socketPath)
         try await client.connect()
         defer {
             Task { await client.disconnect() }
@@ -155,7 +155,7 @@ public actor DaemonProcessManager {
     }
 
     private func requestRemoteShutdown() async {
-        let client = NestCleanClient(socketPath: socketPath)
+        let client = NestraClient(socketPath: socketPath)
         guard (try? await client.connect()) != nil else { return }
         _ = try? await client.shutdownDaemon()
         await client.disconnect()

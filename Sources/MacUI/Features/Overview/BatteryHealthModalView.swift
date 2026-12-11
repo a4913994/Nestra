@@ -11,11 +11,11 @@ import SwiftUI
 /// - Automatic long-term battery health history chart
 public struct BatteryHealthModalView: View {
     @Environment(\.colorScheme) private var scheme
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let onOpenHardware: () -> Void
     let onClose: () -> Void
 
-    public init(store: NestCleanAppStore, onOpenHardware: @escaping () -> Void, onClose: @escaping () -> Void) {
+    public init(store: NestraAppStore, onOpenHardware: @escaping () -> Void, onClose: @escaping () -> Void) {
         self.store = store
         self.onOpenHardware = onOpenHardware
         self.onClose = onClose

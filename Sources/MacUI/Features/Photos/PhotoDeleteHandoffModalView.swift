@@ -11,7 +11,7 @@ import SwiftUI
 public struct PhotoDeleteHandoffModalView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let onClose: () -> Void
 
     private enum ModalStage {
@@ -23,7 +23,7 @@ public struct PhotoDeleteHandoffModalView: View {
     @State private var authState: MacPhotoAuthState = MacPhotoLibraryBridge.authorizationState()
     @State private var isConnecting = false
 
-    public init(store: NestCleanAppStore, onClose: @escaping () -> Void) {
+    public init(store: NestraAppStore, onClose: @escaping () -> Void) {
         self.store = store
         self.onClose = onClose
     }
@@ -316,7 +316,7 @@ public struct PhotoDeleteHandoffModalView: View {
 
             // Single-layer inset steps card with 0.5pt dividers
             VStack(alignment: .leading, spacing: 0) {
-                stepRow("1", "在 iPhone「快捷指令」新建「NestClean 清理」")
+                stepRow("1", "在 iPhone「快捷指令」新建「Nestra 清理」")
                 insetHairline
                 stepRow("2", "添加「获取剪贴板」→「拆分文本（按每一行）」")
                 insetHairline

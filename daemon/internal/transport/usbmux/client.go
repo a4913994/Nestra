@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nestclean/daemon/internal/protocol/plist"
+	"github.com/nestra/daemon/internal/protocol/plist"
 )
 
 const (
@@ -127,8 +127,8 @@ func (c *Client) ListDevices(ctx context.Context) ([]AttachedDevice, error) {
 
 	req := map[string]any{
 		"MessageType":         "ListDevices",
-		"ClientVersionString": "NestClean-0.1.0",
-		"ProgName":            "NestClean",
+		"ClientVersionString": "Nestra-0.1.0",
+		"ProgName":            "Nestra",
 		"kLibUSBMuxVersion":   3,
 	}
 	if err := WritePlistPacket(conn, c.nextTag(), req); err != nil {
@@ -184,8 +184,8 @@ func (c *Client) ReadPairRecord(ctx context.Context, udid string) (*PairRecord, 
 	req := map[string]any{
 		"MessageType":         "ReadPairRecord",
 		"PairRecordID":        udid,
-		"ClientVersionString": "NestClean-0.1.0",
-		"ProgName":            "NestClean",
+		"ClientVersionString": "Nestra-0.1.0",
+		"ProgName":            "Nestra",
 	}
 	if err := WritePlistPacket(conn, c.nextTag(), req); err != nil {
 		return nil, err
@@ -233,8 +233,8 @@ func (c *Client) Connect(ctx context.Context, deviceID int64, port uint16) (net.
 		"MessageType":         "Connect",
 		"DeviceID":            deviceID,
 		"PortNumber":          int(swappedPort),
-		"ClientVersionString": "NestClean-0.1.0",
-		"ProgName":            "NestClean",
+		"ClientVersionString": "Nestra-0.1.0",
+		"ProgName":            "Nestra",
 	}
 	if err := WritePlistPacket(conn, c.nextTag(), req); err != nil {
 		_ = conn.Close()
@@ -274,8 +274,8 @@ func (c *Client) Listen(ctx context.Context, onEvent func(ListenEvent)) error {
 
 	req := map[string]any{
 		"MessageType":         "Listen",
-		"ClientVersionString": "NestClean-0.2.0",
-		"ProgName":            "NestClean",
+		"ClientVersionString": "Nestra-0.2.0",
+		"ProgName":            "Nestra",
 		"kLibUSBMuxVersion":   3,
 	}
 	if err := WritePlistPacket(conn, c.nextTag(), req); err != nil {

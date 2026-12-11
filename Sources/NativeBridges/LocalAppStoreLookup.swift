@@ -46,7 +46,7 @@ public actor LocalAppStoreLookup {
 
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let dir = caches.appendingPathComponent("com.nestclean.app", isDirectory: true)
+        let dir = caches.appendingPathComponent("com.nestra.app", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         self.cacheFileURL = dir.appendingPathComponent("local-appstore-lookup.json")
     }

@@ -84,7 +84,7 @@ cg.drawRadialGradient(
     options: [.drawsBeforeStartLocation]
 )
 
-// 3. Minimalist dashed arrow from NestClean.app ({176, 224}) -> Applications ({484, 224})
+// 3. Minimalist dashed arrow from Nestra.app ({176, 224}) -> Applications ({484, 224})
 cg.saveGState()
 cg.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.28))
 cg.setLineWidth(2.0)
@@ -116,7 +116,7 @@ let titleAttrs: [NSAttributedString.Key: Any] = [
     .paragraphStyle: titleStyle,
     .kern: -0.4,
 ]
-NSString(string: "NestClean").draw(in: NSRect(x: 0, y: 342, width: 660, height: 32), withAttributes: titleAttrs)
+NSString(string: "Nestra").draw(in: NSRect(x: 0, y: 342, width: 660, height: 32), withAttributes: titleAttrs)
 
 let subAttrs: [NSAttributedString.Key: Any] = [
     .font: NSFont.systemFont(ofSize: 12.5, weight: .regular),

@@ -1,6 +1,6 @@
 <div align="center">
 
-# NestClean
+# Nestra
 
 **100% Local-First Native macOS iPhone & Mac Space Manager**
 
@@ -8,21 +8,39 @@ Built with **SwiftUI + Liquid Glass**, **Pure Go (`CGO_ENABLED=0`)**, and **Appl
 
 English | [简体中文](README_ZH.md)
 
-[![CI](https://github.com/OWNER/NestClean/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/NestClean/actions/workflows/ci.yml)
+[![CI](https://github.com/OWNER/Nestra/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/Nestra/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform: macOS 14+](https://img.shields.io/badge/macOS-14.0%2B%20%7C%20Liquid%20Glass%2026%2B-black.svg)](#requirements)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138.svg)](Package.swift)
 [![Go 1.21+](https://img.shields.io/badge/Go-1.21%2B%20(CGO%3D0)-00ADD8.svg)](daemon/go.mod)
 
+<br />
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/space-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/space-light.png">
+  <img alt="Nestra Space Triage & Living iPhone Mirror" src="docs/assets/space-dark.png" width="100%">
+</picture>
+
 </div>
 
 ---
 
-## Why NestClean?
+## Screenshots
+
+| Dark Mode — Space & Living iPhone Mirror | Light Mode — Warm Alabaster Titanium |
+| :---: | :---: |
+| ![Space Dark](docs/assets/space-dark.png) | ![Space Light](docs/assets/space-light.png) |
+| **Apps & 128+ Built-in Local Cleanup Guides** | **Direct-Manipulation Home Screen Studio** |
+| ![Apps Inspector Dark](docs/assets/apps-dark.png) | ![Home Screen Studio Light](docs/assets/homescreen-light.png) |
+
+---
+
+## Why Nestra?
 
 Managing iPhone storage from macOS usually means choosing between barebones system dialogs or bloated, closed-source desktop suites with background daemons, paywalls, and cloud tracking.
 
-**NestClean** is an open-source, craft-first native macOS application designed to inspect, clean, archive, organize, and back up real USB/Wi-Fi-connected iPhones alongside local Mac cleanup — while keeping **100% of your personal data on your own machine**.
+**Nestra** is an open-source, craft-first native macOS application designed to inspect, clean, archive, organize, and back up real USB/Wi-Fi-connected iPhones alongside local Mac cleanup — while keeping **100% of your personal data on your own machine**.
 
 - **100% Local-First & Private**: No accounts, no telemetry, no custom remote servers. Optional App Store status lookup queries Apple's public `itunes.apple.com/lookup` endpoint directly using only public `bundle_id`s with a 24-hour local cache.
 - **Native Craft & Performance**: Built with SwiftUI, native macOS 26+ Liquid Glass (`.glassEffect` + `GlassEffectContainer`) with full accessibility fallbacks (`reduceTransparency` / `reduceMotion`), and an embedded pure-Go daemon that settles at **0.0% idle CPU**.
@@ -56,14 +74,14 @@ Managing iPhone storage from macOS usually means choosing between barebones syst
 
 ### 5. Native Power-User Extras
 - **Live Bilingual UI (`简体中文` / `English` / `System`)**: Instant 0ms reactive switching in Settings (`⌘,`) without restarting the app.
-- **0ms Command Palette (`⌘K`)**, native **Menu Bar Popover**, multi-device hot-switching, Wi-Fi Sync toggle, and a standalone **`nestclean` CLI** sharing the exact same Go daemon binary.
+- **0ms Command Palette (`⌘K`)**, native **Menu Bar Popover**, multi-device hot-switching, Wi-Fi Sync toggle, and a standalone **`nestra` CLI** sharing the exact same Go daemon binary.
 
 ---
 
 ## Architecture
 
 ```text
-NestClean.app (Swift 6 + SwiftUI + Liquid Glass + Apple Vision)
+Nestra.app (Swift 6 + SwiftUI + Liquid Glass + Apple Vision)
  ├── Sources/DesignTokens   — Adaptive tokens, Liquid Glass modifiers, live NestL10n i18n
  ├── Sources/DeviceModels   — Shared Codable models & 128+ LocalAppKnowledgeBase
  ├── Sources/IPCClient      — POSIX AF_UNIX client, typed RPCs, daemon lifecycle supervisor
@@ -73,7 +91,7 @@ NestClean.app (Swift 6 + SwiftUI + Liquid Glass + Apple Vision)
          │
          │  Unix Domain Socket (NDJSON JSON-RPC 2.0 · 47 requests, 4 streaming events)
          ▼
-Contents/Helpers/nestclean-daemon (Pure Go, CGO_ENABLED=0, also usable as `nestclean` CLI)
+Contents/Helpers/nestra-daemon (Pure Go, CGO_ENABLED=0, also usable as `nestra` CLI)
  ├── internal/ipc           — Socket server, event broadcaster, cancellable JobManager
  ├── internal/device        — USB/Wi-Fi device manager & hot-plug monitor
  ├── internal/services      — diagnostics, apps, springboard, afc, cleaner, profiles, crash/syslog
@@ -99,24 +117,24 @@ See [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), and [docs/SAFETY
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/OWNER/NestClean.git
-cd NestClean
+git clone https://github.com/OWNER/Nestra.git
+cd Nestra
 
 # 2. Run the full verification suite (IPC contract + Go daemon tests + Swift tests)
 make test
 
-# 3. Build and assemble NestClean.app
+# 3. Build and assemble Nestra.app
 make app
-open build/NestClean.app
+open build/Nestra.app
 ```
 
-### Install the `nestclean` CLI
+### Install the `nestra` CLI
 
 ```bash
 make install-cli
-nestclean devices
-nestclean inspect
-nestclean apps
+nestra devices
+nestra inspect
+nestra apps
 ```
 
 ### Build a Distributable DMG
@@ -125,7 +143,7 @@ nestclean apps
 ./scripts/release.sh
 # Optional: Developer ID signing & Apple notarization
 SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
-NOTARY_PROFILE="nestclean-notary" \
+NOTARY_PROFILE="nestra-notary" \
 ./scripts/release.sh
 ```
 
@@ -154,4 +172,4 @@ Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a Pull Request.
 
 ## License
 
-NestClean is open-source software licensed under the [MIT License](LICENSE).
+Nestra is open-source software licensed under the [MIT License](LICENSE).

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nestclean/daemon/internal/protocol/plist"
-	"github.com/nestclean/daemon/internal/store"
+	"github.com/nestra/daemon/internal/protocol/plist"
+	"github.com/nestra/daemon/internal/store"
 )
 
 type DeviceFileEntry struct {
@@ -57,7 +57,7 @@ func (bm *BackupManager) GetConfig() BackupConfig {
 	}
 	home, _ := os.UserHomeDir()
 	return BackupConfig{
-		DestinationPath: filepath.Join(home, "Library", "Application Support", "com.nestclean.app", "Backups"),
+		DestinationPath: filepath.Join(home, "Library", "Application Support", "com.nestra.app", "Backups"),
 		Encrypted:       true,
 		AutoOnPlugIn:    false,
 	}
@@ -70,7 +70,7 @@ func (bm *BackupManager) SaveConfig(cfg BackupConfig) error {
 	return bm.store.SaveJSON("backup-config.json", cfg)
 }
 
-// ListBackups combines NestClean backup manifests with real discovered iOS backups
+// ListBackups combines Nestra backup manifests with real discovered iOS backups
 // in ~/Library/Application Support/MobileSync/Backup and the user's configured destination.
 func (bm *BackupManager) ListBackups() []BackupRecord {
 	var list []BackupRecord
@@ -240,7 +240,7 @@ func (bm *BackupManager) DeleteBackup(ctx context.Context, backupID string) erro
 	return bm.store.SaveJSON("backups-index.json", filtered)
 }
 
-// DeviceArchivePayload holds real device artifacts captured during a NestClean Archive Snapshot.
+// DeviceArchivePayload holds real device artifacts captured during a Nestra Archive Snapshot.
 type DeviceArchivePayload struct {
 	Apps               []InstalledApp
 	HomeScreen         *HomeScreenLayout
@@ -318,7 +318,7 @@ func (bm *BackupManager) CreateDeviceArchiveSnapshot(udid, deviceName string, cf
 		}
 	}
 
-	manifestPath := filepath.Join(backupDir, "NestCleanBackup.json")
+	manifestPath := filepath.Join(backupDir, "NestraBackup.json")
 	recID := fmt.Sprintf("bak-%d", time.Now().UnixNano())
 	rawManifest := fmt.Sprintf(
 		"{\"id\":%q,\"udid\":%q,\"encrypted\":%v,\"artifacts\":%d,\"exported_files\":%d,\"created_at\":%q}\n",
@@ -345,10 +345,10 @@ func (bm *BackupManager) CreateDeviceArchiveSnapshot(udid, deviceName string, cf
 			{
 				Kind: "observation",
 				Summary: fmt.Sprintf(
-					"NestClean 资料快照已归档至 %s（含 %d 份结构化档案与 %d 个导出文件）",
+					"Nestra 资料快照已归档至 %s（含 %d 份结构化档案与 %d 个导出文件）",
 					backupDir, artifactCount, payload.ExportedFilesCount,
 				),
-				Source: "nestclean.archive",
+				Source: "nestra.archive",
 			},
 		},
 	}

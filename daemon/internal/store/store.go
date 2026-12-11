@@ -8,8 +8,8 @@ import (
 	"sync"
 )
 
-// LocalStore persists NestClean daemon metadata (layout snapshots, backup configs, companion pairings)
-// atomically under ~/Library/Application Support/com.nestclean.app/state/.
+// LocalStore persists Nestra daemon metadata (layout snapshots, backup configs, companion pairings)
+// atomically under ~/Library/Application Support/com.nestra.app/state/.
 type LocalStore struct {
 	rootDir string
 	mu      sync.Mutex
@@ -19,9 +19,9 @@ func NewLocalStore(rootDir string) *LocalStore {
 	if rootDir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			rootDir = "/tmp/nestclean-state"
+			rootDir = "/tmp/nestra-state"
 		} else {
-			rootDir = filepath.Join(home, "Library", "Application Support", "com.nestclean.app", "state")
+			rootDir = filepath.Join(home, "Library", "Application Support", "com.nestra.app", "state")
 		}
 	}
 	return &LocalStore{rootDir: rootDir}

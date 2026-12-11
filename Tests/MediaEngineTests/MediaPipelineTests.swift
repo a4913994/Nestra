@@ -178,7 +178,7 @@ final class MediaPipelineTests: XCTestCase {
     }
 
     func testVideoTranscoderRejectsMissingSourceAndComputesSavings() async {
-        let missing = URL(fileURLWithPath: "/tmp/nonexistent-nestclean-video-9999.mov")
+        let missing = URL(fileURLWithPath: "/tmp/nonexistent-nestra-video-9999.mov")
         do {
             _ = try await VideoTranscoder.transcodeToHEVC(
                 sourceURL: missing,

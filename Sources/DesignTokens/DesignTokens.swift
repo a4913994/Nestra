@@ -16,7 +16,7 @@ public enum SpaceBlockCategory: Sendable, Equatable {
     case available
 }
 
-/// Original "Warm Titanium & Signal Persimmon" (暖钛宣纸 × 阳极曜石 × 釉瓷朱砂) industrial palette for NestClean:
+/// Original "Warm Titanium & Signal Persimmon" (暖钛宣纸 × 阳极曜石 × 釉瓷朱砂) industrial palette for Nestra:
 /// Inspired by precision industrial instruments (Leica / Braun / Apple Hardware):
 /// - Warm Alabaster Titanium (#F6F5F1) in Light & Anodized Obsidian (#121316) in Dark
 /// - Single <2% Signal Persimmon (#E05A36 / #C94826) precision accent for active dot, focus ring & tray counter

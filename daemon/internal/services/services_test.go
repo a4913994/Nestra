@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nestclean/daemon/internal/store"
+	"github.com/nestra/daemon/internal/store"
 )
 
 func TestHomeScreenOrganizePreservesDockWidgetsAndRollbacks(t *testing.T) {
@@ -208,7 +208,7 @@ func TestExternalBackupConfigAndIncrementalRecord(t *testing.T) {
 	if r1.Incremental || !r1.Encrypted {
 		t.Fatalf("expected initial encrypted non-incremental backup, got %+v", r1)
 	}
-	if _, err := os.Stat(filepath.Join(extSSD, "UDID-A", "NestCleanBackup.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(extSSD, "UDID-A", "NestraBackup.json")); err != nil {
 		t.Fatalf("expected manifest on external backup dir: %v", err)
 	}
 
@@ -231,8 +231,8 @@ func TestExternalBackupConfigAndIncrementalRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateDeviceArchiveSnapshot: %v", err)
 	}
-	if richRec.TotalBytes == 0 || len(richRec.Evidence) == 0 || richRec.Evidence[0].Source != "nestclean.archive" {
-		t.Fatalf("expected non-zero archive bytes & nestclean.archive source, got %+v", richRec)
+	if richRec.TotalBytes == 0 || len(richRec.Evidence) == 0 || richRec.Evidence[0].Source != "nestra.archive" {
+		t.Fatalf("expected non-zero archive bytes & nestra.archive source, got %+v", richRec)
 	}
 }
 

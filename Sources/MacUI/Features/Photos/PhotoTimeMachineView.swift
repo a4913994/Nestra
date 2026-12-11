@@ -8,13 +8,13 @@ import SwiftUI
 /// - Monthly Photo & Space Activity Heatmap (Warm Titanium → Signal Persimmon intensity cells)
 public struct PhotoTimeMachineView: View {
     @Environment(\.colorScheme) private var scheme
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let items: [DeviceMediaItem]
     let onJumpToYearMonth: (String) -> Void
     let onOpenLightbox: (DeviceMediaItem) -> Void
 
     public init(
-        store: NestCleanAppStore,
+        store: NestraAppStore,
         items: [DeviceMediaItem],
         onJumpToYearMonth: @escaping (String) -> Void,
         onOpenLightbox: @escaping (DeviceMediaItem) -> Void

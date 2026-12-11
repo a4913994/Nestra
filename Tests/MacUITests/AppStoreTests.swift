@@ -14,8 +14,8 @@ final class AppStoreTests: XCTestCase {
     }
 
     func testLifecycleOnboardingStartsHonestlyWithoutFakeHardware() {
-        UserDefaults.standard.removeObject(forKey: "nestclean.hasCompletedOnboarding")
-        let store = NestCleanAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
+        UserDefaults.standard.removeObject(forKey: "nestra.hasCompletedOnboarding")
+        let store = NestraAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
         XCTAssertEqual(store.handshakePhase, .welcomePledge)
         XCTAssertFalse(store.isSandboxPreview)
 
@@ -25,7 +25,7 @@ final class AppStoreTests: XCTestCase {
     }
 
     func testMissionReclaimBytesReflectsUserSelection() {
-        let store = NestCleanAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
+        let store = NestraAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
         store.rebuildMissionPlan()
         let initialBytes = store.selectedMissionReclaimBytes
         XCTAssertGreaterThan(initialBytes, 0)
@@ -44,7 +44,7 @@ final class AppStoreTests: XCTestCase {
         let tabs = WorkspaceTab.allCases.map(\.title)
         XCTAssertEqual(tabs, ["空间", "照片", "应用", "备份"])
 
-        let store = NestCleanAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
+        let store = NestraAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
         store.rebuildMissionPlan()
         for item in store.missionItems {
             XCTAssertFalse(item.title.contains("SHA-256"))
@@ -116,7 +116,7 @@ final class AppStoreTests: XCTestCase {
     }
 
     func testStagingTrayTogglesAcrossAppsAndMedia() {
-        let store = NestCleanAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
+        let store = NestraAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
         XCTAssertEqual(store.totalStagedCount, 0)
 
         store.toggleStagedApp("com.tencent.xin")
@@ -156,8 +156,8 @@ final class AppStoreTests: XCTestCase {
     }
 
     func testDefaultAppearanceFollowsSystemPreference() {
-        UserDefaults.standard.removeObject(forKey: "nestclean.appearanceMode")
-        let store = NestCleanAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
+        UserDefaults.standard.removeObject(forKey: "nestra.appearanceMode")
+        let store = NestraAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
         XCTAssertEqual(store.appearanceMode, .system)
     }
 

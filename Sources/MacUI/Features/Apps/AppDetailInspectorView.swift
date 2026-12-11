@@ -14,7 +14,7 @@ public struct AppDetailInspectorView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let app: InstalledApp
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let onRequestUninstall: (InstalledApp) -> Void
     let onDismiss: (() -> Void)?
 
@@ -24,7 +24,7 @@ public struct AppDetailInspectorView: View {
 
     public init(
         app: InstalledApp,
-        store: NestCleanAppStore,
+        store: NestraAppStore,
         onRequestUninstall: @escaping (InstalledApp) -> Void,
         onDismiss: (() -> Void)? = nil
     ) {

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nestclean/daemon/internal/transport/usbmux"
+	"github.com/nestra/daemon/internal/transport/usbmux"
 )
 
 type CrashReportEntry struct {
@@ -183,7 +183,7 @@ func ExportCrashReport(ctx context.Context, mux *usbmux.Client, dev usbmux.Attac
 	}
 	if destDir == "" {
 		home, _ := os.UserHomeDir()
-		destDir = filepath.Join(home, "Downloads", "NestClean-Archive", "CrashReports")
+		destDir = filepath.Join(home, "Downloads", "Nestra-Archive", "CrashReports")
 	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return CrashExportResult{}, err

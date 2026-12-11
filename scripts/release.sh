@@ -4,14 +4,14 @@ set -euo pipefail
 # Release, Developer ID Signing, Apple Notarization & Commercial Dark-Aurora DMG Packaging Script
 # Usage:
 #   SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
-#   NOTARY_PROFILE="nestclean-notary" \
+#   NOTARY_PROFILE="nestra-notary" \
 #   ./scripts/release.sh
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build"
-APP_BUNDLE="$BUILD_DIR/NestClean.app"
-DMG_PATH="$BUILD_DIR/NestClean-0.2.0.dmg"
-RW_DMG="$BUILD_DIR/NestClean-rw.dmg"
+APP_BUNDLE="$BUILD_DIR/Nestra.app"
+DMG_PATH="$BUILD_DIR/Nestra-0.2.0.dmg"
+RW_DMG="$BUILD_DIR/Nestra-rw.dmg"
 STAGE_DIR="$BUILD_DIR/dmg-stage"
 BG_PNG="$BUILD_DIR/dmg-bg.png"
 
@@ -21,9 +21,9 @@ if [[ -n "${SIGN_IDENTITY:-}" ]]; then
   echo "==> Signing helper and app bundle with Hardened Runtime ($SIGN_IDENTITY)..."
   codesign --force --options runtime --timestamp \
     --sign "$SIGN_IDENTITY" \
-    "$APP_BUNDLE/Contents/Helpers/nestclean-daemon"
+    "$APP_BUNDLE/Contents/Helpers/nestra-daemon"
   codesign --force --options runtime --timestamp \
-    --entitlements "$ROOT_DIR/scripts/NestClean.entitlements" \
+    --entitlements "$ROOT_DIR/scripts/Nestra.entitlements" \
     --sign "$SIGN_IDENTITY" \
     "$APP_BUNDLE"
 fi
@@ -34,21 +34,21 @@ codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 echo "==> Generating 660x420 @2x Dark Aurora DMG background..."
 swift "$ROOT_DIR/scripts/generate_dmg_bg.swift" "$BG_PNG"
 
-echo "==> Staging commercial DMG layout (NestClean.app -> Applications)..."
+echo "==> Staging commercial DMG layout (Nestra.app -> Applications)..."
 rm -rf "$STAGE_DIR" "$RW_DMG" "$DMG_PATH"
 mkdir -p "$STAGE_DIR/.background"
-cp -R "$APP_BUNDLE" "$STAGE_DIR/NestClean.app"
+cp -R "$APP_BUNDLE" "$STAGE_DIR/Nestra.app"
 ln -s /Applications "$STAGE_DIR/Applications"
 cp "$BG_PNG" "$STAGE_DIR/.background/bg.png"
 
 # Build temporary read-write DMG, configure Finder window geometry (best-effort in GUI session), then compress!
-hdiutil create -volname "NestClean" -srcfolder "$STAGE_DIR" -ov -format UDRW "$RW_DMG" >/dev/null
-MOUNT_POINT=$(hdiutil attach -readwrite -noverify -noautoopen "$RW_DMG" | awk '/\/Volumes\/NestClean/{print $3; exit}')
+hdiutil create -volname "Nestra" -srcfolder "$STAGE_DIR" -ov -format UDRW "$RW_DMG" >/dev/null
+MOUNT_POINT=$(hdiutil attach -readwrite -noverify -noautoopen "$RW_DMG" | awk '/\/Volumes\/Nestra/{print $3; exit}')
 
 if [[ -n "${MOUNT_POINT:-}" && -d "$MOUNT_POINT" ]]; then
   osascript <<EOF >/dev/null 2>&1 || true
 tell application "Finder"
-  tell disk "NestClean"
+  tell disk "Nestra"
     open
     set current view of container window to icon view
     set toolbar visible of container window to false
@@ -58,7 +58,7 @@ tell application "Finder"
     set arrangement of viewOptions to not arranged
     set icon size of viewOptions to 116
     set background picture of viewOptions to file ".background:bg.png"
-    set position of item "NestClean.app" of container window to {176, 210}
+    set position of item "Nestra.app" of container window to {176, 210}
     set position of item "Applications" of container window to {484, 210}
     close
     open

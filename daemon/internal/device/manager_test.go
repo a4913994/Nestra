@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nestclean/daemon/internal/ipc"
-	"github.com/nestclean/daemon/internal/services"
-	"github.com/nestclean/daemon/internal/transport/usbmux"
+	"github.com/nestra/daemon/internal/ipc"
+	"github.com/nestra/daemon/internal/services"
+	"github.com/nestra/daemon/internal/transport/usbmux"
 )
 
 func TestDeviceListAndDemoOverviewRPC(t *testing.T) {

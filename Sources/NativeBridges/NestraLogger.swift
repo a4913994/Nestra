@@ -1,13 +1,13 @@
 import Foundation
 
-/// Structured JSONL logger shared with `nestclean-daemon` & `nestclean logs` CLI
-/// at `~/Library/Logs/NestClean/nestclean.jsonl`.
-public enum NestCleanLogger {
+/// Structured JSONL logger shared with `nestra-daemon` & `nestra logs` CLI
+/// at `~/Library/Logs/Nestra/nestra.jsonl`.
+public enum NestraLogger {
     private static let lock = NSLock()
 
     public static var logFileURL: URL {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        return home.appendingPathComponent("Library/Logs/NestClean/nestclean.jsonl")
+        return home.appendingPathComponent("Library/Logs/Nestra/nestra.jsonl")
     }
 
     public static func log(

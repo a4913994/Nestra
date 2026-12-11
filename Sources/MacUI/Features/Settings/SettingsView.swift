@@ -5,14 +5,14 @@ import NativeBridges
 import SwiftUI
 
 /// Native macOS Preferences window (100% Pure Local, Offline-First, Live Bilingual i18n Switching!).
-public struct NestCleanSettingsView: View {
-    let store: NestCleanAppStore
+public struct NestraSettingsView: View {
+    let store: NestraAppStore
 
-    @AppStorage("nestclean.autoArchiveOnPlugIn") private var autoArchiveOnPlugIn = false
-    @AppStorage("nestclean.verifySHA256BeforeDelete") private var verifySHA256BeforeDelete = true
-    @AppStorage("nestclean.visionMaxConcurrency") private var visionMaxConcurrency = 4
+    @AppStorage("nestra.autoArchiveOnPlugIn") private var autoArchiveOnPlugIn = false
+    @AppStorage("nestra.verifySHA256BeforeDelete") private var verifySHA256BeforeDelete = true
+    @AppStorage("nestra.visionMaxConcurrency") private var visionMaxConcurrency = 4
 
-    public init(store: NestCleanAppStore) {
+    public init(store: NestraAppStore) {
         self.store = store
     }
 
@@ -74,7 +74,7 @@ public struct NestCleanSettingsView: View {
             }
 
             Form {
-                Section(L("本地守护进程 (nestclean-daemon)", "Local Background Daemon")) {
+                Section(L("本地守护进程 (nestra-daemon)", "Local Background Daemon")) {
                     LabeledContent(L("运行状态", "Status"), value: store.isDaemonConnected ? L("已连接", "Connected") : L("未连接", "Disconnected"))
                     if let ping = store.daemonPing {
                         LabeledContent(L("版本", "Version"), value: "v\(ping.version) (RPC \(ping.protocolVersion))")
@@ -89,7 +89,7 @@ public struct NestCleanSettingsView: View {
                         }
                         Button(L("在访达中打开运行日志", "Reveal Log in Finder")) {
                             let logURL = FileManager.default.homeDirectoryForCurrentUser
-                                .appendingPathComponent("Library/Logs/NestClean/nestclean.jsonl")
+                                .appendingPathComponent("Library/Logs/Nestra/nestra.jsonl")
                             if FileManager.default.fileExists(atPath: logURL.path) {
                                 NSWorkspace.shared.activateFileViewerSelecting([logURL])
                             } else {
@@ -98,8 +98,8 @@ public struct NestCleanSettingsView: View {
                         }
                     }
                     Text(L(
-                        "隐私承诺：NestClean 100% 本地运行，无需注册账号，不部署私有服务端，绝不上传照片或设备隐私。",
-                        "Privacy Pledge: NestClean runs 100% locally with no account, no private server, and zero photo or device telemetry uploads."
+                        "隐私承诺：Nestra 100% 本地运行，无需注册账号，不部署私有服务端，绝不上传照片或设备隐私。",
+                        "Privacy Pledge: Nestra runs 100% locally with no account, no private server, and zero photo or device telemetry uploads."
                     ))
                     .font(.caption)
                     .foregroundStyle(.secondary)

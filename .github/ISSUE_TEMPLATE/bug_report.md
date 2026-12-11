@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a bug or unexpected behavior in NestClean
+about: Report a bug or unexpected behavior in Nestra
 title: '[Bug] '
 labels: bug
 assignees: ''
@@ -23,10 +23,10 @@ What you expected to happen.
 - **Mac chip**: (e.g., Apple M1 / M2 / M3 / M4)
 - **iPhone model & iOS version**: (e.g., iPhone 15 Plus, iOS 18.x)
 - **Connection type**: USB / Wi-Fi Sync
-- **NestClean version / commit**:
+- **Nestra version / commit**:
 
 ## Logs (Optional — please redact personal file names if any)
-Relevant lines from `~/Library/Logs/NestClean/nestclean.jsonl`:
+Relevant lines from `~/Library/Logs/Nestra/nestra.jsonl`:
 ```text
 
 ```

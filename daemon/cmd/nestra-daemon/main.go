@@ -14,11 +14,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nestclean/daemon/internal/device"
-	"github.com/nestclean/daemon/internal/ipc"
-	"github.com/nestclean/daemon/internal/logx"
-	"github.com/nestclean/daemon/internal/services"
-	"github.com/nestclean/daemon/internal/transport/usbmux"
+	"github.com/nestra/daemon/internal/device"
+	"github.com/nestra/daemon/internal/ipc"
+	"github.com/nestra/daemon/internal/logx"
+	"github.com/nestra/daemon/internal/services"
+	"github.com/nestra/daemon/internal/transport/usbmux"
 )
 
 const daemonVersion = "0.2.0"
@@ -26,9 +26,9 @@ const daemonVersion = "0.2.0"
 func defaultSocketPath() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "/tmp/nestclean-daemon.sock"
+		return "/tmp/nestra-daemon.sock"
 	}
-	return filepath.Join(home, "Library", "Application Support", "com.nestclean.app", "daemon.sock")
+	return filepath.Join(home, "Library", "Application Support", "com.nestra.app", "daemon.sock")
 }
 
 func main() {
@@ -74,7 +74,7 @@ func main() {
 	case "doctor":
 		runDoctor(args)
 	case "version", "--version", "-v":
-		fmt.Printf("nestclean %s (protocol %s)\n", daemonVersion, ipc.ProtocolVersion)
+		fmt.Printf("nestra %s (protocol %s)\n", daemonVersion, ipc.ProtocolVersion)
 	case "help", "--help", "-h":
 		printUsage()
 	default:
@@ -85,10 +85,10 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, `NestClean CLI — Local iPhone & Mac Space Manager (Human & AI-Agent Friendly)
+	fmt.Fprintln(os.Stderr, `Nestra CLI — Local iPhone & Mac Space Manager (Human & AI-Agent Friendly)
 
 Usage:
-  nestclean <command> [flags]
+  nestra <command> [flags]
 
 Commands:
   status      Show daemon health, connected iPhone storage & battery summary (--json)
@@ -104,9 +104,9 @@ Commands:
   upload      Upload a local Mac file to iPhone AFC /Downloads or App HouseArrest (--bundle-id, --dir)
   logs        Inspect unified App + Daemon JSONL execution logs (--tail N, --follow, --level, --json)
   doctor      Run full environment & USB connection self-check (--json)
-  rpc         Call any JSON-RPC method directly: nestclean rpc <method> ['<json-params>']
+  rpc         Call any JSON-RPC method directly: nestra rpc <method> ['<json-params>']
   ping        Ping running daemon over Unix domain socket
-  serve       Run embedded nestclean-daemon server (used by NestClean.app)
+  serve       Run embedded nestra-daemon server (used by Nestra.app)
   version     Print version & IPC protocol version`)
 }
 
@@ -148,19 +148,19 @@ func runServe(args []string) {
 	mgr.StartHotPlugMonitor(ctx, 0)
 
 	if !isIsolated {
-		logx.Append("daemon", "info", "daemon.start", "nestclean-daemon started", map[string]string{
+		logx.Append("daemon", "info", "daemon.start", "nestra-daemon started", map[string]string{
 			"socket":  *socketPath,
 			"version": daemonVersion,
 			"pid":     fmt.Sprintf("%d", os.Getpid()),
 		})
 	}
 
-	fmt.Fprintf(os.Stderr, "[nestclean-daemon] listening on %s (pid=%d, version=%s)\n", *socketPath, os.Getpid(), daemonVersion)
+	fmt.Fprintf(os.Stderr, "[nestra-daemon] listening on %s (pid=%d, version=%s)\n", *socketPath, os.Getpid(), daemonVersion)
 	if err := srv.Start(ctx); err != nil {
 		if !isIsolated {
 			logx.Append("daemon", "error", "daemon.exit", err.Error(), nil)
 		}
-		fmt.Fprintf(os.Stderr, "[nestclean-daemon] fatal: %v\n", err)
+		fmt.Fprintf(os.Stderr, "[nestra-daemon] fatal: %v\n", err)
 		os.Exit(1)
 	}
 }
@@ -172,7 +172,7 @@ func callDaemon(socketPath, method string, params any, timeout time.Duration) (j
 	defer cancel()
 	var raw json.RawMessage
 	if err := ipc.Call(ctx, socketPath, method, params, &raw); err != nil {
-		return nil, fmt.Errorf("daemon RPC %q failed (%v) — is NestClean running? (socket: %s)", method, err, socketPath)
+		return nil, fmt.Errorf("daemon RPC %q failed (%v) — is Nestra running? (socket: %s)", method, err, socketPath)
 	}
 	return raw, nil
 }
@@ -232,7 +232,7 @@ func runStatus(args []string) {
 			out, _ := json.MarshalIndent(map[string]any{"connected": false, "error": err.Error(), "socket": *socketPath}, "", "  ")
 			fmt.Println(string(out))
 		} else {
-			fmt.Fprintf(os.Stderr, "NestClean daemon is not running (%s)\n", *socketPath)
+			fmt.Fprintf(os.Stderr, "Nestra daemon is not running (%s)\n", *socketPath)
 		}
 		os.Exit(1)
 	}
@@ -401,7 +401,7 @@ func runPhotos(args []string) {
 
 func runCleanup(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: nestclean cleanup <scan|run> [--dry-run] [--json]")
+		fmt.Fprintln(os.Stderr, "Usage: nestra cleanup <scan|run> [--dry-run] [--json]")
 		os.Exit(1)
 	}
 	sub := args[0]
@@ -500,7 +500,7 @@ func runRawRPC(args []string) {
 	_ = fs.Parse(args)
 	rest := fs.Args()
 	if len(rest) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: nestclean rpc [--socket ...] <method> ['<json-params>']")
+		fmt.Fprintln(os.Stderr, "Usage: nestra rpc [--socket ...] <method> ['<json-params>']")
 		os.Exit(1)
 	}
 	method := rest[0]
@@ -754,7 +754,7 @@ func runUpload(args []string) {
 	remoteDir := fs.String("dir", "/Downloads", "Target AFC directory (when --bundle-id is omitted)")
 	_ = fs.Parse(args)
 	if fs.NArg() < 1 {
-		fmt.Fprintln(os.Stderr, "Usage: nestclean upload [--bundle-id <id> | --dir /Downloads] <local-file>")
+		fmt.Fprintln(os.Stderr, "Usage: nestra upload [--bundle-id <id> | --dir /Downloads] <local-file>")
 		os.Exit(2)
 	}
 	localPath := fs.Arg(0)

@@ -16,7 +16,7 @@ public struct PhotoLibraryView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var photoTabNS
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let initialFilter: PhotoRouteFilter
 
     private enum GallerySurfaceMode: String, CaseIterable, Identifiable {
@@ -81,7 +81,7 @@ public struct PhotoLibraryView: View {
     @State private var hoveredScrubberMonth: String?
     @State private var gallery = CachedGalleryModel()
 
-    public init(store: NestCleanAppStore, initialFilter: PhotoRouteFilter = .all) {
+    public init(store: NestraAppStore, initialFilter: PhotoRouteFilter = .all) {
         self.store = store
         self.initialFilter = initialFilter
         switch initialFilter {
@@ -1328,7 +1328,7 @@ private struct GalleryPhotoCellView: View {
     let udid: String?
     let photoKitLocalID: String?
     let knownDuration: Double?
-    let client: NestCleanClient
+    let client: NestraClient
     let height: CGFloat
     let isSelected: Bool
     let isFocused: Bool
@@ -1493,7 +1493,7 @@ private actor DeviceMediaThumbnailLoader {
         item: DeviceMediaItem,
         udid: String?,
         photoKitLocalID: String?,
-        client: NestCleanClient
+        client: NestraClient
     ) async -> MediaPreviewResult? {
         let key = MacPhotoLibraryBridge.localIdentifier(fromPath: item.path) != nil ? "pk::\(item.path)" : "\(udid ?? "demo")::\(item.path)"
         if let hit = SyncThumbnailMemoryStore.shared.get(key: key) {
@@ -1583,7 +1583,7 @@ public struct DeviceMediaThumbnailView: View {
     let item: DeviceMediaItem
     let udid: String?
     let photoKitLocalID: String?
-    let client: NestCleanClient
+    let client: NestraClient
     let height: CGFloat
     @State private var image: NSImage?
     @State private var durationSeconds: Double?
@@ -1593,7 +1593,7 @@ public struct DeviceMediaThumbnailView: View {
         udid: String?,
         photoKitLocalID: String? = nil,
         knownDuration: Double? = nil,
-        client: NestCleanClient,
+        client: NestraClient,
         height: CGFloat = 136
     ) {
         self.item = item

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nestclean/daemon/internal/store"
+	"github.com/nestra/daemon/internal/store"
 )
 
 type DeviceHealthSnapshot struct {

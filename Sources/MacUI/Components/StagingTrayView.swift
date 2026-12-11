@@ -6,12 +6,12 @@ import SwiftUI
 /// Completely invisible when empty (zero visual clutter); unifies Apps + Photos/Videos staged across all tabs.
 public struct StagingTrayView: View {
     @Environment(\.colorScheme) private var scheme
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     @State private var showSheet = false
     @State private var releaseMediaFromPhone = false
     @State private var showConfirmExecution = false
 
-    public init(store: NestCleanAppStore) {
+    public init(store: NestraAppStore) {
         self.store = store
     }
 

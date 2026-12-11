@@ -1,6 +1,6 @@
-# Contributing to NestClean
+# Contributing to Nestra
 
-Thank you for your interest in contributing to **NestClean**! Every bug report, localization polish, new app cleanup playbook, protocol improvement, and pull request helps make iPhone & Mac management safer and more transparent for everyone.
+Thank you for your interest in contributing to **Nestra**! Every bug report, localization polish, new app cleanup playbook, protocol improvement, and pull request helps make iPhone & Mac management safer and more transparent for everyone.
 
 ## Development Environment
 
@@ -12,20 +12,20 @@ Thank you for your interest in contributing to **NestClean**! Every bug report, 
 ## Getting Started
 
 ```bash
-git clone https://github.com/OWNER/NestClean.git
-cd NestClean
+git clone https://github.com/OWNER/Nestra.git
+cd Nestra
 
 # Build daemon, verify IPC contract, run Go & Swift test suites
 make test
 
-# Assemble and launch NestClean.app locally
+# Assemble and launch Nestra.app locally
 make app
-open build/NestClean.app
+open build/Nestra.app
 ```
 
 ## Non-Negotiable Engineering Guardrails
 
-Before submitting a PR, please ensure your changes preserve NestClean's core invariants:
+Before submitting a PR, please ensure your changes preserve Nestra's core invariants:
 
 1. **100% Local-First Privacy**: Never introduce telemetry, analytics, third-party servers, or transmission of personal identifiers (UDID, serial numbers, file names, photo metadata).
 2. **IPC Contract Parity**: Any new or modified JSON-RPC method or streaming event must update `schema/ipc-contract.json`, `daemon/internal/ipc/`, and `Sources/IPCClient/` together. `make check-ipc` must pass.

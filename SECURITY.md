@@ -2,11 +2,11 @@
 
 ## Local-First Privacy Guarantee
 
-NestClean is built around strict local-first privacy boundaries:
+Nestra is built around strict local-first privacy boundaries:
 
-- **Zero Telemetry & Zero Remote Servers**: NestClean has no backend server, no analytics SDK, and no account system.
+- **Zero Telemetry & Zero Remote Servers**: Nestra has no backend server, no analytics SDK, and no account system.
 - **Device Identifiers Stay Local**: iPhone UDIDs, serial numbers, installed app lists, photo libraries, crash reports, and backups never leave your Mac.
-- **Optional App Store Lookup**: When you manually click **Check Store / 核对商店**, NestClean queries Apple's public `https://itunes.apple.com/lookup` endpoint directly using only public `bundle_id`s and caches results locally for 24 hours.
+- **Optional App Store Lookup**: When you manually click **Check Store / 核对商店**, Nestra queries Apple's public `https://itunes.apple.com/lookup` endpoint directly using only public `bundle_id`s and caches results locally for 24 hours.
 - **Safe Local Cleanup & Device Mutations**:
   - Mac cleanup validates paths against a strict 6-layer safety filter (rejecting root, system directories, home root, symlink escapes, and path traversal) and uses `/usr/bin/trash`.
   - Home Screen layout write-back (`setIconState`) automatically creates a raw plist backup and a named layout snapshot before writing.

@@ -12,11 +12,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nestclean/daemon/internal/ipc"
-	"github.com/nestclean/daemon/internal/protocol/plist"
-	"github.com/nestclean/daemon/internal/services"
-	"github.com/nestclean/daemon/internal/store"
-	"github.com/nestclean/daemon/internal/transport/usbmux"
+	"github.com/nestra/daemon/internal/ipc"
+	"github.com/nestra/daemon/internal/protocol/plist"
+	"github.com/nestra/daemon/internal/services"
+	"github.com/nestra/daemon/internal/store"
+	"github.com/nestra/daemon/internal/transport/usbmux"
 )
 
 type DeviceListResult struct {
@@ -359,7 +359,7 @@ func (m *Manager) effectiveUDID(ctx context.Context, udid string) string {
 	if dev, ok := m.resolveActiveDevice(ctx, ""); ok {
 		return dev.UDID
 	}
-	return "DEMO-00008140-NESTCLEAN"
+	return "DEMO-00008140-NESTRA"
 }
 
 func (m *Manager) listCurrent(ctx context.Context) (DeviceListResult, error) {
@@ -423,7 +423,7 @@ func (m *Manager) handleOverview(ctx context.Context, params json.RawMessage) (a
 		return ov, nil
 	}
 
-	if demo || p.UDID == "DEMO-00008140-NESTCLEAN" {
+	if demo || p.UDID == "DEMO-00008140-NESTRA" {
 		return services.BuildDemoOverview(), nil
 	}
 
@@ -719,7 +719,7 @@ func (m *Manager) handleMediaThumbnail(ctx context.Context, params json.RawMessa
 		cacheRoot := m.cacheRoot
 		if cacheRoot == "" {
 			if home, err := os.UserHomeDir(); err == nil {
-				cacheRoot = filepath.Join(home, "Library", "Caches", "com.nestclean.app")
+				cacheRoot = filepath.Join(home, "Library", "Caches", "com.nestra.app")
 			} else {
 				cacheRoot = os.TempDir()
 			}

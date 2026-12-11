@@ -1,6 +1,6 @@
 <div align="center">
 
-# NestClean
+# Nestra
 
 **100% 纯本地原生 macOS iPhone 与 Mac 空间管理专家**
 
@@ -8,21 +8,39 @@
 
 [English](README.md) | 简体中文
 
-[![CI](https://github.com/OWNER/NestClean/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/NestClean/actions/workflows/ci.yml)
+[![CI](https://github.com/OWNER/Nestra/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/Nestra/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform: macOS 14+](https://img.shields.io/badge/macOS-14.0%2B%20%7C%20Liquid%20Glass%2026%2B-black.svg)](#环境要求)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138.svg)](Package.swift)
 [![Go 1.21+](https://img.shields.io/badge/Go-1.21%2B%20(CGO%3D0)-00ADD8.svg)](daemon/go.mod)
 
+<br />
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/space-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/space-light.png">
+  <img alt="Nestra 空间总览与实时 iPhone 镜像" src="docs/assets/space-dark.png" width="100%">
+</picture>
+
 </div>
 
 ---
 
-## 为什么做 NestClean？
+## 界面预览
+
+| 暗色模式 — 阳极曜石与实时 iPhone 镜像 | 亮色模式 — 暖钛宣纸液态玻璃 |
+| :---: | :---: |
+| ![Space Dark](docs/assets/space-dark.png) | ![Space Light](docs/assets/space-light.png) |
+| **应用空间拆解与 128+ 纯本地瘦身百科** | **直接操控主屏工作台与真机安全写回** |
+| ![Apps Inspector Dark](docs/assets/apps-dark.png) | ![Home Screen Studio Light](docs/assets/homescreen-light.png) |
+
+---
+
+## 为什么做 Nestra？
 
 在 Mac 上整理和清理 iPhone 空间时，用户往往只能在功能简陋的系统窗口与臃肿、闭源、带付费墙和云端追踪的商业工具之间妥协。
 
-**NestClean** 是一款开源、本地优先、追求原生工艺的 macOS 应用，用于直连管理真实 USB / Wi-Fi iPhone 并兼顾 Mac 本机深度清理——同时确保 **100% 的个人数据始终留在你的本地电脑上**：
+**Nestra** 是一款开源、本地优先、追求原生工艺的 macOS 应用，用于直连管理真实 USB / Wi-Fi iPhone 并兼顾 Mac 本机深度清理——同时确保 **100% 的个人数据始终留在你的本地电脑上**：
 
 - **100% 纯本地离线优先**：无需账号登录、零统计上报、零第三方服务端。可选的 App Store 状态核对仅直连苹果官方 `itunes.apple.com/lookup`（只传公开 `bundle_id`，带 24 小时本地缓存）。
 - **原生液态玻璃质感与极致功耗**：采用 SwiftUI 与 macOS 26+ 原生 Liquid Glass（`.glassEffect` + `GlassEffectContainer`），完整支持「减弱透明度 / 减弱动态效果」四态无障碍回退；内嵌纯 Go 守护进程稳态静置 **0.0% CPU**。
@@ -56,7 +74,7 @@
 
 ### 5. 原生效率体验
 - **实时中英双语切换（`简体中文` / `English` / `跟随系统`）**：在 `⌘,` 设置中切换后 0ms 全局生效，无需重启。
-- **0ms 全局命令面板（`⌘K`）**、原生菜单栏快捷控台、多设备无缝热切换、Wi-Fi 同步开关，以及共用同一纯 Go 二进制的 **`nestclean` CLI**。
+- **0ms 全局命令面板（`⌘K`）**、原生菜单栏快捷控台、多设备无缝热切换、Wi-Fi 同步开关，以及共用同一纯 Go 二进制的 **`nestra` CLI**。
 
 ---
 
@@ -74,24 +92,24 @@
 
 ```bash
 # 1. 克隆仓库
-git clone https://github.com/OWNER/NestClean.git
-cd NestClean
+git clone https://github.com/OWNER/Nestra.git
+cd Nestra
 
 # 2. 运行全量测试套件（IPC 契约校验 + Go 守护进程单测 + Swift 单测）
 make test
 
-# 3. 编译并打包 NestClean.app
+# 3. 编译并打包 Nestra.app
 make app
-open build/NestClean.app
+open build/Nestra.app
 ```
 
-### 安装 `nestclean` 命令行工具
+### 安装 `nestra` 命令行工具
 
 ```bash
 make install-cli
-nestclean devices
-nestclean inspect
-nestclean apps
+nestra devices
+nestra inspect
+nestra apps
 ```
 
 ### 打包商业级 DMG 安装包
@@ -100,7 +118,7 @@ nestclean apps
 ./scripts/release.sh
 # 可选：Developer ID 正式签名与 Apple 公证
 SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
-NOTARY_PROFILE="nestclean-notary" \
+NOTARY_PROFILE="nestra-notary" \
 ./scripts/release.sh
 ```
 
@@ -124,4 +142,4 @@ NOTARY_PROFILE="nestclean-notary" \
 
 ## 开源协议
 
-NestClean 基于 [MIT License](LICENSE) 开源。
+Nestra 基于 [MIT License](LICENSE) 开源。

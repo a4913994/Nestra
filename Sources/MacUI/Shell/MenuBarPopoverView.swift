@@ -13,10 +13,10 @@ import SwiftUI
 public struct MenuBarPopoverView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.openSettings) private var openSettings
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let onOpenMainWindow: () -> Void
 
-    public init(store: NestCleanAppStore, onOpenMainWindow: @escaping () -> Void) {
+    public init(store: NestraAppStore, onOpenMainWindow: @escaping () -> Void) {
         self.store = store
         self.onOpenMainWindow = onOpenMainWindow
     }
@@ -39,7 +39,7 @@ public struct MenuBarPopoverView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(store.overview?.device.name ?? "NestClean")
+                    Text(store.overview != nil ? store.displayDeviceName : "Nestra")
                         .font(NestFont.rowTitle)
                         .foregroundStyle(NestColors.textPrimary)
                         .lineLimit(1)
@@ -160,7 +160,7 @@ public struct MenuBarPopoverView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "macwindow").font(.system(size: 11))
-                    Text(L("打开 NestClean 主窗口", "Open NestClean"))
+                    Text(L("打开 Nestra 主窗口", "Open Nestra"))
                 }
                 .frame(maxWidth: .infinity)
             }

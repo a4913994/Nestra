@@ -18,15 +18,15 @@ public extension FocusedValues {
 /// - Original left-aligned top text tab strip (`概览 · 清理 · 照片 · 应用 · 备份`) with crisp 2pt Celadon underline
 /// - 100% full-width 1120pt canvas (no bulky sidebar stealing viewport space, no CleanMyMac overhang clone, no Yado centered pill clone)
 /// - Native ‹ / › (⌘[ / ⌘]) navigation history, Safari-style task progress Popover, and centered Hardware Diagnostics modal sheet
-public struct NestCleanRootView: View {
+public struct NestraRootView: View {
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var topTabNamespace
-    @State private var store: NestCleanAppStore
+    @State private var store: NestraAppStore
     @State private var hoveredTab: WorkspaceTab?
     @State private var showConfirmRestartDevice = false
 
-    public init(store: NestCleanAppStore) {
+    public init(store: NestraAppStore) {
         self._store = State(initialValue: store)
     }
 
@@ -196,7 +196,7 @@ public struct NestCleanRootView: View {
             let devName = store.overview?.device.name ?? "iPhone"
             Text(L(
                 "将通过 Apple 原生诊断协议安全重启「\(devName)」，重启期间 USB 连接会短暂断开约 30 秒。",
-                "NestClean will safely restart \"\(devName)\" via Apple Diagnostics Relay. USB connection will pause for ~30 seconds."
+                "Nestra will safely restart \"\(devName)\" via Apple Diagnostics Relay. USB connection will pause for ~30 seconds."
             ))
         }
         .focusedSceneValue(\.activeWorkspaceTab, tabBinding)
@@ -462,7 +462,7 @@ public struct NestCleanRootView: View {
                                 }
                             }
                         } label: {
-                            Text(store.overview?.device.name ?? L("未连接", "Not Connected"))
+                            Text(store.displayDeviceName)
                                 .font(NestFont.captionMedium)
                                 .foregroundStyle(NestColors.textSecondary)
                         }
@@ -512,12 +512,12 @@ public struct NestCleanRootView: View {
 
     private func applyLaunchOverridesIfPresent() async {
         let env = ProcessInfo.processInfo.environment
-        if let theme = env["NESTCLEAN_THEME"] {
+        if let theme = env["NESTRA_THEME"] {
             if theme == "light" { store.appearanceMode = .lightGlass }
             if theme == "dark" { store.appearanceMode = .darkGlass }
             if theme == "system" { store.appearanceMode = .system }
         }
-        if let stage = env["NESTCLEAN_STAGE"] {
+        if let stage = env["NESTRA_STAGE"] {
             if stage != "welcome" && stage != "handshake" {
                 for _ in 0..<40 where !store.isDaemonConnected {
                     try? await Task.sleep(for: .milliseconds(75))

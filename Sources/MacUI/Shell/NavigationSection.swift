@@ -1,7 +1,7 @@
 import DesignTokens
 import Foundation
 
-/// 4 crisp, symmetrical flagship workspaces for NestClean:
+/// 4 crisp, symmetrical flagship workspaces for Nestra:
 /// 空间 / Space (⌘1) · 照片 / Photos (⌘2) · 应用 / Apps (⌘3) · 备份 / Backup (⌘4)
 public enum WorkspaceTab: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
     case triage // 空间 / Space

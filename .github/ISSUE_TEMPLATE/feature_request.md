@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest an idea or improvement for NestClean
+about: Suggest an idea or improvement for Nestra
 title: '[Feature] '
 labels: enhancement
 assignees: ''

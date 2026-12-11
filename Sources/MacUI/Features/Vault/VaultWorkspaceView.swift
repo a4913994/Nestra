@@ -7,14 +7,14 @@ import UniformTypeIdentifiers
 /// Flagship Liquid-Glass-Design-Spec Backup, Archive & Device Files Studio (`备份` ⌘4):
 /// - Unified 40pt horizontal rhythm & spring-gliding top mode switcher (`备份与归档 | 设备文件`) matching Photos & Apps
 /// - Mode 1 (`备份与归档`): 100% full-width calm studio with 2 balanced `14pt` `NestInsetCard`s (Storage Guard + Action Deck),
-///   integrated Photo Archive Vault summary, and unified single-layer list of real Apple Full Backups + NestClean Archive Snapshots
+///   integrated Photo Archive Vault summary, and unified single-layer list of real Apple Full Backups + Nestra Archive Snapshots
 /// - Mode 2 (`设备文件`): 100% full-width functional AFC File Browser with clickable breadcrumbs, live search,
 ///   per-file Export to Mac & bottom `44pt` Liquid Glass Batch Export floating bar (`separatesTint`)
 public struct VaultWorkspaceView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var vaultModeNS
-    let store: NestCleanAppStore
+    let store: NestraAppStore
 
     private enum VaultSurfaceMode: String, CaseIterable, Identifiable {
         case backups = "备份与归档"
@@ -37,7 +37,7 @@ public struct VaultWorkspaceView: View {
     @State private var pendingDeleteBackup: BackupRecord?
     @State private var isRefreshing = false
 
-    public init(store: NestCleanAppStore) {
+    public init(store: NestraAppStore) {
         self.store = store
     }
 
@@ -263,7 +263,7 @@ public struct VaultWorkspaceView: View {
                             .font(NestFont.rowTitle)
                             .foregroundStyle(NestColors.textPrimary)
                         Spacer()
-                        Text("自动发现访达 MobileSync 整机备份与 NestClean 资料快照")
+                        Text("自动发现访达 MobileSync 整机备份与 Nestra 资料快照")
                             .font(NestFont.caption)
                             .foregroundStyle(NestColors.textTertiary)
                     }
@@ -442,7 +442,7 @@ public struct VaultWorkspaceView: View {
 
                 NestInsetHairline()
 
-                // Integrated Photo Archive Vault Summary (`~/Downloads/NestClean-Archive`)
+                // Integrated Photo Archive Vault Summary (`~/Downloads/Nestra-Archive`)
                 HStack(spacing: 10) {
                     Image(systemName: "photo.stack")
                         .font(.system(size: 13))

@@ -5,7 +5,7 @@ import MacUI
 import SwiftUI
 
 @MainActor
-final class NestCleanAppDelegate: NSObject, NSApplicationDelegate {
+final class NestraAppDelegate: NSObject, NSApplicationDelegate {
     var onWillTerminate: (@MainActor () -> Void)?
     var onOpenDroppedURLs: (@MainActor ([URL]) -> Void)?
 
@@ -37,8 +37,8 @@ final class NestCleanAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-struct NestCleanCommands: Commands {
-    let store: NestCleanAppStore
+struct NestraCommands: Commands {
+    let store: NestraAppStore
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -117,13 +117,13 @@ struct NestCleanCommands: Commands {
 }
 
 @main
-struct NestCleanApp: App {
-    @NSApplicationDelegateAdaptor(NestCleanAppDelegate.self) private var appDelegate
-    @State private var store = NestCleanAppStore()
+struct NestraApp: App {
+    @NSApplicationDelegateAdaptor(NestraAppDelegate.self) private var appDelegate
+    @State private var store = NestraAppStore()
 
     var body: some Scene {
-        WindowGroup("NestClean", id: "main") {
-            NestCleanRootView(store: store)
+        WindowGroup("Nestra", id: "main") {
+            NestraRootView(store: store)
                 .frame(minWidth: 1020, minHeight: 680)
                 .tint(NestColors.celadon)
                 .task {
@@ -151,10 +151,10 @@ struct NestCleanApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1120, height: 740)
         .commands {
-            NestCleanCommands(store: store)
+            NestraCommands(store: store)
         }
 
-        MenuBarExtra("NestClean", systemImage: "iphone.gen3") {
+        MenuBarExtra("Nestra", systemImage: "iphone.gen3") {
             MenuBarPopoverView(store: store) {
                 for win in NSApp.windows where win.canBecomeMain {
                     win.makeKeyAndOrderFront(nil)
@@ -165,7 +165,7 @@ struct NestCleanApp: App {
         .menuBarExtraStyle(.window)
 
         Settings {
-            NestCleanSettingsView(store: store)
+            NestraSettingsView(store: store)
         }
     }
 }

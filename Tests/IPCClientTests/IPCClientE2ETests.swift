@@ -11,9 +11,9 @@ final class IPCClientE2ETests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let daemonURL = repoRoot.appendingPathComponent("build/nestclean-daemon")
+        let daemonURL = repoRoot.appendingPathComponent("build/nestra-daemon")
         guard FileManager.default.isExecutableFile(atPath: daemonURL.path) else {
-            throw XCTSkip("nestclean-daemon not built at \(daemonURL.path); run make build-daemon first.")
+            throw XCTSkip("nestra-daemon not built at \(daemonURL.path); run make build-daemon first.")
         }
         return daemonURL
     }
@@ -35,7 +35,7 @@ final class IPCClientE2ETests: XCTestCase {
         XCTAssertEqual(readyPong.protocolVersion, "1.0.0")
         XCTAssertEqual(readyPong.socketPath, socketPath)
 
-        let client = NestCleanClient(socketPath: socketPath)
+        let client = NestraClient(socketPath: socketPath)
         try await client.connect()
 
         // 1. Verify ping over persistent connection.
@@ -116,7 +116,7 @@ final class IPCClientE2ETests: XCTestCase {
         XCTAssertEqual(savedCfg.destinationPath, extBackupDir.path)
         let backupRec = try await client.runBackup(udid: "E2E-UDID", deviceName: "E2E iPhone")
         XCTAssertTrue(backupRec.encrypted)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: extBackupDir.appendingPathComponent("E2E-UDID/NestCleanBackup.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extBackupDir.appendingPathComponent("E2E-UDID/NestraBackup.json").path))
 
         // 8. Verify zero-zombie shutdown: stop() closes stdin pipe & terminates daemon cleanly (#10).
         let daemonPID = readyPong.pid

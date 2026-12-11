@@ -152,7 +152,7 @@ public struct InteractiveSpaceMapView: View {
     @Environment(\.colorScheme) private var scheme
     let items: [SpaceTreemapItem]
     let udid: String?
-    let client: NestCleanClient
+    let client: NestraClient
     let stagedBundleIDs: Set<String>
     @Binding var highlightedBundleID: String?
     @Binding var hoveredItem: SpaceTreemapItem?
@@ -161,7 +161,7 @@ public struct InteractiveSpaceMapView: View {
     public init(
         items: [SpaceTreemapItem],
         udid: String?,
-        client: NestCleanClient,
+        client: NestraClient,
         stagedBundleIDs: Set<String>,
         highlightedBundleID: Binding<String?>,
         hoveredItem: Binding<SpaceTreemapItem?>,

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **NestClean** are documented in this file.
+All notable changes to **Nestra** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.0.0] - 2026-12-11
 
 ### Added
-- **Pure-Go Embedded Device Daemon & `nestclean` CLI** (`CGO_ENABLED=0`) communicating over Unix Domain Socket (`NDJSON JSON-RPC 2.0`, IPC contract `v1.0.0` with 47 requests and 4 streaming events), zero dependency on Apple's private `MobileDevice.framework`.
+- **Pure-Go Embedded Device Daemon & `nestra` CLI** (`CGO_ENABLED=0`) communicating over Unix Domain Socket (`NDJSON JSON-RPC 2.0`, IPC contract `v1.0.0` with 47 requests and 4 streaming events), zero dependency on Apple's private `MobileDevice.framework`.
 - **Space Triage & Living iPhone Mirror (`⌘1`)**:
   - Squarified storage treemap with real HD iOS App icons and adaptive 3-tier density.
   - 1:1 multi-page iPhone Home Screen mirror with real HD wallpaper, native 120Hz Trackpad horizontal paging, wallpaper parallax, scrubbable page dots, and bidirectional hover linking.

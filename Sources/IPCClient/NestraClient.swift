@@ -240,8 +240,8 @@ public struct ShutdownResult: Codable, Sendable, Equatable {
     }
 }
 
-/// High-level typed RPC client over Unix Domain Socket to `nestclean-daemon`.
-public actor NestCleanClient {
+/// High-level typed RPC client over Unix Domain Socket to `nestra-daemon`.
+public actor NestraClient {
     public let socketPath: String
     private let connection: UnixSocketConnection
 

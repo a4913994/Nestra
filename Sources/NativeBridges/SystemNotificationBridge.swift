@@ -26,7 +26,7 @@ public actor SystemNotificationBridge {
         content.sound = .default
 
         let req = UNNotificationRequest(
-            identifier: "nestclean-\(UUID().uuidString)",
+            identifier: "nestra-\(UUID().uuidString)",
             content: content,
             trigger: nil
         )

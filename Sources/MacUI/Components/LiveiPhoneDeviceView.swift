@@ -17,7 +17,7 @@ public struct LiveiPhoneDeviceView: View {
     let overview: DeviceOverview?
     let topApps: [InstalledApp]
     let homeScreenLayout: HomeScreenLayout?
-    let client: NestCleanClient?
+    let client: NestraClient?
     let isWaitingMode: Bool
     let highlightedBundleID: String?
     let stagedBundleIDs: Set<String>
@@ -37,7 +37,7 @@ public struct LiveiPhoneDeviceView: View {
         overview: DeviceOverview?,
         topApps: [InstalledApp] = [],
         homeScreenLayout: HomeScreenLayout? = nil,
-        client: NestCleanClient? = nil,
+        client: NestraClient? = nil,
         isWaitingMode: Bool = false,
         highlightedBundleID: String? = nil,
         stagedBundleIDs: Set<String> = [],
@@ -188,21 +188,45 @@ public struct LiveiPhoneDeviceView: View {
                             endPoint: .bottom
                         )
                     )
-            } else {
+            } else if isWaitingMode {
                 LinearGradient(
-                    colors: isWaitingMode
-                        ? [
-                            Color(red: 0.12, green: 0.14, blue: 0.17),
-                            Color(red: 0.07, green: 0.08, blue: 0.10)
-                        ]
-                        : [
-                            Color(red: 0.21, green: 0.29, blue: 0.36),
-                            Color(red: 0.13, green: 0.18, blue: 0.24),
-                            Color(red: 0.08, green: 0.10, blue: 0.14)
-                        ],
+                    colors: [
+                        Color(red: 0.12, green: 0.14, blue: 0.17),
+                        Color(red: 0.07, green: 0.08, blue: 0.10)
+                    ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
+            } else {
+                // Studio Desert Titanium / Midnight Aurora synthetic wallpaper for Experience Mode
+                ZStack {
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.13, green: 0.19, blue: 0.29),
+                            Color(red: 0.22, green: 0.24, blue: 0.34),
+                            Color(red: 0.12, green: 0.13, blue: 0.18)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    RadialGradient(
+                        colors: [Color(red: 0.88, green: 0.45, blue: 0.30).opacity(0.45), .clear],
+                        center: UnitPoint(x: 0.82, y: 0.24),
+                        startRadius: 10,
+                        endRadius: 185
+                    )
+                    RadialGradient(
+                        colors: [Color(red: 0.26, green: 0.62, blue: 0.66).opacity(0.42), .clear],
+                        center: UnitPoint(x: 0.18, y: 0.72),
+                        startRadius: 10,
+                        endRadius: 190
+                    )
+                }
+                .frame(width: screenWidth + 36, height: screenHeight)
+                .offset(x: parallaxOffset)
+                .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.90), value: safePageIndex)
+                .frame(width: screenWidth, height: screenHeight)
+                .clipped()
             }
 
             // Layer 2: Status Bar + Dynamic Island + Paged Home Screen + Floating Dock
@@ -448,7 +472,7 @@ public struct LiveiPhoneDeviceView: View {
         .help("双指左右滑动或拖动页码胶囊切屏")
     }
 
-    private func floatingRealDock(dock: [HomeScreenNode], udid: String?, client: NestCleanClient) -> some View {
+    private func floatingRealDock(dock: [HomeScreenNode], udid: String?, client: NestraClient) -> some View {
         HStack(spacing: 12) {
             ForEach(Array(dock.prefix(4).enumerated()), id: \.offset) { _, dockNode in
                 DockHoverIconView(
@@ -489,7 +513,7 @@ public struct LiveiPhoneDeviceView: View {
     private func realAppNodeIcon(
         node: HomeScreenNode,
         udid: String?,
-        client: NestCleanClient,
+        client: NestraClient,
         size: CGFloat,
         showLabel: Bool,
         isDockItem: Bool
@@ -557,7 +581,7 @@ public struct LiveiPhoneDeviceView: View {
         }
     }
 
-    private func realFolderIcon(node: HomeScreenNode, udid: String?, client: NestCleanClient) -> some View {
+    private func realFolderIcon(node: HomeScreenNode, udid: String?, client: NestraClient) -> some View {
         let children = Array((node.children ?? []).prefix(4))
         let containsHighlighted = highlightedBundleID != nil &&
             (node.children?.contains(where: { $0.bundleID == highlightedBundleID }) == true)
@@ -673,7 +697,7 @@ private struct DockHoverIconView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let node: HomeScreenNode
     let udid: String?
-    let client: NestCleanClient
+    let client: NestraClient
     let isHighlighted: Bool
     let onTap: () -> Void
 

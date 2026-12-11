@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nestclean/daemon/internal/protocol/plist"
-	"github.com/nestclean/daemon/internal/transport/lockdown"
-	"github.com/nestclean/daemon/internal/transport/usbmux"
+	"github.com/nestra/daemon/internal/protocol/plist"
+	"github.com/nestra/daemon/internal/transport/lockdown"
+	"github.com/nestra/daemon/internal/transport/usbmux"
 )
 
 type InstalledApp struct {
@@ -410,62 +410,191 @@ func SortAppsForCleanup(apps []InstalledApp) {
 }
 
 func BuildDemoApps() []InstalledApp {
+	d12 := 12
 	d32 := 32
 	d45 := 45
 	d120 := 120
 	const mb int64 = 1000 * 1000
 	apps := []InstalledApp{
 		{
-			BundleID:            "com.dji.go.v5",
-			Name:                "DJI Fly",
-			Version:             "1.13.4",
-			Category:            "摄影与录像",
-			StaticDiskBytes:     1400 * mb,
-			DynamicDiskBytes:    13000 * mb,
-			TotalDiskBytes:      14400 * mb,
-			DaysSinceLastOpened: &d32,
-			Evidence: []EvidenceItem{
-				{Kind: "inference", Summary: "Demo app inventory reflecting high dynamic data usage", Source: "nestclean.demo_provider"},
-			},
-		},
-		{
 			BundleID:            "com.tencent.xin",
-			Name:                "微信",
+			Name:                "WeChat",
 			Version:             "8.0.55",
-			Category:            "社交",
+			Category:            "社交与通讯",
 			StaticDiskBytes:     680 * mb,
 			DynamicDiskBytes:    18200 * mb,
 			TotalDiskBytes:      18880 * mb,
+			BuiltWithSDK:        "iOS 18.2",
 			Evidence: []EvidenceItem{
-				{Kind: "observation", Summary: "受 iOS 沙盒边界限制，第三方工具不可直接删除微信内部缓存，请在微信「设置 → 通用 → 存储空间」内清理或先加密备份", Source: "ios.sandbox_boundary"},
+				{Kind: "observation", Summary: "Local-only chat history boundary — clear cache inside WeChat Settings → General → Storage", Source: "ios.sandbox_boundary"},
+			},
+		},
+		{
+			BundleID:            "com.miHoYo.Yuanshen",
+			Name:                "Genshin Impact",
+			Version:             "5.4.0",
+			Category:            "游戏",
+			StaticDiskBytes:     3900 * mb,
+			DynamicDiskBytes:    14600 * mb,
+			TotalDiskBytes:      18500 * mb,
+			BuiltWithSDK:        "iOS 18.0",
+			Evidence: []EvidenceItem{
+				{Kind: "inference", Summary: "Large past quest resource packs", Source: "nestra.demo_provider"},
+			},
+		},
+		{
+			BundleID:            "com.zhiliaoapp.musically",
+			Name:                "TikTok",
+			Version:             "38.4.0",
+			Category:            "影音与直播",
+			StaticDiskBytes:     540 * mb,
+			DynamicDiskBytes:    7860 * mb,
+			TotalDiskBytes:      8400 * mb,
+			BuiltWithSDK:        "iOS 18.2",
+			Evidence: []EvidenceItem{
+				{Kind: "inference", Summary: "High short-video preload cache", Source: "nestra.demo_provider"},
+			},
+		},
+		{
+			BundleID:            "com.dji.go.v5",
+			Name:                "DJI Fly",
+			Version:             "1.15.4",
+			Category:            "实用工具",
+			StaticDiskBytes:     1280 * mb,
+			DynamicDiskBytes:    5120 * mb,
+			TotalDiskBytes:      6400 * mb,
+			FileSharingEnabled:  true,
+			DaysSinceLastOpened: &d32,
+			BuiltWithSDK:        "iOS 18.0",
+			Evidence: []EvidenceItem{
+				{Kind: "inference", Summary: "Cached aerial footage & flight logs", Source: "nestra.demo_provider"},
+			},
+		},
+		{
+			BundleID:            "com.spotify.client",
+			Name:                "Spotify",
+			Version:             "9.0.12",
+			Category:            "影音与直播",
+			StaticDiskBytes:     240 * mb,
+			DynamicDiskBytes:    4650 * mb,
+			TotalDiskBytes:      4890 * mb,
+			BuiltWithSDK:        "iOS 18.2",
+			Evidence: []EvidenceItem{
+				{Kind: "inference", Summary: "Offline playlists & lossless audio cache", Source: "nestra.demo_provider"},
+			},
+		},
+		{
+			BundleID:            "com.google.ios.youtube",
+			Name:                "YouTube",
+			Version:             "20.06.3",
+			Category:            "影音与直播",
+			StaticDiskBytes:     360 * mb,
+			DynamicDiskBytes:    3420 * mb,
+			TotalDiskBytes:      3780 * mb,
+			BuiltWithSDK:        "iOS 18.2",
+			Evidence: []EvidenceItem{
+				{Kind: "inference", Summary: "Offline Smart Downloads cache", Source: "nestra.demo_provider"},
+			},
+		},
+		{
+			BundleID:            "ph.telegra.Telegraph",
+			Name:                "Telegram",
+			Version:             "11.7",
+			Category:            "社交与通讯",
+			StaticDiskBytes:     195 * mb,
+			DynamicDiskBytes:    3180 * mb,
+			TotalDiskBytes:      3375 * mb,
+			BuiltWithSDK:        "iOS 18.2",
+			Evidence: []EvidenceItem{
+				{Kind: "inference", Summary: "Channel video & media cache", Source: "nestra.demo_provider"},
+			},
+		},
+		{
+			BundleID:            "com.burbn.instagram",
+			Name:                "Instagram",
+			Version:             "366.0",
+			Category:            "社交与通讯",
+			StaticDiskBytes:     310 * mb,
+			DynamicDiskBytes:    2450 * mb,
+			TotalDiskBytes:      2760 * mb,
+			BuiltWithSDK:        "iOS 18.2",
+			Evidence: []EvidenceItem{
+				{Kind: "inference", Summary: "Reels & Stories feed cache", Source: "nestra.demo_provider"},
+			},
+		},
+		{
+			BundleID:            "com.google.Maps",
+			Name:                "Google Maps",
+			Version:             "25.04",
+			Category:            "出行与生活",
+			StaticDiskBytes:     290 * mb,
+			DynamicDiskBytes:    1420 * mb,
+			TotalDiskBytes:      1710 * mb,
+			DaysSinceLastOpened: &d12,
+			BuiltWithSDK:        "iOS 18.1",
+			Evidence: []EvidenceItem{
+				{Kind: "inference", Summary: "Downloaded offline map regions", Source: "nestra.demo_provider"},
+			},
+		},
+		{
+			BundleID:            "md.obsidian",
+			Name:                "Obsidian",
+			Version:             "1.8.4",
+			Category:            "AI 与效率",
+			StaticDiskBytes:     88 * mb,
+			DynamicDiskBytes:    1120 * mb,
+			TotalDiskBytes:      1208 * mb,
+			FileSharingEnabled:  true,
+			HasICloudSync:       true,
+			BuiltWithSDK:        "iOS 18.2",
+			Evidence: []EvidenceItem{
+				{Kind: "observation", Summary: "Local Markdown vault with attachments", Source: "nestra.demo_provider"},
+			},
+		},
+		{
+			BundleID:            "com.google.chrome.ios",
+			Name:                "Chrome",
+			Version:             "133.0",
+			Category:            "AI 与效率",
+			StaticDiskBytes:     265 * mb,
+			DynamicDiskBytes:    780 * mb,
+			TotalDiskBytes:      1045 * mb,
+			FileSharingEnabled:  true,
+			BuiltWithSDK:        "iOS 18.2",
+			Evidence: []EvidenceItem{
+				{Kind: "inference", Summary: "Web cache & local downloads", Source: "nestra.demo_provider"},
 			},
 		},
 		{
 			BundleID:            "com.google.Drive",
-			Name:                "Google 云端硬盘",
+			Name:                "Google Drive",
 			Version:             "4.2024.10",
-			Category:            "效率",
+			Category:            "AI 与效率",
 			StaticDiskBytes:     424 * mb,
-			DynamicDiskBytes:    51 * mb,
-			TotalDiskBytes:      475 * mb,
+			DynamicDiskBytes:    251 * mb,
+			TotalDiskBytes:      675 * mb,
+			HasICloudSync:       true,
 			DaysSinceLastOpened: &d45,
 			StaleUpdateOverYear: true,
+			BuiltWithSDK:        "iOS 17.5",
 			Evidence: []EvidenceItem{
-				{Kind: "inference", Summary: "Demo stale app candidate", Source: "nestclean.demo_provider"},
+				{Kind: "inference", Summary: "Demo stale app candidate", Source: "nestra.demo_provider"},
 			},
 		},
 		{
 			BundleID:            "com.ideasoncanvas.mindnode",
 			Name:                "MindNode",
 			Version:             "2023.4",
-			Category:            "效率",
+			Category:            "AI 与效率",
 			StaticDiskBytes:     170 * mb,
-			DynamicDiskBytes:    4 * mb,
-			TotalDiskBytes:      174 * mb,
+			DynamicDiskBytes:    48 * mb,
+			TotalDiskBytes:      218 * mb,
+			FileSharingEnabled:  true,
 			DaysSinceLastOpened: &d120,
 			AppStoreDelisted:    true,
+			BuiltWithSDK:        "iOS 16.4",
 			Evidence: []EvidenceItem{
-				{Kind: "inference", Summary: "Demo delisted app candidate", Source: "nestclean.demo_provider"},
+				{Kind: "inference", Summary: "Demo delisted app candidate", Source: "nestra.demo_provider"},
 			},
 		},
 	}

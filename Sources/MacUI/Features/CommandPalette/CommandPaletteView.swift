@@ -47,7 +47,7 @@ public enum CommandPaletteSelection {
 /// Instant-open ⌘K Command Palette (0ms appear, full ↑/↓/⏎/ESC navigation, monochrome architectural glass).
 public struct CommandPaletteView: View {
     @Environment(\.colorScheme) private var scheme
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let onSelectTab: (WorkspaceTab) -> Void
     let onClose: () -> Void
 
@@ -56,7 +56,7 @@ public struct CommandPaletteView: View {
     @FocusState private var searchFocused: Bool
 
     public init(
-        store: NestCleanAppStore,
+        store: NestraAppStore,
         onSelectTab: @escaping (WorkspaceTab) -> Void,
         onClose: @escaping () -> Void
     ) {

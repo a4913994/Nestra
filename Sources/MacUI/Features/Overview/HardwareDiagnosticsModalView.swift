@@ -11,7 +11,7 @@ public struct HardwareDiagnosticsModalView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var modalTabNS
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let onClose: () -> Void
 
     private enum ModalTab: String, CaseIterable, Identifiable {
@@ -25,7 +25,7 @@ public struct HardwareDiagnosticsModalView: View {
     @State private var pendingRemoveProfile: ConfigurationProfile?
     @State private var syslogFilter = ""
 
-    public init(store: NestCleanAppStore, onClose: @escaping () -> Void) {
+    public init(store: NestraAppStore, onClose: @escaping () -> Void) {
         self.store = store
         self.onClose = onClose
     }

@@ -2,9 +2,9 @@ import CryptoKit
 import Foundation
 import Network
 
-/// Encrypted LAN Bonjour transfer protocol (`_nestclean._tcp`) paired once over USB.
+/// Encrypted LAN Bonjour transfer protocol (`_nestra._tcp`) paired once over USB.
 public actor LANTransferService {
-    public static let bonjourServiceType = "_nestclean._tcp"
+    public static let bonjourServiceType = "_nestra._tcp"
 
     public struct TransferEnvelope: Codable, Sendable {
         public let kind: String // "file" | "text" | "delete_batch"
@@ -25,7 +25,7 @@ public actor LANTransferService {
     private var listener: NWListener?
     private let pairingKey: SymmetricKey
 
-    public init(pairingSecret: Data = Data("nestclean-local-pairing-key".utf8)) {
+    public init(pairingSecret: Data = Data("nestra-local-pairing-key".utf8)) {
         self.pairingKey = SymmetricKey(data: SHA256.hash(data: pairingSecret))
     }
 

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nestclean/daemon/internal/protocol/plist"
-	"github.com/nestclean/daemon/internal/store"
-	"github.com/nestclean/daemon/internal/transport/usbmux"
+	"github.com/nestra/daemon/internal/protocol/plist"
+	"github.com/nestra/daemon/internal/store"
+	"github.com/nestra/daemon/internal/transport/usbmux"
 )
 
 // HomeScreenNode represents an item on an iPhone Home Screen page: app icon, folder, or immutable widget.
@@ -242,7 +242,7 @@ func FetchRealHomeScreenLayout(ctx context.Context, mux *usbmux.Client, dev usbm
 	return layout, nil
 }
 
-// BuildIconStatePlist converts a NestClean HomeScreenLayout back into an iOS formatVersion-2
+// BuildIconStatePlist converts a Nestra HomeScreenLayout back into an iOS formatVersion-2
 // springboardservices `iconState` array while preserving EVERY original raw widget dict and
 // raw app dict from `rawOriginal` verbatim (zero widget data loss!).
 func BuildIconStatePlist(layout HomeScreenLayout, rawOriginal []any) []any {
@@ -867,22 +867,54 @@ func BuildDemoHomeScreenLayout(udid string) HomeScreenLayout {
 	return HomeScreenLayout{
 		UDID: udid,
 		Dock: []HomeScreenNode{
-			{Type: "app", BundleID: "com.apple.mobilephone", DisplayName: "电话", Category: "系统"},
+			{Type: "app", BundleID: "com.apple.mobilephone", DisplayName: "Phone", Category: "系统"},
 			{Type: "app", BundleID: "com.apple.mobilesafari", DisplayName: "Safari", Category: "系统"},
-			{Type: "app", BundleID: "com.apple.MobileSMS", DisplayName: "信息", Category: "系统"},
-			{Type: "app", BundleID: "com.apple.camera", DisplayName: "相机", Category: "系统"},
+			{Type: "app", BundleID: "com.apple.MobileSMS", DisplayName: "Messages", Category: "系统"},
+			{Type: "app", BundleID: "com.apple.camera", DisplayName: "Camera", Category: "系统"},
 		},
 		Pages: [][]HomeScreenNode{
 			{
-				{Type: "widget", DisplayName: "天气小组件（2x2，整理时保持不动）"},
-				{Type: "app", BundleID: "com.tencent.xin", DisplayName: "微信", Category: "社交"},
-				{Type: "app", BundleID: "com.dji.go.v5", DisplayName: "DJI Fly", Category: "摄影与录像"},
-				{Type: "app", BundleID: "com.google.Drive", DisplayName: "Google 云端硬盘", Category: "效率"},
+				{Type: "widget", DisplayName: "Weather · 22° Clear"},
+				{Type: "app", BundleID: "com.apple.mobilecal", DisplayName: "Calendar", Category: "AI 与效率"},
+				{Type: "app", BundleID: "com.apple.mobileslideshow", DisplayName: "Photos", Category: "摄影与录像"},
+				{Type: "app", BundleID: "com.apple.mobilenotes", DisplayName: "Notes", Category: "AI 与效率"},
+				{Type: "app", BundleID: "com.apple.Preferences", DisplayName: "Settings", Category: "实用工具"},
+				{Type: "app", BundleID: "com.tencent.xin", DisplayName: "WeChat", Category: "社交与通讯"},
+				{Type: "app", BundleID: "com.zhiliaoapp.musically", DisplayName: "TikTok", Category: "影音与直播"},
+				{Type: "app", BundleID: "com.spotify.client", DisplayName: "Spotify", Category: "影音与直播"},
+				{Type: "app", BundleID: "com.google.ios.youtube", DisplayName: "YouTube", Category: "影音与直播"},
+				{Type: "app", BundleID: "ph.telegra.Telegraph", DisplayName: "Telegram", Category: "社交与通讯"},
+				{Type: "app", BundleID: "com.burbn.instagram", DisplayName: "Instagram", Category: "社交与通讯"},
+				{Type: "app", BundleID: "com.google.Maps", DisplayName: "Maps", Category: "出行与生活"},
+				{Type: "app", BundleID: "com.dji.go.v5", DisplayName: "DJI Fly", Category: "实用工具"},
 			},
 			{
-				{Type: "app", BundleID: "com.ideasoncanvas.mindnode", DisplayName: "MindNode", Category: "效率"},
-				{Type: "app", BundleID: "com.apple.mobileslideshow", DisplayName: "照片", Category: "摄影与录像"},
-				{Type: "app", BundleID: "com.atebits.Tweetie2", DisplayName: "X", Category: "社交"},
+				{Type: "app", BundleID: "com.miHoYo.Yuanshen", DisplayName: "Genshin", Category: "游戏"},
+				{Type: "app", BundleID: "md.obsidian", DisplayName: "Obsidian", Category: "AI 与效率"},
+				{Type: "app", BundleID: "com.google.chrome.ios", DisplayName: "Chrome", Category: "AI 与效率"},
+				{Type: "app", BundleID: "com.google.Drive", DisplayName: "Drive", Category: "AI 与效率"},
+				{Type: "app", BundleID: "com.ideasoncanvas.mindnode", DisplayName: "MindNode", Category: "AI 与效率"},
+				{Type: "app", BundleID: "com.atebits.Tweetie2", DisplayName: "X", Category: "社交与通讯"},
+				{
+					Type:        "folder",
+					DisplayName: "Work",
+					Category:    "AI 与效率",
+					Children: []HomeScreenNode{
+						{Type: "app", BundleID: "notion.id", DisplayName: "Notion", Category: "AI 与效率"},
+						{Type: "app", BundleID: "com.tinyspeck.chatlyio", DisplayName: "Slack", Category: "社交与通讯"},
+						{Type: "app", BundleID: "com.github.stormcolor", DisplayName: "GitHub", Category: "AI 与效率"},
+					},
+				},
+				{
+					Type:        "folder",
+					DisplayName: "Travel",
+					Category:    "出行与生活",
+					Children: []HomeScreenNode{
+						{Type: "app", BundleID: "com.airbnb.app", DisplayName: "Airbnb", Category: "出行与生活"},
+						{Type: "app", BundleID: "com.ubercab.UberClient", DisplayName: "Uber", Category: "出行与生活"},
+						{Type: "app", BundleID: "com.booking.BookingApp", DisplayName: "Booking", Category: "出行与生活"},
+					},
+				},
 			},
 		},
 		UpdatedAt: time.Now().UTC().Format(time.RFC3339),

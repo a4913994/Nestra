@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Strict 5-tier Chinese + Latin desktop typography scale for NestClean.
+/// Strict 5-tier Chinese + Latin desktop typography scale for Nestra.
 /// Never drops below 11.5pt so Chinese strokes stay crisp on macOS Retina & standard displays.
 public enum NestFont {
     /// Sculptural hero numeric display (e.g. "25.1 GB")

@@ -6,11 +6,11 @@ import SwiftUI
 /// Native macOS collapsible right Inspector pane (like Finder / Keynote / Xcode, toggled via ⌥⌘I).
 /// Sits side-by-side with the main workspace separated by a 0.5pt hairline — ZERO dark scrim overlays.
 public struct DeviceInspectorView: View {
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let onClose: () -> Void
     @State private var showTechnicalDiagnostics = false
 
-    public init(store: NestCleanAppStore, onClose: @escaping () -> Void) {
+    public init(store: NestraAppStore, onClose: @escaping () -> Void) {
         self.store = store
         self.onClose = onClose
     }

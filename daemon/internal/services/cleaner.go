@@ -18,8 +18,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nestclean/daemon/internal/protocol/plist"
-	"github.com/nestclean/daemon/internal/transport/usbmux"
+	"github.com/nestra/daemon/internal/protocol/plist"
+	"github.com/nestra/daemon/internal/transport/usbmux"
 )
 
 // CleanableItem represents a verified, safely cleanable item on either the connected iPhone or local Mac.
@@ -147,7 +147,7 @@ func ValidatePathForDeletion(rawPath string, allowedRoots []string) error {
 		return fmt.Errorf("symlink target denied: %w", err)
 	}
 
-	// Enforce explicit allowlist of approved NestClean Mac cleanable roots.
+	// Enforce explicit allowlist of approved Nestra Mac cleanable roots.
 	if len(allowedRoots) > 0 {
 		matched := false
 		for _, root := range allowedRoots {
@@ -225,7 +225,7 @@ func ApprovedMacCleanRoots() []string {
 		filepath.Join(home, "Library", "Developer", "Xcode", "watchOS DeviceSupport"),
 		filepath.Join(home, "Library", "Developer", "Xcode", "DerivedData"),
 		filepath.Join(home, "Library", "Developer", "CoreSimulator", "Caches"),
-		filepath.Join(home, "Library", "Caches", "com.nestclean.app"),
+		filepath.Join(home, "Library", "Caches", "com.nestra.app"),
 		filepath.Join(home, "Library", "Logs", "DiagnosticReports"),
 	}
 }
@@ -299,9 +299,9 @@ func ScanMacCleanables(ctx context.Context) []CleanableItem {
 		},
 		{
 			category:    "mac_caches",
-			title:       "NestClean 缩略图与图标缓存",
+			title:       "Nestra 缩略图与图标缓存",
 			detail:      "本应用缓存的临时图标与预览缩略图，可随时重新拉取",
-			dir:         filepath.Join(home, "Library", "Caches", "com.nestclean.app"),
+			dir:         filepath.Join(home, "Library", "Caches", "com.nestra.app"),
 			expandChild: false,
 			recommended: false,
 		},
@@ -733,7 +733,7 @@ func ExportHouseArrestFile(ctx context.Context, mux *usbmux.Client, dev usbmux.A
 	}
 	if destRoot == "" {
 		home, _ := os.UserHomeDir()
-		destRoot = filepath.Join(home, "Downloads", "NestClean-SharedDocs")
+		destRoot = filepath.Join(home, "Downloads", "Nestra-SharedDocs")
 	}
 	safeFolder := strings.Map(func(r rune) rune {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_' {

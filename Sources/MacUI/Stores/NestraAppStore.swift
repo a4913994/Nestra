@@ -8,7 +8,7 @@ import NativeBridges
 import Observation
 
 public extension Notification.Name {
-    static let nestCleanPrewarmedThumbnail = Notification.Name("com.nestclean.prewarmedThumbnail")
+    static let nestCleanPrewarmedThumbnail = Notification.Name("com.nestra.prewarmedThumbnail")
 }
 
 public enum PhotoSelectionHelper {
@@ -114,13 +114,13 @@ public final class StatusNoticeState {
 /// media organization, apps, backups, and long-term history.
 @MainActor
 @Observable
-public final class NestCleanAppStore {
+public final class NestraAppStore {
     // MARK: - Onboarding & Appearance
     public var hasCompletedOnboarding: Bool {
-        didSet { UserDefaults.standard.set(hasCompletedOnboarding, forKey: "nestclean.hasCompletedOnboarding") }
+        didSet { UserDefaults.standard.set(hasCompletedOnboarding, forKey: "nestra.hasCompletedOnboarding") }
     }
     public var appearanceMode: AppAppearanceMode {
-        didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "nestclean.appearanceMode") }
+        didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "nestra.appearanceMode") }
     }
     public var handshakePhase: DeviceHandshakePhase = .welcomePledge
 
@@ -270,7 +270,7 @@ public final class NestCleanAppStore {
     public private(set) var lastCompanionDeleteBatch: CompanionDeleteBatchExport?
     public var preferredDeleteChannel: PreferredPhotoDeleteChannel = .macPhotoKit {
         didSet {
-            UserDefaults.standard.set(preferredDeleteChannel.rawValue, forKey: "nestclean.preferredDeleteChannel")
+            UserDefaults.standard.set(preferredDeleteChannel.rawValue, forKey: "nestra.preferredDeleteChannel")
         }
     }
     /// Local 0-USB-cost PhotoKit metadata index enriching /DCIM with real capture dates, screenshots, and favorites.
@@ -285,7 +285,7 @@ public final class NestCleanAppStore {
 
     // MARK: - Dependencies
     private let daemonManager: DaemonProcessManager
-    public let client: NestCleanClient
+    public let client: NestraClient
     private let usbProbe: any USBCableProbing
     private let analyzer = VisionMediaAnalyzer()
     private let keychainStore = KeychainBackupStore()
@@ -303,25 +303,37 @@ public final class NestCleanAppStore {
         usbProbe: any USBCableProbing = IOKitUSBProbe()
     ) {
         self.daemonManager = DaemonProcessManager(socketPath: socketPath)
-        self.client = NestCleanClient(socketPath: socketPath)
+        self.client = NestraClient(socketPath: socketPath)
         self.usbProbe = usbProbe
 
         let defaults = UserDefaults.standard
-        let completed = defaults.bool(forKey: "nestclean.hasCompletedOnboarding")
+        let completed = defaults.bool(forKey: "nestra.hasCompletedOnboarding")
         self.hasCompletedOnboarding = completed
         self.handshakePhase = completed ? .waitingForCable : .welcomePledge
-        if let rawMode = defaults.string(forKey: "nestclean.appearanceMode"),
+        if let envAppearance = ProcessInfo.processInfo.environment["NESTRA_APPEARANCE"]?.lowercased() {
+            switch envAppearance {
+            case "light", "lightglass": self.appearanceMode = .lightGlass
+            case "dark", "darkglass": self.appearanceMode = .darkGlass
+            case "system": self.appearanceMode = .system
+            default: self.appearanceMode = AppAppearanceMode(rawValue: envAppearance) ?? .system
+            }
+        } else if let rawMode = defaults.string(forKey: "nestra.appearanceMode"),
            let parsed = AppAppearanceMode(rawValue: rawMode) {
             self.appearanceMode = parsed
         } else {
             self.appearanceMode = .system
         }
 
+        if ProcessInfo.processInfo.environment["NESTRA_DEMO"] == "1" {
+            self.isSandboxPreview = true
+            self.hasCompletedOnboarding = true
+        }
+
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        self.archiveDirectory = downloads.appendingPathComponent("NestClean-Archive", isDirectory: true)
+        self.archiveDirectory = downloads.appendingPathComponent("Nestra-Archive", isDirectory: true)
 
-        if let rawChan = defaults.string(forKey: "nestclean.preferredDeleteChannel"),
+        if let rawChan = defaults.string(forKey: "nestra.preferredDeleteChannel"),
            let parsedChan = PreferredPhotoDeleteChannel(rawValue: rawChan) {
             self.preferredDeleteChannel = parsedChan
         }
@@ -334,6 +346,14 @@ public final class NestCleanAppStore {
     }
 
     // MARK: - Computed Metrics
+
+    /// Privacy-safe displayed device name (supports `NESTRA_PRIVACY_MASK=1` for screenshots / streaming demos).
+    public var displayDeviceName: String {
+        if ProcessInfo.processInfo.environment["NESTRA_PRIVACY_MASK"] == "1" {
+            return ProcessInfo.processInfo.environment["NESTRA_DEMO_DEVICE_NAME"] ?? "Alex's iPhone"
+        }
+        return overview?.device.name ?? L("未连接", "Not Connected")
+    }
 
     public var selectedMissionReclaimBytes: Int64 {
         missionItems.filter(\.isSelected).reduce(0) { $0 + $1.reclaimableBytes }
@@ -632,7 +652,7 @@ public final class NestCleanAppStore {
     private func archivedLedgerURL(for udid: String) -> URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let stateDir = appSupport.appendingPathComponent("com.nestclean.app/state", isDirectory: true)
+        let stateDir = appSupport.appendingPathComponent("com.nestra.app/state", isDirectory: true)
         try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
         let safe = udid.replacingOccurrences(of: "/", with: "_")
         return stateDir.appendingPathComponent("archived-media-\(safe).json")
@@ -660,7 +680,7 @@ public final class NestCleanAppStore {
         let safeName = remotePath.trimmingCharacters(in: CharacterSet(charactersIn: "/")).replacingOccurrences(of: "/", with: "_")
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let url = caches.appendingPathComponent("com.nestclean.app/media-cache/\(udid)/\(safeName)")
+        let url = caches.appendingPathComponent("com.nestra.app/media-cache/\(udid)/\(safeName)")
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
@@ -728,7 +748,7 @@ public final class NestCleanAppStore {
         transaction.stage = .awaitingDeleteConfirm
         transaction.progress = 0.25
         transaction.statusLine = "正在分析 \(remotePaths.count) 项元数据并匹配本机照片库…"
-        NestCleanLogger.log(event: "media.delete.direct.begin", message: "Direct delete requested for \(remotePaths.count) items", meta: ["channel": preferredDeleteChannel.rawValue])
+        NestraLogger.log(event: "media.delete.direct.begin", message: "Direct delete requested for \(remotePaths.count) items", meta: ["channel": preferredDeleteChannel.rawValue])
 
         defer {
             if transaction.stage != .completed && transaction.stage != .failed {
@@ -850,7 +870,7 @@ public final class NestCleanAppStore {
         transaction.stage = .completed
         transaction.progress = 1.0
         transaction.statusLine = outcome.message
-        NestCleanLogger.log(
+        NestraLogger.log(
             level: toastLevel == .warning ? "warn" : "info",
             event: "media.delete.direct.end",
             message: outcome.message,
@@ -903,7 +923,7 @@ public final class NestCleanAppStore {
                         totalBytes += rec.byteSize
                     }
                 } catch {
-                    NestCleanLogger.log(level: "warn", event: "photokit.export.skip", message: error.localizedDescription, meta: ["id": id])
+                    NestraLogger.log(level: "warn", event: "photokit.export.skip", message: error.localizedDescription, meta: ["id": id])
                 }
                 transaction.progress = 0.15 + 0.65 * (Double(idx + 1) / Double(max(1, ids.count)))
             }
@@ -1225,7 +1245,7 @@ public final class NestCleanAppStore {
     private func trashedLedgerURL(for udid: String) -> URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let stateDir = appSupport.appendingPathComponent("com.nestclean.app/state", isDirectory: true)
+        let stateDir = appSupport.appendingPathComponent("com.nestra.app/state", isDirectory: true)
         try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
         let safe = udid.replacingOccurrences(of: "/", with: "_")
         return stateDir.appendingPathComponent("trashed-media-\(safe).json")
@@ -1413,7 +1433,7 @@ public final class NestCleanAppStore {
             var localToRemote = self.visionLocalToRemotePath
             self.deviceVisionProgress = (0, batch.count)
 
-            let pkCacheDir = FileManager.default.temporaryDirectory.appendingPathComponent("nestclean-vision-pk", isDirectory: true)
+            let pkCacheDir = FileManager.default.temporaryDirectory.appendingPathComponent("nestra-vision-pk", isDirectory: true)
             try? FileManager.default.createDirectory(at: pkCacheDir, withIntermediateDirectories: true)
 
             for (idx, item) in batch.enumerated() {
@@ -1752,6 +1772,20 @@ public final class NestCleanAppStore {
                 self.isDaemonConnected = true
                 self.daemonErrorMessage = nil
                 startObservingDaemonEvents()
+            }
+        }
+
+        let forceDemo = ProcessInfo.processInfo.environment["NESTRA_DEMO"] == "1"
+        if forceDemo {
+            _ = try? await client.setDemoMode(enabled: true)
+            self.isSandboxPreview = true
+            if let ov = try? await client.deviceOverview(udid: "DEMO-00008140-NESTRA") {
+                self.overview = ov
+                self.hasCompletedOnboarding = true
+                self.handshakePhase = .ready
+                await loadWorkspaceData(for: ov)
+                await seedSampleHistoryIfEmpty()
+                return
             }
         }
 
@@ -2258,7 +2292,7 @@ public final class NestCleanAppStore {
 
     public func exportAndVerify(assets: [MediaAsset]) async -> [ExportVerificationReceipt] {
         guard !assets.isEmpty else { return [] }
-        let indexURL = archiveDirectory.appendingPathComponent(".nestclean-archive-index.json")
+        let indexURL = archiveDirectory.appendingPathComponent(".nestra-archive-index.json")
         let pipeline = SafeExportPipeline(indexStore: ArchiveIndexStore(indexFileURL: indexURL))
         let udid = overview?.device.udid ?? "local-session"
         var receipts: [ExportVerificationReceipt] = []
@@ -2901,7 +2935,7 @@ public final class NestCleanAppStore {
         let dev = ov.device
         let bat = ov.battery
         let lines: [String] = [
-            "# NestClean 原装验机与硬件健康报告",
+            "# Nestra 原装验机与硬件健康报告",
             "",
             "- **生成时间**：\(ISO8601DateFormatter().string(from: Date()))",
             "- **设备名称**：\(dev.name)",
@@ -2994,7 +3028,7 @@ public final class NestCleanAppStore {
     }
 
     /// Exports original videos losslessly first, then compresses them with Apple Silicon hardware HEVC
-    /// into `~/Downloads/NestClean-Archive/SlimmedVideos/` (preserving creation date & metadata).
+    /// into `~/Downloads/Nestra-Archive/SlimmedVideos/` (preserving creation date & metadata).
     public func archiveAndSlimSelectedVideos(paths: [String]) async {
         guard !paths.isEmpty, !isTranscodingVideos else { return }
         isTranscodingVideos = true
@@ -3184,7 +3218,7 @@ public final class NestCleanAppStore {
     }
 
     public func handleIncomingURL(_ url: URL) {
-        guard url.scheme?.lowercased() == "nestclean" else { return }
+        guard url.scheme?.lowercased() == "nestra" else { return }
         switch (url.host ?? "").lowercased() {
         case "triage", "home", "overview": router.navigate(to: .overview)
         case "cleanup", "clean": router.navigate(to: .cleanup)

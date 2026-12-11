@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Supported interface languages for NestClean (live reactive switching with zero app restart!).
+/// Supported interface languages for Nestra (live reactive switching with zero app restart!).
 public enum AppLanguage: String, CaseIterable, Codable, Identifiable, Sendable {
     case system
     case zhHans = "zh-Hans"
@@ -29,12 +29,12 @@ public final class NestL10n {
 
     public var language: AppLanguage {
         didSet {
-            UserDefaults.standard.set(language.rawValue, forKey: "nestclean.language")
+            UserDefaults.standard.set(language.rawValue, forKey: "nestra.language")
         }
     }
 
     public init() {
-        if let envLang = ProcessInfo.processInfo.environment["NESTCLEAN_LANG"] {
+        if let envLang = ProcessInfo.processInfo.environment["NESTRA_LANG"] {
             if envLang.lowercased().hasPrefix("en") {
                 self.language = .en
                 return
@@ -43,7 +43,7 @@ public final class NestL10n {
                 return
             }
         }
-        if let saved = UserDefaults.standard.string(forKey: "nestclean.language"),
+        if let saved = UserDefaults.standard.string(forKey: "nestra.language"),
            let parsed = AppLanguage(rawValue: saved) {
             self.language = parsed
         } else {

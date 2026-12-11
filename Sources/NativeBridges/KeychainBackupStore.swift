@@ -3,7 +3,7 @@ import Security
 
 /// Stores iPhone encrypted backup passphrases securely in macOS Keychain (never plaintext on disk).
 public struct KeychainBackupStore: Sendable {
-    private let service = "com.nestclean.backup.passphrase"
+    private let service = "com.nestra.backup.passphrase"
 
     public init() {}
 

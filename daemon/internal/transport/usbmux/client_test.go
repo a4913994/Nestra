@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nestclean/daemon/internal/protocol/plist"
+	"github.com/nestra/daemon/internal/protocol/plist"
 )
 
 func TestListDevicesMockUsbmuxd(t *testing.T) {

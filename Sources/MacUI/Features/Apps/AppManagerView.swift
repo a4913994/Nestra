@@ -34,7 +34,7 @@ public struct AppManagerView: View {
     @Namespace private var appFilterNS
     @Namespace private var appSurfaceNS
     @FocusState private var isSearchFocused: Bool
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let initialFilter: AppRouteFilter
     let initialSurfaceMode: AppSurfaceMode
 
@@ -84,7 +84,7 @@ public struct AppManagerView: View {
     @State private var isUninstalling = false
 
     public init(
-        store: NestCleanAppStore,
+        store: NestraAppStore,
         initialFilter: AppRouteFilter = .all,
         initialSurfaceMode: AppSurfaceMode = .list
     ) {
@@ -907,7 +907,7 @@ private struct AppListRowView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let app: InstalledApp
     let udid: String?
-    let client: NestCleanClient
+    let client: NestraClient
     let isChecked: Bool
     let isInspected: Bool
     let hasAnyStaged: Bool

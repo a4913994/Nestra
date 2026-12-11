@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nestclean/daemon/internal/protocol/plist"
-	"github.com/nestclean/daemon/internal/transport/lockdown"
-	"github.com/nestclean/daemon/internal/transport/usbmux"
+	"github.com/nestra/daemon/internal/protocol/plist"
+	"github.com/nestra/daemon/internal/transport/lockdown"
+	"github.com/nestra/daemon/internal/transport/usbmux"
 )
 
 type EvidenceItem struct {
@@ -534,7 +534,7 @@ func BuildDemoOverview() *DeviceOverview {
 	const gb int64 = 1000 * 1000 * 1000
 	return &DeviceOverview{
 		Device: DeviceSummary{
-			UDID:           "DEMO-00008140-NESTCLEAN",
+			UDID:           "DEMO-00008140-NESTRA",
 			Name:           "Demo iPhone 16 Pro",
 			ProductType:    "iPhone17,1",
 			ModelName:      "iPhone 16 Pro",
@@ -566,14 +566,14 @@ func BuildDemoOverview() *DeviceOverview {
 			LastBackupAt: time.Now().Add(-21 * time.Hour).UTC().Format(time.RFC3339),
 			Encrypted:    true,
 			TotalBytes:   132 * gb,
-			Destination:  "~/Library/Application Support/com.nestclean.app/Backups",
+			Destination:  "~/Library/Application Support/com.nestra.app/Backups",
 		},
 		AppCount: 42,
 		Evidence: []EvidenceItem{
 			{
 				Kind:    "inference",
 				Summary: "Demo mode active: showing synthetic device telemetry because no physical iPhone is selected",
-				Source:  "nestclean.demo_provider",
+				Source:  "nestra.demo_provider",
 			},
 		},
 		FetchedAt: time.Now().UTC().Format(time.RFC3339),

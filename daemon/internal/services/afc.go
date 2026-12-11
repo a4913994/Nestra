@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nestclean/daemon/internal/transport/usbmux"
+	"github.com/nestra/daemon/internal/transport/usbmux"
 )
 
 const (
@@ -403,7 +403,7 @@ func ExportAFCMediaFiles(ctx context.Context, mux *usbmux.Client, dev usbmux.Att
 	}
 	if destRoot == "" {
 		home, _ := os.UserHomeDir()
-		destRoot = filepath.Join(home, "Downloads", "NestClean-Archive")
+		destRoot = filepath.Join(home, "Downloads", "Nestra-Archive")
 	}
 	if err := os.MkdirAll(destRoot, 0o700); err != nil {
 		return MediaExportResult{}, err

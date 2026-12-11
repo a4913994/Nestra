@@ -8,7 +8,7 @@ public struct PhotoDuplicateReviewView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var dupCatNS
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let onOpenLightbox: (String) -> Void
 
     private enum ReviewCategory: String, CaseIterable, Identifiable {
@@ -19,7 +19,7 @@ public struct PhotoDuplicateReviewView: View {
 
     @State private var category: ReviewCategory = .similar
 
-    public init(store: NestCleanAppStore, onOpenLightbox: @escaping (String) -> Void) {
+    public init(store: NestraAppStore, onOpenLightbox: @escaping (String) -> Void) {
         self.store = store
         self.onOpenLightbox = onOpenLightbox
     }

@@ -32,7 +32,7 @@ public actor UnixSocketConnection {
     private var nextRequestID: UInt64 = 0
     private var pending: [String: CheckedContinuation<Data, Error>] = [:]
     private var subscribers: [UUID: AsyncStream<IPCNotification>.Continuation] = [:]
-    private let readQueue = DispatchQueue(label: "com.nestclean.ipc.read", qos: .userInitiated)
+    private let readQueue = DispatchQueue(label: "com.nestra.ipc.read", qos: .userInitiated)
     private var isReading = false
 
     public init(socketPath: String) {
@@ -164,7 +164,7 @@ public actor UnixSocketConnection {
         let elapsed = ContinuousClock.now - startedAt
         let ms = Double(elapsed.components.seconds) * 1000.0 + Double(elapsed.components.attoseconds) / 1e15
         if ms > 150 {
-            fputs(String(format: "[NestClean IPC] slow call id=%@ method=%@ duration=%.1fms\n", requestID, method, ms), stderr)
+            fputs(String(format: "[Nestra IPC] slow call id=%@ method=%@ duration=%.1fms\n", requestID, method, ms), stderr)
         }
         #else
         _ = startedAt

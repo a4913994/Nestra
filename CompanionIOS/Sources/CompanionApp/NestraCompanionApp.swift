@@ -2,7 +2,7 @@
 import SwiftUI
 
 @main
-struct NestCleanCompanionApp: App {
+struct NestraCompanionApp: App {
     var body: some Scene {
         WindowGroup {
             TabView {

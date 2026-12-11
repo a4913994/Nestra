@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nestclean/daemon/internal/protocol/plist"
-	"github.com/nestclean/daemon/internal/transport/usbmux"
+	"github.com/nestra/daemon/internal/protocol/plist"
+	"github.com/nestra/daemon/internal/transport/usbmux"
 )
 
 // ConfigurationProfile represents a real iOS configuration profile / MDM / certificate

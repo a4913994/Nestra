@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "NestClean",
+    name: "Nestra",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "NestClean", targets: ["NestCleanApp"]),
+        .executable(name: "Nestra", targets: ["NestraApp"]),
         .library(name: "DeviceModels", targets: ["DeviceModels"]),
         .library(name: "IPCClient", targets: ["IPCClient"]),
         .library(name: "MacUI", targets: ["MacUI"]),
@@ -48,14 +48,14 @@ let package = Package(
             path: "Sources/MacUI"
         ),
         .executableTarget(
-            name: "NestCleanApp",
+            name: "NestraApp",
             dependencies: [
                 "MacUI",
                 "DesignTokens",
                 "IPCClient",
                 "DeviceModels",
             ],
-            path: "Sources/NestCleanApp"
+            path: "Sources/NestraApp"
         ),
         .testTarget(
             name: "IPCClientTests",

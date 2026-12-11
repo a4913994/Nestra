@@ -1,6 +1,6 @@
-# NestClean Design System — 「暖钛宣纸 × 阳极曜石 × 釉瓷朱砂」
+# Nestra Design System — 「暖钛宣纸 × 阳极曜石 × 釉瓷朱砂」
 
-NestClean defines a next-generation, unmistakably original macOS iPhone management identity built around **direct spatial manipulation** rather than static Bento tables or borrowed window silhouettes.
+Nestra defines a next-generation, unmistakably original macOS iPhone management identity built around **direct spatial manipulation** rather than static Bento tables or borrowed window silhouettes.
 
 ## 1. Precision Industrial Palette (`Sources/DesignTokens/DesignTokens.swift`)
 

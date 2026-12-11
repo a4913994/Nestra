@@ -30,7 +30,7 @@ public struct CompanionDeleteBatchExport: Sendable, Equatable {
 }
 
 /// Scheme 2 Engine: Zero-install iOS Shortcuts handoff (Universal Clipboard + AirDrop .txt) AND
-/// signed SHA-256 JSON batch handoff for NestClean CompanionIOS (`PhotoDeletionCoordinator`).
+/// signed SHA-256 JSON batch handoff for Nestra CompanionIOS (`PhotoDeletionCoordinator`).
 public enum CompanionDeleteHandoff {
     public static func exportDeleteBatch(
         specs: [VerifiedPhotoMatchSpec],
@@ -44,7 +44,7 @@ public enum CompanionDeleteHandoff {
 
         let filenames = specs.map(\.filename)
         let textContent = filenames.joined(separator: "\n") + "\n"
-        let textURL = archiveDirectory.appendingPathComponent("NestClean-待删除清单-\(stamp).txt")
+        let textURL = archiveDirectory.appendingPathComponent("Nestra-待删除清单-\(stamp).txt")
         try textContent.write(to: textURL, atomically: true, encoding: .utf8)
 
         let items = specs.map {
@@ -58,7 +58,7 @@ public enum CompanionDeleteHandoff {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let jsonData = try encoder.encode(items)
-        let jsonURL = archiveDirectory.appendingPathComponent("nestclean-delete-batch-\(stamp).json")
+        let jsonURL = archiveDirectory.appendingPathComponent("nestra-delete-batch-\(stamp).json")
         try jsonData.write(to: jsonURL, options: .atomic)
 
         return CompanionDeleteBatchExport(

@@ -17,7 +17,7 @@ import SwiftUI
 public struct HomeScreenWorkspaceView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let onInspectInList: ((String) -> Void)?
 
     @State private var isRefreshing = false
@@ -58,7 +58,7 @@ public struct HomeScreenWorkspaceView: View {
         OrganizeAction(id: "flatten", title: "平铺展开文件夹", icon: "square.grid.3x3"),
     ]
 
-    public init(store: NestCleanAppStore, onInspectInList: ((String) -> Void)? = nil) {
+    public init(store: NestraAppStore, onInspectInList: ((String) -> Void)? = nil) {
         self.store = store
         self.onInspectInList = onInspectInList
     }
@@ -582,10 +582,13 @@ public struct HomeScreenWorkspaceView: View {
     }
 
     private var isWallpaperRendered: Bool {
-        store.showHomeScreenWallpaper && store.homeScreenWallpaperImage != nil
+        (store.showHomeScreenWallpaper && store.homeScreenWallpaperImage != nil) || store.isSandboxPreview
     }
 
     private var iconLabelColorOnCard: Color {
+        if store.isSandboxPreview && store.homeScreenWallpaperImage == nil {
+            return Color.white.opacity(0.95)
+        }
         if isWallpaperRendered {
             return store.wallpaperIsLight ? Color(white: 0.12) : Color.white.opacity(0.95)
         }
@@ -666,11 +669,11 @@ public struct HomeScreenWorkspaceView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text("第 \(pageIndex + 1) 页")
+                Text(L("第 \(pageIndex + 1) 页", "Page \(pageIndex + 1)"))
                     .font(NestFont.captionMedium)
                     .foregroundStyle(isDropTarget ? NestColors.persimmon : NestColors.textPrimary)
                 Spacer()
-                Text(isDropTarget ? "松手移至本页" : "\(nodes.count) 项")
+                Text(isDropTarget ? L("松手移至本页", "Drop here") : L("\(nodes.count) 项", "\(nodes.count) items"))
                     .font(.system(size: 10.5, weight: isDropTarget ? .semibold : .regular))
                     .monospacedDigit()
                     .foregroundStyle(isDropTarget ? NestColors.persimmon : NestColors.textTertiary)
@@ -702,6 +705,45 @@ public struct HomeScreenWorkspaceView: View {
                             )
                         )
                         .shadow(color: .black.opacity(scheme == .dark ? 0.30 : 0.08), radius: 10, y: 4)
+                } else if store.isSandboxPreview {
+                    // Studio Desert Titanium / Midnight Aurora wallpaper for Experience Mode
+                    pageContent
+                        .padding(14)
+                        .background {
+                            ZStack {
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.13, green: 0.19, blue: 0.29),
+                                        Color(red: 0.22, green: 0.24, blue: 0.34),
+                                        Color(red: 0.12, green: 0.13, blue: 0.18)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                                RadialGradient(
+                                    colors: [Color(red: 0.88, green: 0.45, blue: 0.30).opacity(0.45), .clear],
+                                    center: UnitPoint(x: 0.84, y: 0.22),
+                                    startRadius: 10,
+                                    endRadius: 210
+                                )
+                                RadialGradient(
+                                    colors: [Color(red: 0.26, green: 0.62, blue: 0.66).opacity(0.42), .clear],
+                                    center: UnitPoint(x: 0.18, y: 0.78),
+                                    startRadius: 10,
+                                    endRadius: 210
+                                )
+                            }
+                        }
+                        .clipShape(cardShape)
+                        .overlay(
+                            cardShape.strokeBorder(
+                                isDropTarget
+                                    ? NestColors.persimmon.opacity(0.85)
+                                    : NestColors.hairline(for: scheme),
+                                lineWidth: isDropTarget ? 1.8 : 0.75
+                            )
+                        )
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.30 : 0.10), radius: 10, y: 4)
                 } else {
                     NestInsetCard(
                         padding: 14,
@@ -731,7 +773,7 @@ public struct HomeScreenWorkspaceView: View {
     /// Trailing dashed `+ 新建一页` card: click to append a blank page OR drag an app icon straight onto it!
     private func addNewPageDropCard(currentLayout: HomeScreenLayout) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("新建页面")
+            Text(L("新建页面", "New Page"))
                 .font(NestFont.captionMedium)
                 .foregroundStyle(dropTargetedNewPage ? NestColors.persimmon : NestColors.textTertiary)
                 .padding(.horizontal, 4)
@@ -744,7 +786,7 @@ public struct HomeScreenWorkspaceView: View {
                     Image(systemName: "plus.rectangle.on.rectangle")
                         .font(.system(size: 20, weight: .light))
                         .foregroundStyle(dropTargetedNewPage ? NestColors.persimmon : NestColors.textTertiary)
-                    Text(dropTargetedNewPage ? "松手创建新页" : "拖拽到此处\n或点击新建一页")
+                    Text(dropTargetedNewPage ? L("松手创建新页", "Drop to create") : L("拖拽到此处\n或点击新建一页", "Drag icon here\nor click to add"))
                         .font(.system(size: 11))
                         .multilineTextAlignment(.center)
                         .foregroundStyle(dropTargetedNewPage ? NestColors.persimmon : NestColors.textTertiary)
@@ -1483,8 +1525,8 @@ public struct HomeScreenWorkspaceView: View {
         let totalWidgets = layout.pages.flatMap { $0 }.filter { $0.type == "widget" }.count
         let totalApps = HomeScreenLayoutEditor.totalAppCount(in: layout) - layout.dock.count
         if isEditingOrPreviewing {
-            return "正在整理：\(layout.pages.count) 页 · \(totalApps) 个应用 · \(totalFolders) 个文件夹（直接拖动图标跨页或叠放建文件夹）"
+            return L("正在整理：\(layout.pages.count) 页 · \(totalApps) 个应用 · \(totalFolders) 个文件夹（直接拖动图标跨页或叠放建文件夹）", "Editing: \(layout.pages.count) pages · \(totalApps) apps · \(totalFolders) folders (drag icons across pages or stack to create folders)")
         }
-        return "真机当前主屏：\(layout.pages.count) 页 · \(totalApps) 个应用 · \(totalFolders) 个文件夹 · \(totalWidgets) 个小组件 · 拖动图标即开始整理"
+        return L("真机当前主屏：\(layout.pages.count) 页 · \(totalApps) 个应用 · \(totalFolders) 个文件夹 · \(totalWidgets) 个小组件 · 拖动图标即开始整理", "Home Screen: \(layout.pages.count) pages · \(totalApps) apps · \(totalFolders) folders · \(totalWidgets) widgets · Drag any icon to organize")
     }
 }

@@ -13,7 +13,7 @@ import SwiftUI
 public struct SpaceTriageHomeView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let store: NestCleanAppStore
+    let store: NestraAppStore
     let onSwitchTab: (WorkspaceTab) -> Void
 
     @State private var highlightedBundleID: String?
@@ -21,7 +21,7 @@ public struct SpaceTriageHomeView: View {
     @State private var showSystemCachePopover = false
     @State private var showTrendPopover = false
 
-    public init(store: NestCleanAppStore, onSwitchTab: @escaping (WorkspaceTab) -> Void) {
+    public init(store: NestraAppStore, onSwitchTab: @escaping (WorkspaceTab) -> Void) {
         self.store = store
         self.onSwitchTab = onSwitchTab
     }
@@ -205,14 +205,14 @@ public struct SpaceTriageHomeView: View {
                 HStack(spacing: 18) {
                     if appsBytes > 0 {
                         Button { store.router.navigate(to: .apps(.all)) } label: {
-                            legendDot(NestColors.sand, "应用 \(ByteFormat.gbString(appsBytes))")
+                            legendDot(NestColors.sand, L("应用 \(ByteFormat.gbString(appsBytes))", "Apps \(ByteFormat.gbString(appsBytes))"))
                         }
                         .buttonStyle(.plain)
                     }
 
                     if photosBytes > 0 {
                         Button { store.router.navigate(to: .photos(.all)) } label: {
-                            legendDot(NestColors.cobalt, "照片与视频 \(ByteFormat.gbString(photosBytes))")
+                            legendDot(NestColors.cobalt, L("照片与视频 \(ByteFormat.gbString(photosBytes))", "Photos & Videos \(ByteFormat.gbString(photosBytes))"))
                         }
                         .buttonStyle(.plain)
                     }
@@ -221,7 +221,7 @@ public struct SpaceTriageHomeView: View {
                         showSystemCachePopover.toggle()
                     } label: {
                         HStack(spacing: 4) {
-                            legendDot(NestColors.systemSlate.opacity(0.85), "系统与缓存 \(ByteFormat.gbString(systemOtherBytes))")
+                            legendDot(NestColors.systemSlate.opacity(0.85), L("系统与缓存 \(ByteFormat.gbString(systemOtherBytes))", "System & Cache \(ByteFormat.gbString(systemOtherBytes))"))
                             Image(systemName: "questionmark.circle")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(NestColors.textTertiary)
@@ -232,7 +232,7 @@ public struct SpaceTriageHomeView: View {
                         systemCacheInfoPopover(ov: ov, systemOtherBytes: systemOtherBytes)
                     }
 
-                    legendDot(NestColors.celadon, "可用 \(ByteFormat.gbString(ov.storage.availableBytes))")
+                    legendDot(NestColors.celadon, L("可用 \(ByteFormat.gbString(ov.storage.availableBytes))", "Available \(ByteFormat.gbString(ov.storage.availableBytes))"))
                     Spacer()
                 }
             }
@@ -377,7 +377,7 @@ public struct SpaceTriageHomeView: View {
 
                 HStack {
                     if app.totalDiskBytes > 0 {
-                        Text("本体 \(ByteFormat.gbString(app.staticDiskBytes)) · 文稿 \(ByteFormat.gbString(app.dynamicDiskBytes))")
+                        Text(L("本体 \(ByteFormat.gbString(app.staticDiskBytes)) · 文稿 \(ByteFormat.gbString(app.dynamicDiskBytes))", "App \(ByteFormat.gbString(app.staticDiskBytes)) · Data \(ByteFormat.gbString(app.dynamicDiskBytes))"))
                             .font(NestFont.caption)
                             .monospacedDigit()
                             .foregroundStyle(NestColors.textTertiary)
@@ -434,18 +434,18 @@ public struct SpaceTriageHomeView: View {
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
                 HStack(spacing: 8) {
-                    Text("相机胶卷")
+                    Text(L("相机胶卷", "Camera Roll"))
                         .font(NestFont.rowTitle)
                         .foregroundStyle(NestColors.textPrimary)
                     if store.deviceMediaIndex != nil {
-                        Text("\(photoCount) 张照片 · \(videoCount) 段视频 · \(ByteFormat.gbString(totalBytes))")
+                        Text(L("\(photoCount) 张照片 · \(videoCount) 段视频 · \(ByteFormat.gbString(totalBytes))", "\(photoCount) photos · \(videoCount) videos · \(ByteFormat.gbString(totalBytes))"))
                             .font(NestFont.caption)
                             .monospacedDigit()
                             .foregroundStyle(NestColors.textTertiary)
                     }
                 }
                 Spacer()
-                Button("智能去重") {
+                Button(L("智能去重", "Smart Dedupe")) {
                     store.router.navigate(to: .photos(.duplicates))
                 }
                 .buttonStyle(.plain)
@@ -457,7 +457,7 @@ public struct SpaceTriageHomeView: View {
                     store.router.navigate(to: .photos(.all))
                 } label: {
                     HStack(spacing: 3) {
-                        Text("全部照片")
+                        Text(L("全部照片", "All Photos"))
                         Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
                     }
                     .font(NestFont.captionMedium)
@@ -466,7 +466,15 @@ public struct SpaceTriageHomeView: View {
                 .buttonStyle(.plain)
             }
 
-            if previewItems.isEmpty {
+            if store.isSandboxPreview || ov.device.isDemo || ProcessInfo.processInfo.environment["NESTRA_PRIVACY_MASK"] == "1" {
+                // Curated abstract sample filmstrip for Experience Mode (zero personal photos ever exposed)
+                HStack(spacing: 8) {
+                    demoScenicFilmstripCard(title: "Kyoto Dawn", badge: "RAW · 14.2 MB", colors: [Color(red: 0.90, green: 0.62, blue: 0.48), Color(red: 0.45, green: 0.56, blue: 0.72)], symbol: "sun.horizon.fill")
+                    demoScenicFilmstripCard(title: "Coastal Fog", badge: "HEIC · 4.8 MB", colors: [Color(red: 0.34, green: 0.56, blue: 0.58), Color(red: 0.16, green: 0.28, blue: 0.36)], symbol: "water.waves")
+                    demoScenicFilmstripCard(title: "Alpine Ridge", badge: "4K · 0:42", colors: [Color(red: 0.28, green: 0.36, blue: 0.54), Color(red: 0.62, green: 0.68, blue: 0.78)], symbol: "mountain.2.fill")
+                    demoScenicFilmstripCard(title: "Warm Dune", badge: "Live · 6.1 MB", colors: [Color(red: 0.84, green: 0.68, blue: 0.46), Color(red: 0.56, green: 0.38, blue: 0.28)], symbol: "sparkles")
+                }
+            } else if previewItems.isEmpty {
                 HStack {
                     Text(store.isIndexingDeviceMedia ? "正在读取 iPhone 相机胶卷…" : "暂无本机存储照片")
                         .font(NestFont.caption)
@@ -519,11 +527,11 @@ public struct SpaceTriageHomeView: View {
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text("电池与健康")
+                    Text(L("电池与健康", "Battery & Health"))
                         .font(NestFont.caption)
                         .foregroundStyle(NestColors.textTertiary)
                     Spacer()
-                    Button("电池档案 ›") { store.showBatteryHealthModal = true }
+                    Button(L("电池档案 ›", "Archive ›")) { store.showBatteryHealthModal = true }
                         .buttonStyle(.plain)
                         .font(NestFont.captionMedium)
                         .foregroundStyle(NestColors.persimmon)
@@ -533,7 +541,7 @@ public struct SpaceTriageHomeView: View {
                         .font(NestFont.pageTitle.monospacedDigit())
                         .foregroundStyle(NestColors.textPrimary)
                     if let health = ov.battery.healthPercent {
-                        Text("最大容量 \(health)% · \(ov.battery.cycleCount ?? 0) 次循环")
+                        Text(L("最大容量 \(health)% · \(ov.battery.cycleCount ?? 0) 次循环", "Health \(health)% · \(ov.battery.cycleCount ?? 0) cycles"))
                             .font(NestFont.caption)
                             .monospacedDigit()
                             .foregroundStyle(NestColors.textSecondary)
@@ -547,22 +555,22 @@ public struct SpaceTriageHomeView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text("本机加密备份")
+                    Text(L("本机加密备份", "Local Encrypted Backup"))
                         .font(NestFont.caption)
                         .foregroundStyle(NestColors.textTertiary)
                     Spacer()
-                    Button("管理 ›") { store.router.navigate(to: .vault) }
+                    Button(L("管理 ›", "Manage ›")) { store.router.navigate(to: .vault) }
                         .buttonStyle(.plain)
                         .font(NestFont.captionMedium)
                         .foregroundStyle(NestColors.textSecondary)
                 }
                 HStack(spacing: 10) {
-                    Text(store.backups.first.map { "上次 \(String($0.createdAt.prefix(10)))" } ?? "尚未创建备份")
+                    Text(store.backups.first.map { L("上次 \(String($0.createdAt.prefix(10)))", "Last \(String($0.createdAt.prefix(10)))") } ?? L("尚未创建备份", "No backup yet"))
                         .font(NestFont.rowTitle)
                         .monospacedDigit()
                         .foregroundStyle(NestColors.textPrimary)
                     Spacer()
-                    Button("开始备份") { Task { await store.runIncrementalBackup() } }
+                    Button(L("开始备份", "Back Up")) { Task { await store.runIncrementalBackup() } }
                         .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                 }
             }
@@ -573,7 +581,7 @@ public struct SpaceTriageHomeView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text("插线自动归档照片")
+                    Text(L("插线自动归档照片", "Auto-Archive on Plug-In"))
                         .font(NestFont.caption)
                         .foregroundStyle(NestColors.textTertiary)
                     Spacer()
@@ -583,11 +591,11 @@ public struct SpaceTriageHomeView: View {
                     ))
                 }
                 HStack(spacing: 6) {
-                    Text("归档至 \(store.archiveDirectory.lastPathComponent)")
+                    Text(L("归档至 \(store.archiveDirectory.lastPathComponent)", "Folder: \(store.archiveDirectory.lastPathComponent)"))
                         .font(NestFont.body)
                         .foregroundStyle(NestColors.textSecondary)
                         .lineLimit(1)
-                    Button("更改") { pickArchiveDirectory() }
+                    Button(L("更改", "Change")) { pickArchiveDirectory() }
                         .buttonStyle(.plain)
                         .font(NestFont.captionMedium)
                         .foregroundStyle(NestColors.persimmon)
@@ -702,6 +710,33 @@ public struct SpaceTriageHomeView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(tone.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func demoScenicFilmstripCard(title: String, badge: String, colors: [Color], symbol: String) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            Image(systemName: symbol)
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(.white.opacity(0.28))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .padding(8)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(badge)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.82))
+            }
+            .padding(8)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 82)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.6)
+        )
     }
 
     private func pickArchiveDirectory() {

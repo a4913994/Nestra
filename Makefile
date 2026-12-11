@@ -2,16 +2,16 @@
 
 build-daemon:
 	@mkdir -p build
-	cd daemon && CGO_ENABLED=0 go build -o ../build/nestclean-daemon ./cmd/nestclean-daemon
-	@cp build/nestclean-daemon build/nestclean
+	cd daemon && CGO_ENABLED=0 go build -o ../build/nestra-daemon ./cmd/nestra-daemon
+	@cp build/nestra-daemon build/nestra
 
 cli: build-daemon
-	@echo "CLI ready at build/nestclean (run 'make install-cli' to link onto PATH)"
+	@echo "CLI ready at build/nestra (run 'make install-cli' to link onto PATH)"
 
 install-cli: build-daemon
 	@mkdir -p "$$HOME/.local/bin"
-	@ln -sf "$$(pwd)/build/nestclean" "$$HOME/.local/bin/nestclean"
-	@echo "Installed nestclean CLI -> $$HOME/.local/bin/nestclean"
+	@ln -sf "$$(pwd)/build/nestra" "$$HOME/.local/bin/nestra"
+	@echo "Installed nestra CLI -> $$HOME/.local/bin/nestra"
 
 test-daemon:
 	cd daemon && CGO_ENABLED=0 go test -v ./...
