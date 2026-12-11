@@ -191,6 +191,9 @@ public final class NestCleanAppStore {
     public private(set) var visionLocalToRemotePath: [String: String] = [:]
     public private(set) var triagedMediaPaths: Set<String> = []
     public private(set) var handledMediaPaths: Set<String> = []
+    /// Remote `/DCIM/...` paths already moved to iOS/iCloud 30-day "Recently Deleted" (persisted per UDID on disk
+    /// because iOS keeps files physically inside `/DCIM` until "Recently Deleted" is emptied or 30 days elapse).
+    public private(set) var trashedMediaPaths: Set<String> = []
     public private(set) var lastMediaDeleteOutcome: SafeCameraDeleteOutcome?
     public private(set) var photoDeletionPreflight: PhotoDeletionPreflight = .checking
     public private(set) var lastCompanionDeleteBatch: CompanionDeleteBatchExport?
@@ -545,12 +548,62 @@ public final class NestCleanAppStore {
         }
     }
 
-    /// Immediately removes archived/deleted photos from Darkroom scanSummary, staging tray, and (if deleted) deviceMediaIndex.
+    /// Live `/DCIM` items excluding photos already moved to iOS 30-day "Recently Deleted".
+    public var activeDeviceMediaItems: [DeviceMediaItem] {
+        (deviceMediaIndex?.items ?? []).filter { !trashedMediaPaths.contains($0.path) }
+    }
+
+    /// Count of items already moved to 30-day "Recently Deleted" that still physically occupy `/DCIM` on iPhone until emptied.
+    public var recentlyDeletedPendingEmptyCount: Int {
+        guard let items = deviceMediaIndex?.items else { return 0 }
+        return items.filter { trashedMediaPaths.contains($0.path) }.count
+    }
+
+    public var recentlyDeletedPendingEmptyBytes: Int64 {
+        guard let items = deviceMediaIndex?.items else { return 0 }
+        return items.filter { trashedMediaPaths.contains($0.path) }.reduce(0) { $0 + $1.byteSize }
+    }
+
+    private func trashedLedgerURL(for udid: String) -> URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let stateDir = appSupport.appendingPathComponent("com.nestclean.app/state", isDirectory: true)
+        try? FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
+        let safe = udid.replacingOccurrences(of: "/", with: "_")
+        return stateDir.appendingPathComponent("trashed-media-\(safe).json")
+    }
+
+    private func loadTrashedMediaLedger(for udid: String) {
+        let url = trashedLedgerURL(for: udid)
+        guard let data = try? Data(contentsOf: url),
+              let paths = try? JSONDecoder().decode([String].self, from: data) else {
+            self.trashedMediaPaths = []
+            return
+        }
+        self.trashedMediaPaths = Set(paths)
+        self.handledMediaPaths.formUnion(self.trashedMediaPaths)
+    }
+
+    private func saveTrashedMediaLedger(for udid: String) {
+        let url = trashedLedgerURL(for: udid)
+        if let data = try? JSONEncoder().encode(Array(trashedMediaPaths).sorted()) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// Immediately removes archived/deleted photos from Darkroom scanSummary, staging tray, and persists trashed paths.
     public func pruneHandledMedia(archivedOrHandled: Set<String>, deletedFromPhone: Set<String>) {
         guard !archivedOrHandled.isEmpty || !deletedFromPhone.isEmpty else { return }
         let allHandled = archivedOrHandled.union(deletedFromPhone)
         handledMediaPaths.formUnion(allHandled)
         stagedMediaPaths.subtract(allHandled)
+
+        if !deletedFromPhone.isEmpty {
+            trashedMediaPaths.formUnion(deletedFromPhone)
+            if let udid = overview?.device.udid, !udid.isEmpty {
+                saveTrashedMediaLedger(for: udid)
+            }
+        }
 
         // 1. Prune scanSummary so reopening Darkroom immediately reflects remaining unhandled photos only!
         if let current = scanSummary {
@@ -616,7 +669,7 @@ public final class NestCleanAppStore {
     }
 
     public var untriagedPhotoCount: Int {
-        let photos = (deviceMediaIndex?.items ?? []).filter {
+        let photos = activeDeviceMediaItems.filter {
             $0.kind == "photo" && $0.byteSize > 0 && $0.byteSize < 25_000_000 && !handledMediaPaths.contains($0.path)
         }
         return photos.filter { !triagedMediaPaths.contains($0.path) }.count
@@ -649,7 +702,7 @@ public final class NestCleanAppStore {
             return
         }
 
-        let eligiblePhotos = items.filter {
+        let eligiblePhotos = activeDeviceMediaItems.filter {
             $0.kind == "photo"
                 && $0.byteSize > 0
                 && $0.byteSize < 25_000_000
@@ -1108,10 +1161,20 @@ public final class NestCleanAppStore {
 
     public func refreshDeviceMediaIndex(forceRefresh: Bool = false) async {
         guard let udid = overview?.device.udid else { return }
+        if trashedMediaPaths.isEmpty {
+            loadTrashedMediaLedger(for: udid)
+        }
         isIndexingDeviceMedia = true
         defer { isIndexingDeviceMedia = false }
         if let idx = try? await client.indexDeviceMedia(udid: udid, forceRefresh: forceRefresh) {
             self.deviceMediaIndex = idx
+            // Auto-clean trashed ledger once iOS physically removes emptied "Recently Deleted" files from /DCIM!
+            let livePaths = Set(idx.items.map(\.path))
+            let stillPresent = trashedMediaPaths.intersection(livePaths)
+            if stillPresent.count != trashedMediaPaths.count {
+                trashedMediaPaths = stillPresent
+                saveTrashedMediaLedger(for: udid)
+            }
             rebuildMissionPlan()
         }
     }

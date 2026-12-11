@@ -143,7 +143,7 @@ public struct NestCleanRootView: View {
             if let lbPath = store.lightboxMediaPath {
                 PhotoLightboxOverlayView(
                     store: store,
-                    items: store.deviceMediaIndex?.items ?? [],
+                    items: store.activeDeviceMediaItems,
                     initialPath: lbPath
                 ) {
                     store.lightboxMediaPath = nil

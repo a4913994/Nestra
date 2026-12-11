@@ -61,8 +61,12 @@ public struct PhotoLibraryView: View {
 
     private var selectedPaths: Set<String> { store.stagedMediaPaths }
 
+    private var activeAllItems: [DeviceMediaItem] {
+        store.activeDeviceMediaItems
+    }
+
     private var filteredItems: [DeviceMediaItem] {
-        let all = store.deviceMediaIndex?.items ?? []
+        let all = activeAllItems
         switch subFilter {
         case .all:
             return all
@@ -127,6 +131,12 @@ public struct PhotoLibraryView: View {
                     .padding(.bottom, 10)
             }
 
+            if store.recentlyDeletedPendingEmptyCount > 0 {
+                recentlyDeletedReminderStrip
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 10)
+            }
+
             NestHairlineDivider()
 
             // Main Gallery / Time Machine / Video Canvas
@@ -141,7 +151,7 @@ public struct PhotoLibraryView: View {
             } else if surfaceMode == .timeMachine {
                 PhotoTimeMachineView(
                     store: store,
-                    items: store.deviceMediaIndex?.items ?? [],
+                    items: activeAllItems,
                     onJumpToYearMonth: { ym in
                         subFilter = .all
                         surfaceMode = .timeline
@@ -193,8 +203,11 @@ public struct PhotoLibraryView: View {
                             Text("照片")
                                 .font(NestFont.pageTitle)
                                 .foregroundStyle(NestColors.textPrimary)
-                            if let idx = store.deviceMediaIndex {
-                                Text("\(idx.photoCount) 照 · \(idx.videoCount) 视频 · \(ByteFormat.gbString(idx.totalBytes))")
+                            if !activeAllItems.isEmpty || store.deviceMediaIndex != nil {
+                                let pCount = activeAllItems.filter { $0.kind == "photo" }.count
+                                let vCount = activeAllItems.filter { $0.kind == "video" }.count
+                                let totalB = activeAllItems.reduce(Int64(0)) { $0 + $1.byteSize }
+                                Text("\(pCount) 照 · \(vCount) 视频 · \(ByteFormat.gbString(totalB))")
                                     .font(NestFont.caption)
                                     .monospacedDigit()
                                     .foregroundStyle(NestColors.textTertiary)
@@ -321,11 +334,13 @@ public struct PhotoLibraryView: View {
                     }
 
                     if !filteredItems.isEmpty {
-                        Button(selectedPaths.count >= min(filteredItems.count, 200) && !selectedPaths.isEmpty ? "取消全选" : "全选") {
-                            if !selectedPaths.isEmpty && selectedPaths.count >= min(filteredItems.count, 200) {
-                                store.stagedMediaPaths.removeAll()
+                        let allFilteredPaths = Set(filteredItems.map(\.path))
+                        let isAllSelected = !allFilteredPaths.isEmpty && allFilteredPaths.isSubset(of: selectedPaths)
+                        Button(isAllSelected ? "取消全选" : "全选 (\(filteredItems.count))") {
+                            if isAllSelected {
+                                store.stagedMediaPaths.subtract(allFilteredPaths)
                             } else {
-                                store.stagedMediaPaths = Set(filteredItems.prefix(200).map(\.path))
+                                store.stagedMediaPaths.formUnion(allFilteredPaths)
                             }
                         }
                         .buttonStyle(.plain)
@@ -357,38 +372,48 @@ public struct PhotoLibraryView: View {
             }
             .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
         } else {
-            Menu {
-                Button("体检下一批（+80 张，剩余 \(store.untriagedPhotoCount) 张）") {
-                    Task { await store.runDevicePhotoVisionTriage(batchSize: 80, scanAllRemaining: false) }
-                }
-                .disabled(store.untriagedPhotoCount == 0)
-
-                Button("扫描全部剩余照片（\(store.untriagedPhotoCount) 张）") {
+            HStack(spacing: 4) {
+                // Direct 1-click "全部体检" button — ZERO dropdown required!
+                Button {
                     Task { await store.runDevicePhotoVisionTriage(scanAllRemaining: true) }
-                }
-                .disabled(store.untriagedPhotoCount == 0)
-
-                if !store.triagedMediaPaths.isEmpty {
-                    Divider()
-                    Button("重置体检进度（重新全库扫描）") {
-                        store.resetDevicePhotoVisionTriage()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "sparkles").font(.system(size: 11))
+                        Text(store.untriagedPhotoCount == 0
+                             ? "已全部体检"
+                             : (store.triagedMediaPaths.isEmpty ? "一键全部体检" : "续扫剩余 (\(store.untriagedPhotoCount))"))
+                            .monospacedDigit()
                     }
                 }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "sparkles").font(.system(size: 11))
-                    Text(store.triagedMediaPaths.isEmpty ? "智能体检" : "继续体检 (\(store.triagedMediaPaths.count))")
-                        .monospacedDigit()
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                .disabled(store.untriagedPhotoCount == 0)
+
+                // Compact overflow menu only for secondary options (batch 80 / reset)
+                Menu {
+                    Button("仅体检下一批（+80 张）") {
+                        Task { await store.runDevicePhotoVisionTriage(batchSize: 80, scanAllRemaining: false) }
+                    }
+                    .disabled(store.untriagedPhotoCount == 0)
+
+                    if !store.triagedMediaPaths.isEmpty {
+                        Divider()
+                        Button("重置体检进度（重新全库扫描）") {
+                            store.resetDevicePhotoVisionTriage()
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(NestColors.textSecondary)
+                        .frame(width: 24, height: 24)
+                        .background(NestColors.elevatedSurface(for: scheme), in: Circle())
+                        .overlay(Circle().strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.75))
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("更多体检选项")
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(NestColors.elevatedSurface(for: scheme), in: Capsule())
-            .overlay(Capsule().strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.75))
-            .fixedSize()
         }
     }
 
@@ -409,7 +434,7 @@ public struct PhotoLibraryView: View {
                                     columns: [GridItem(.adaptive(minimum: minCol, maximum: minCol + 42), spacing: 3)],
                                     spacing: 3
                                 ) {
-                                    ForEach(sec.items.prefix(240)) { item in
+                                    ForEach(sec.items) { item in
                                         galleryTile(item: item, height: rowHeight)
                                     }
                                 }
@@ -725,15 +750,35 @@ public struct PhotoLibraryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var recentlyDeletedReminderStrip: some View {
+        HStack(spacing: 10) {
+            Circle().fill(NestColors.cobalt).frame(width: 6.5, height: 6.5)
+            Text("已有 \(store.recentlyDeletedPendingEmptyCount) 项（\(ByteFormat.gbString(store.recentlyDeletedPendingEmptyBytes))）移入 30 天「最近删除」并已从图库隐藏；苹果会在 30 天内保留手机文件，清空「照片 → 最近删除」后物理空间立即释放。")
+                .font(NestFont.caption)
+                .foregroundStyle(NestColors.textSecondary)
+                .lineLimit(1)
+            Spacer()
+            Button("打开 Mac「照片」清空 ›") {
+                NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Photos.app"))
+            }
+            .buttonStyle(.plain)
+            .font(NestFont.captionMedium)
+            .foregroundStyle(NestColors.cobalt)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7.5)
+        .background(NestColors.cobalt.opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
     private func countForSubFilter(_ f: SmartSubFilter) -> Int {
-        guard let idx = store.deviceMediaIndex else { return 0 }
+        let items = activeAllItems
         switch f {
-        case .all: return idx.items.count
-        case .photos: return idx.photoCount
-        case .videos: return idx.videoCount
-        case .largeVideos: return idx.largeVideoCount
-        case .screenshots: return idx.items.filter { $0.kind == "photo" && $0.filename.uppercased().hasSuffix(".PNG") }.count
-        case .heavyOriginals: return idx.items.filter { $0.kind == "photo" && $0.byteSize >= 4_000_000 }.count
+        case .all: return items.count
+        case .photos: return items.filter { $0.kind == "photo" }.count
+        case .videos: return items.filter { $0.kind == "video" }.count
+        case .largeVideos: return items.filter(\.isLargeVideo).count
+        case .screenshots: return items.filter { $0.kind == "photo" && $0.filename.uppercased().hasSuffix(".PNG") }.count
+        case .heavyOriginals: return items.filter { $0.kind == "photo" && $0.byteSize >= 4_000_000 }.count
         }
     }
 }
