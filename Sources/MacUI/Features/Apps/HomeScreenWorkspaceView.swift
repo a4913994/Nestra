@@ -25,8 +25,12 @@ public struct HomeScreenWorkspaceView: View {
     @State private var openedFolderTarget: FolderIdentity?
     @State private var editingFolderName = ""
     @State private var selectedBundleIDs: Set<String> = []
+    @State private var tooltipBundleID: String?
     @State private var showCreateFolderPopover = false
     @State private var newFolderNameInput = ""
+    @State private var showSaveSchemePopover = false
+    @State private var saveSchemeNameInput = ""
+    @State private var isSavingScheme = false
 
     // Drop target visual feedback states
     @State private var dropTargetedPage: Int?
@@ -63,6 +67,10 @@ public struct HomeScreenWorkspaceView: View {
 
     private var displayedLayout: HomeScreenLayout? {
         store.homeScreenPreviewLayout ?? store.homeScreenLayout
+    }
+
+    private var appByBundleID: [String: InstalledApp] {
+        Dictionary(uniqueKeysWithValues: store.apps.map { ($0.bundleID, $0) })
     }
 
     private var appSizesByBundleID: [String: Int64] {
@@ -109,6 +117,7 @@ public struct HomeScreenWorkspaceView: View {
                     .nestScrollEdgeFade(top: 6, bottom: 14)
                     .contentShape(Rectangle())
                     .onTapGesture {
+                        tooltipBundleID = nil
                         if !selectedBundleIDs.isEmpty {
                             selectedBundleIDs.removeAll()
                         }
@@ -149,6 +158,10 @@ public struct HomeScreenWorkspaceView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isEditingOrPreviewing)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedBundleIDs.isEmpty)
         .onKeyPress(.escape) {
+            if tooltipBundleID != nil {
+                tooltipBundleID = nil
+                return .handled
+            }
             if !selectedBundleIDs.isEmpty {
                 selectedBundleIDs.removeAll()
                 return .handled
@@ -259,20 +272,26 @@ public struct HomeScreenWorkspaceView: View {
                         showSnapshotsPopover.toggle()
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: "clock.arrow.circlepath")
+                            Image(systemName: store.homeScreenJustSavedPulse ? "checkmark.circle.fill" : "clock.arrow.circlepath")
                                 .font(.system(size: 10.5))
+                                .foregroundStyle(store.homeScreenJustSavedPulse ? NestColors.celadon : NestColors.textSecondary)
                             Text("还原点")
                                 .lineLimit(1)
                                 .fixedSize()
                             if !store.homeScreenSnapshots.isEmpty {
                                 Text("\(store.homeScreenSnapshots.count)")
-                                    .font(.system(size: 10).monospacedDigit())
-                                    .foregroundStyle(NestColors.textTertiary)
+                                    .font(.system(size: 10, weight: store.homeScreenJustSavedPulse ? .semibold : .regular).monospacedDigit())
+                                    .contentTransition(.numericText())
+                                    .foregroundStyle(store.homeScreenJustSavedPulse ? NestColors.celadon : NestColors.textTertiary)
                             }
                         }
                     }
                     .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                     .fixedSize()
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(store.homeScreenJustSavedPulse ? NestColors.celadon.opacity(0.65) : Color.clear, lineWidth: 1)
+                    )
                     .popover(isPresented: $showSnapshotsPopover, arrowEdge: .bottom) {
                         snapshotsPopoverContent
                     }
@@ -450,11 +469,29 @@ public struct HomeScreenWorkspaceView: View {
                 }
 
                 if store.homeScreenPreviewMode != "snapshot" {
-                    Button("保存方案") {
-                        Task { await store.saveCurrentHomeScreenPreview() }
+                    Button {
+                        let pagesCnt = displayedLayout?.pages.count ?? 1
+                        saveSchemeNameInput = defaultSaveSchemeName(pages: pagesCnt)
+                        showSaveSchemePopover.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isSavingScheme {
+                                ProgressView().controlSize(.mini)
+                            } else if store.homeScreenJustSavedPulse {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(NestColors.celadon)
+                            }
+                            Text(store.homeScreenJustSavedPulse ? "已保存" : "保存方案")
+                                .foregroundStyle(store.homeScreenJustSavedPulse ? NestColors.celadon : NestColors.textPrimary)
+                        }
                     }
                     .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                     .fixedSize()
+                    .disabled(isSavingScheme)
+                    .popover(isPresented: $showSaveSchemePopover, arrowEdge: .top) {
+                        saveSchemePopoverContent
+                    }
                 }
 
                 Button("放弃并回真机") {
@@ -534,7 +571,8 @@ public struct HomeScreenWorkspaceView: View {
                         .frame(maxWidth: .infinity, minHeight: 240)
                     } else {
                         LazyVGrid(
-                            columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
+                            columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 4),
+                            alignment: .leading,
                             spacing: 12
                         ) {
                             ForEach(gridItems, id: \.offset) { nodeIndex, item in
@@ -555,6 +593,7 @@ public struct HomeScreenWorkspaceView: View {
                 guard let draggedBundleID = items.first, let cur = displayedLayout else { return false }
                 let updated = HomeScreenLayoutEditor.moveApp(bundleID: draggedBundleID, toPage: pageIndex, in: cur)
                 if updated != cur {
+                    tooltipBundleID = nil
                     openedFolderTarget = nil
                     store.applyManualHomeScreenLayout(updated)
                 }
@@ -619,7 +658,6 @@ public struct HomeScreenWorkspaceView: View {
         let isHighlighted = !bid.isEmpty && bid == store.highlightedHomeScreenBundleID
         let isSelected = !bid.isEmpty && selectedBundleIDs.contains(bid)
         let isMergeTarget = !bid.isEmpty && dropTargetedAppBundleID == bid
-        let sizeBytes = appSizesByBundleID[bid] ?? 0
         let allFolders = HomeScreenLayoutEditor.allFolders(in: fullLayout)
 
         return Button {
@@ -667,18 +705,21 @@ public struct HomeScreenWorkspaceView: View {
                     .font(.system(size: 10, weight: (isHighlighted || isSelected || isMergeTarget) ? .semibold : .regular))
                     .foregroundStyle(isMergeTarget || isHighlighted ? NestColors.persimmon : (isSelected ? NestColors.cobalt : NestColors.textSecondary))
                     .lineLimit(1)
-
-                if sizeBytes >= 1_000_000_000 && !isMergeTarget {
-                    Text(ByteFormat.gbString(sizeBytes))
-                        .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(NestColors.sand)
-                        .lineLimit(1)
-                }
+                    .frame(height: 14)
             }
+            .frame(height: 58, alignment: .top)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(sizeBytes > 0 ? "\(item.displayName) · \(ByteFormat.gbString(sizeBytes))（拖动可移动或叠放新建文件夹）" : "\(item.displayName)（拖动可移动或叠放新建文件夹）")
+        .popover(
+            isPresented: Binding(
+                get: { !bid.isEmpty && tooltipBundleID == bid },
+                set: { if !$0 && tooltipBundleID == bid { tooltipBundleID = nil } }
+            ),
+            arrowEdge: .bottom
+        ) {
+            appMetadataTooltipPopover(node: item, bundleID: bid)
+        }
         .draggable(bid) {
             // Crisp drag preview
             HStack(spacing: 6) {
@@ -827,7 +868,9 @@ public struct HomeScreenWorkspaceView: View {
                     .font(.system(size: 9.5, weight: (containsHighlighted || isDropTarget) ? .semibold : .regular))
                     .foregroundStyle((containsHighlighted || isDropTarget) ? NestColors.persimmon : NestColors.textSecondary)
                     .lineLimit(1)
+                    .frame(height: 14)
             }
+            .frame(height: 58, alignment: .top)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1112,22 +1155,180 @@ public struct HomeScreenWorkspaceView: View {
         .frame(width: 340)
     }
 
+    // MARK: - Compact Save Scheme & Single-Click App Metadata Tooltip Popovers
+
+    private func defaultSaveSchemeName(pages: Int) -> String {
+        switch store.homeScreenPreviewMode {
+        case "category": return "按分类收纳 · \(pages) 页"
+        case "heavy_first": return "大户靠前 · \(pages) 页"
+        case "flatten": return "平铺展开 · \(pages) 页"
+        default: return "手动整理方案 · \(pages) 页"
+        }
+    }
+
+    private var saveSchemePopoverContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("保存当前主屏方案")
+                .font(NestFont.rowTitle)
+                .foregroundStyle(NestColors.textPrimary)
+            Text("保存到「还原点」后，随时可一键载入预览，不影响真机原始基线。")
+                .font(NestFont.caption)
+                .foregroundStyle(NestColors.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            TextField("输入方案名称", text: $saveSchemeNameInput)
+                .textFieldStyle(.plain)
+                .font(NestFont.body)
+                .padding(.horizontal, 10)
+                .frame(height: NestControlHeight.md)
+                .background(
+                    RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                        .fill(scheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.05))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: NestGlassRadius.sm, style: .continuous)
+                        .strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.75)
+                )
+                .onSubmit { commitSaveScheme() }
+
+            HStack {
+                Spacer()
+                Button("取消") { showSaveSchemePopover = false }
+                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                Button("保存") { commitSaveScheme() }
+                    .buttonStyle(NestPrimaryButtonStyle(compact: true))
+                    .disabled(isSavingScheme)
+            }
+        }
+        .padding(16)
+        .frame(width: 280)
+    }
+
+    private func commitSaveScheme() {
+        isSavingScheme = true
+        showSaveSchemePopover = false
+        let name = saveSchemeNameInput
+        Task {
+            _ = await store.saveCurrentHomeScreenPreview(customLabel: name)
+            isSavingScheme = false
+        }
+    }
+
+    private func appMetadataTooltipPopover(node: HomeScreenNode, bundleID: String) -> some View {
+        let installed = appByBundleID[bundleID]
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                DeviceAppIconView(
+                    bundleID: bundleID,
+                    appName: node.displayName,
+                    udid: store.overview?.device.udid,
+                    client: store.client,
+                    size: 32
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(installed?.name ?? node.displayName)
+                        .font(NestFont.captionMedium)
+                        .foregroundStyle(NestColors.textPrimary)
+                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(installed?.category ?? (node.category ?? "系统内置"))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(NestColors.textSecondary)
+                        if let v = installed?.version, !v.isEmpty {
+                            Text("v\(v)")
+                                .font(.system(size: 10).monospacedDigit())
+                                .foregroundStyle(NestColors.textTertiary)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            if let app = installed, app.totalDiskBytes > 0 {
+                let staticFrac = Double(app.staticDiskBytes) / Double(max(1, app.totalDiskBytes))
+                let dynFrac = Double(app.dynamicDiskBytes) / Double(max(1, app.totalDiskBytes))
+                NestInsetHairline()
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text("占用空间")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(NestColors.textTertiary)
+                        Spacer()
+                        Text(ByteFormat.gbString(app.totalDiskBytes))
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(NestColors.textPrimary)
+                    }
+                    GeometryReader { geo in
+                        let w = geo.size.width
+                        HStack(spacing: 1.5) {
+                            if app.staticDiskBytes > 0 {
+                                Capsule().fill(NestColors.systemSlate.opacity(0.75))
+                                    .frame(width: max(3, w * CGFloat(staticFrac)))
+                            }
+                            if app.dynamicDiskBytes > 0 {
+                                Capsule().fill(NestColors.sand)
+                                    .frame(width: max(3, w * CGFloat(dynFrac)))
+                            }
+                        }
+                    }
+                    .frame(height: 4)
+                    .clipShape(Capsule())
+                    Text("本体 \(ByteFormat.gbString(app.staticDiskBytes)) · 文稿 \(ByteFormat.gbString(app.dynamicDiskBytes))")
+                        .font(.system(size: 10).monospacedDigit())
+                        .foregroundStyle(NestColors.textTertiary)
+                }
+            } else {
+                Text("iOS 系统内置应用 · 拖动可跨页移动或放入文件夹")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+
+            NestInsetHairline()
+
+            HStack {
+                Button("新建文件夹") {
+                    tooltipBundleID = nil
+                    selectedBundleIDs = [bundleID]
+                    newFolderNameInput = installed?.category ?? node.category ?? ""
+                    showCreateFolderPopover = true
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .medium))
+                .underline()
+                .foregroundStyle(NestColors.textSecondary)
+
+                Spacer()
+
+                if installed != nil {
+                    Button("查看完整详情") {
+                        tooltipBundleID = nil
+                        onInspectInList?(bundleID)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .underline()
+                    .foregroundStyle(NestColors.persimmon)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 236)
+    }
+
     // MARK: - Helpers
 
     private func handleSelectApp(bundleID: String) {
         guard !bundleID.isEmpty else { return }
         if NSEvent.modifierFlags.contains(.command) {
+            tooltipBundleID = nil
             if selectedBundleIDs.contains(bundleID) {
                 selectedBundleIDs.remove(bundleID)
             } else {
                 selectedBundleIDs.insert(bundleID)
             }
         } else {
-            if selectedBundleIDs == [bundleID] {
-                selectedBundleIDs.removeAll()
-            } else {
-                selectedBundleIDs = [bundleID]
-            }
+            selectedBundleIDs.removeAll()
+            tooltipBundleID = (tooltipBundleID == bundleID) ? nil : bundleID
         }
     }
 

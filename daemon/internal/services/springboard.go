@@ -486,6 +486,42 @@ func (hm *HomeScreenManager) ApplyPreviewLayout(udid string, next HomeScreenLayo
 	return hm.store.SaveJSON(hm.layoutFile(udid), next)
 }
 
+// SaveNamedSnapshot persists the exact `snapshotLayout` (e.g., user's manually dragged/foldered layout)
+// into the snapshots list WITHOUT overwriting `baseline-original` or saving the stale old layout.
+func (hm *HomeScreenManager) SaveNamedSnapshot(udid, label string, snapshotLayout HomeScreenLayout) (HomeScreenSnapshot, error) {
+	snapshotLayout.UDID = udid
+	now := time.Now().UTC().Format(time.RFC3339)
+	snapshotLayout.UpdatedAt = now
+	snap := HomeScreenSnapshot{
+		ID:        fmt.Sprintf("snap-%d", time.Now().UnixNano()),
+		Label:     label,
+		CreatedAt: now,
+		Layout:    snapshotLayout,
+	}
+	snaps := hm.ListSnapshots(udid)
+	var nonBase []HomeScreenSnapshot
+	var baseline *HomeScreenSnapshot
+	for _, s := range snaps {
+		if s.ID == "baseline-original" {
+			cp := s
+			baseline = &cp
+		} else {
+			nonBase = append(nonBase, s)
+		}
+	}
+	nonBase = append([]HomeScreenSnapshot{snap}, nonBase...)
+	if len(nonBase) > 12 {
+		nonBase = nonBase[:12]
+	}
+	if baseline != nil {
+		nonBase = append(nonBase, *baseline)
+	}
+	if err := hm.store.SaveJSON(hm.snapshotFile(udid), nonBase); err != nil {
+		return HomeScreenSnapshot{}, err
+	}
+	return snap, nil
+}
+
 // SaveSnapshotAndApply persists a rollback snapshot before applying the new layout (with dedupe & cap).
 func (hm *HomeScreenManager) SaveSnapshotAndApply(udid, label string, next HomeScreenLayout) (HomeScreenSnapshot, error) {
 	current := hm.GetLayout(udid)

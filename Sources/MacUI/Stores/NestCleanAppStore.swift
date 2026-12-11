@@ -186,6 +186,7 @@ public final class NestCleanAppStore {
     public private(set) var homeScreenPreviewMode: String?
     public private(set) var homeScreenUndoStack: [HomeScreenLayout] = []
     public var canUndoHomeScreenEdit: Bool { !homeScreenUndoStack.isEmpty }
+    public private(set) var homeScreenJustSavedPulse = false
     public private(set) var homeScreenSnapshots: [HomeScreenSnapshot] = []
     public private(set) var currentFilePath = "/"
     public private(set) var fileEntries: [DeviceFileEntry] = []
@@ -2334,14 +2335,15 @@ public final class NestCleanAppStore {
         activeHomeScreenMode = "original"
     }
 
-    public func saveCurrentHomeScreenPreview(customLabel: String? = nil) async {
-        guard let preview = homeScreenPreviewLayout else { return }
+    @discardableResult
+    public func saveCurrentHomeScreenPreview(customLabel: String? = nil) async -> Bool {
+        guard let preview = homeScreenPreviewLayout else { return false }
         let label: String = {
-            if let c = customLabel, !c.trimmingCharacters(in: .whitespaces).isEmpty { return c }
+            if let c = customLabel, !c.trimmingCharacters(in: .whitespaces).isEmpty { return c.trimmingCharacters(in: .whitespaces) }
             switch homeScreenPreviewMode {
-            case "category": return "已保存方案：按分类自动收纳"
-            case "heavy_first": return "已保存方案：按占用大户靠前"
-            case "flatten": return "已保存方案：平铺展开文件夹"
+            case "category": return "按分类自动收纳（\(preview.pages.count) 页）"
+            case "heavy_first": return "占用大户靠前（\(preview.pages.count) 页）"
+            case "flatten": return "平铺展开方案（\(preview.pages.count) 页）"
             default: return "手动整理方案（\(preview.pages.count) 页）"
             }
         }()
@@ -2355,9 +2357,16 @@ public final class NestCleanAppStore {
             if let snaps = try? await client.listHomeScreenSnapshots(udid: overview?.device.udid) {
                 self.homeScreenSnapshots = snaps.snapshots
             }
+            homeScreenJustSavedPulse = true
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(1800))
+                self?.homeScreenJustSavedPulse = false
+            }
             showToast(.success, "已保存「\(label)」至还原点")
+            return true
         } catch {
             showToast(.error, "保存方案失败：\(error.localizedDescription)")
+            return false
         }
     }
 

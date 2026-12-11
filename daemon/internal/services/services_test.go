@@ -84,6 +84,49 @@ func TestHydrateHomeScreenMetadataFixesUncategorizedApps(t *testing.T) {
 	}
 }
 
+func TestSaveNamedSnapshotPreservesCustomLayout(t *testing.T) {
+	tmp := t.TempDir()
+	st := store.NewLocalStore(tmp)
+	hm := NewHomeScreenManager(st)
+	udid := "TEST-CUSTOM-SAVE"
+
+	base := BuildDemoHomeScreenLayout(udid)
+	hm.SeedRealBaseline(udid, base, true)
+
+	custom := HomeScreenLayout{
+		UDID: udid,
+		Dock: base.Dock,
+		Pages: [][]HomeScreenNode{{
+			{
+				Type:        "folder",
+				DisplayName: "我的自定义文件夹",
+				Children: []HomeScreenNode{
+					{Type: "app", BundleID: "com.tencent.xin", DisplayName: "微信", Category: "社交与通讯"},
+				},
+			},
+		}},
+	}
+	snap, err := hm.SaveNamedSnapshot(udid, "工作桌面方案", custom)
+	if err != nil {
+		t.Fatalf("SaveNamedSnapshot: %v", err)
+	}
+	if len(snap.Layout.Pages) != 1 || snap.Layout.Pages[0][0].DisplayName != "我的自定义文件夹" {
+		t.Fatalf("snapshot did not save custom layout: %+v", snap.Layout)
+	}
+	restored, err := hm.Rollback(udid, snap.ID)
+	if err != nil {
+		t.Fatalf("Rollback custom snapshot: %v", err)
+	}
+	if len(restored.Pages) != 1 || restored.Pages[0][0].DisplayName != "我的自定义文件夹" {
+		t.Fatalf("rolled back layout lost custom folder: %+v", restored)
+	}
+	// Baseline must remain untouched!
+	origBase, ok := hm.GetBaseline(udid)
+	if !ok || len(origBase.Pages) != len(base.Pages) {
+		t.Fatalf("baseline was mutated unexpectedly")
+	}
+}
+
 func TestExternalBackupConfigAndIncrementalRecord(t *testing.T) {
 	tmp := t.TempDir()
 	st := store.NewLocalStore(filepath.Join(tmp, "state"))

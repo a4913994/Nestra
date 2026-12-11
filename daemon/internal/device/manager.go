@@ -858,7 +858,7 @@ func (m *Manager) handleHomeScreenOrganize(ctx context.Context, params json.RawM
 			label = "自定义整理方案"
 		}
 		custom := services.HydrateHomeScreenMetadata(*p.CustomLayout, cachedApps)
-		snap, err := m.homeScreens.SaveSnapshotAndApply(udid, label, custom)
+		snap, err := m.homeScreens.SaveNamedSnapshot(udid, label, custom)
 		if err != nil {
 			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
 		}
@@ -878,7 +878,7 @@ func (m *Manager) handleHomeScreenOrganize(ctx context.Context, params json.RawM
 			targetMode = "category"
 		}
 		computed := services.OrganizeByMode(sourceLayout, targetMode, appSizes)
-		snap, err := m.homeScreens.SaveSnapshotAndApply(udid, label, computed)
+		snap, err := m.homeScreens.SaveNamedSnapshot(udid, label, computed)
 		if err != nil {
 			return nil, &ipc.RPCError{Code: ipc.CodeInternalError, Message: err.Error()}
 		}
