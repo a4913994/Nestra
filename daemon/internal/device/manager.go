@@ -561,19 +561,34 @@ func (m *Manager) handleAppsList(ctx context.Context, params json.RawMessage) (a
 }
 
 func (m *Manager) warmAppSizesAsync(dev usbmux.AttachedDevice, seedApps []services.InstalledApp) {
-	defer func() {
-		m.mu.Lock()
-		delete(m.appsScanning, dev.UDID)
-		m.mu.Unlock()
-	}()
-	bgCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-
-	// Seed map with existing fast/disk apps so streamed updates smoothly fill in sizes without shrinking the list.
+	publishedDone := false
 	mergedByID := make(map[string]services.InstalledApp, len(seedApps))
 	for _, a := range seedApps {
 		mergedByID[a.BundleID] = a
 	}
+
+	defer func() {
+		m.mu.Lock()
+		delete(m.appsScanning, dev.UDID)
+		m.mu.Unlock()
+		if !publishedDone {
+			fallback := make([]services.InstalledApp, 0, len(mergedByID))
+			for _, a := range mergedByID {
+				fallback = append(fallback, a)
+			}
+			services.SortAppsForCleanup(fallback)
+			m.server.Publish("event.apps.progress", AppsProgressEvent{
+				UDID:         dev.UDID,
+				Apps:         fallback,
+				ScannedCount: len(fallback),
+				TotalCount:   len(fallback),
+				Done:         true,
+			})
+		}
+	}()
+	bgCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
 	if len(mergedByID) == 0 {
 		if fast, err := services.ListInstalledAppsFast(bgCtx, m.mux, dev); err == nil {
 			for _, a := range fast {
@@ -603,6 +618,9 @@ func (m *Manager) warmAppSizesAsync(dev usbmux.AttachedDevice, seedApps []servic
 		m.appsCache[dev.UDID] = cachedAppsEntry{apps: merged, fetchedAt: time.Now()}
 		m.mu.Unlock()
 
+		if done {
+			publishedDone = true
+		}
 		m.server.Publish("event.apps.progress", AppsProgressEvent{
 			UDID:         dev.UDID,
 			Apps:         merged,
@@ -621,6 +639,7 @@ func (m *Manager) warmAppSizesAsync(dev usbmux.AttachedDevice, seedApps []servic
 	}
 	m.mu.Unlock()
 	m.savePersistedApps(dev.UDID, apps)
+	publishedDone = true
 	m.server.Publish("event.apps.progress", AppsProgressEvent{
 		UDID:         dev.UDID,
 		Apps:         apps,

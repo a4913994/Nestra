@@ -153,7 +153,17 @@ public struct AppManagerView: View {
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
                 compactTwoRowHeader
-                NestHairlineDivider()
+                ZStack(alignment: .bottom) {
+                    NestHairlineDivider()
+                    if let frac = store.appsScanFraction {
+                        NestLiquidProgressHairline(progress: frac, isCompleting: false)
+                            .transition(.opacity)
+                    } else if store.appsSyncJustFinished {
+                        NestLiquidProgressHairline(progress: 1.0, isCompleting: true)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: store.appsScanFraction != nil || store.appsSyncJustFinished)
 
                 // Master-Detail Split in List mode; 100% Full-Width Canvas in Home Screen mode (Inspector slides in on demand!)
                 HStack(spacing: 0) {
@@ -345,10 +355,21 @@ public struct AppManagerView: View {
                     Text("应用")
                         .font(NestFont.pageTitle)
                         .foregroundStyle(NestColors.textPrimary)
-                    Text(totalAllAppsBytes > 0 ? "\(store.apps.count) 个 · \(ByteFormat.gbString(totalAllAppsBytes))" : "\(store.apps.count) 个 · 统计中…")
-                        .font(NestFont.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(NestColors.textTertiary)
+                    if totalAllAppsBytes > 0 {
+                        Text("\(store.apps.count) 个 · \(ByteFormat.gbString(totalAllAppsBytes))")
+                            .font(NestFont.caption)
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .foregroundStyle(NestColors.textTertiary)
+                    } else {
+                        HStack(spacing: 6) {
+                            Text("\(store.apps.count) 个")
+                                .font(NestFont.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(NestColors.textTertiary)
+                            NestStreamingWaveIndicator()
+                        }
+                    }
                 }
 
                 // Inline Mode Switcher mirroring Photos (`时间轴 | 时光机 | 智能去重`)
@@ -407,20 +428,11 @@ public struct AppManagerView: View {
                         Text("本体 \(ByteFormat.gbString(totalStaticBytes)) · 文稿 \(ByteFormat.gbString(totalDynamicBytes)) (\(dynPct)%)")
                             .font(.system(size: 11))
                             .monospacedDigit()
+                            .contentTransition(.numericText())
                             .foregroundStyle(NestColors.textTertiary)
                             .lineLimit(1)
                     }
                     .padding(.leading, 4)
-                }
-
-                if let prog = store.appsScanProgress {
-                    HStack(spacing: 4) {
-                        ProgressView().controlSize(.mini)
-                        Text("\(prog.scanned)/\(prog.total)")
-                            .font(.system(size: 11, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(NestColors.persimmon)
-                    }
                 }
 
                 Spacer(minLength: 8)
@@ -492,17 +504,36 @@ public struct AppManagerView: View {
                         .help("配置远程 nestclean-server 获取下架预警、热更新清理攻略与 Pro 授权")
 
                         if surfaceMode == .list {
+                            let isSyncing = store.appsScanFraction != nil
+                            let justDone = store.appsSyncJustFinished
                             Button {
                                 Task { await store.refreshAppsList() }
                             } label: {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(NestColors.textSecondary)
-                                    .frame(width: NestControlHeight.sm, height: NestControlHeight.sm)
-                                    .nestLiquidGlassCircle(interactive: true)
+                                ZStack {
+                                    Image(systemName: justDone ? "checkmark" : "arrow.clockwise")
+                                        .font(.system(size: 11, weight: justDone ? .bold : .medium))
+                                        .foregroundStyle(justDone ? NestColors.celadon : (isSyncing ? NestColors.persimmon : NestColors.textSecondary))
+                                        .contentTransition(.symbolEffect(.replace))
+                                        .rotationEffect(.degrees(!reduceMotion && isSyncing ? 360 : 0))
+                                        .animation(
+                                            !reduceMotion && isSyncing
+                                                ? .linear(duration: 1.6).repeatForever(autoreverses: false)
+                                                : .default,
+                                            value: isSyncing
+                                        )
+                                }
+                                .frame(width: NestControlHeight.sm, height: NestControlHeight.sm)
+                                .nestLiquidGlassCircle(interactive: true)
+                                .overlay {
+                                    if let frac = store.appsScanFraction {
+                                        NestCircularProgressRing(progress: frac, isCompleted: false)
+                                    } else if justDone {
+                                        NestCircularProgressRing(progress: 1.0, isCompleted: true)
+                                    }
+                                }
                             }
                             .buttonStyle(.plain)
-                            .help("刷新应用列表")
+                            .help(isSyncing ? "正在实时同步应用体积" : "刷新应用列表")
                         }
                     }
                 }
@@ -715,7 +746,7 @@ public struct AppManagerView: View {
                     .foregroundStyle(NestColors.textTertiary)
                     .lineLimit(1)
 
-                // 2-Segment Proportional Bar: Binary (`systemSlate`) + Documents & Cache (`sand`)
+                // 2-Segment Proportional Bar: Binary (`systemSlate`) + Documents & Cache (`sand`) — or soft shimmer while streaming!
                 if app.totalDiskBytes > 0 {
                     GeometryReader { geo in
                         let w = geo.size.width
@@ -734,19 +765,32 @@ public struct AppManagerView: View {
                                 }
                             }
                             .frame(maxWidth: max(4, w * totalFrac), alignment: .leading)
+                            .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: app.totalDiskBytes)
                         }
                     }
                     .frame(maxWidth: 196)
                     .frame(height: 3)
                     .padding(.top, 1)
+                } else if store.appsScanFraction != nil {
+                    NestShimmerBar(width: 112, height: 3)
+                        .padding(.top, 1)
                 }
             }
 
             Spacer()
 
-            Text(app.totalDiskBytes > 0 ? ByteFormat.gbString(app.totalDiskBytes) : "统计中")
-                .font(NestFont.rowMetric)
-                .foregroundStyle(NestColors.textPrimary)
+            if app.totalDiskBytes > 0 {
+                Text(ByteFormat.gbString(app.totalDiskBytes))
+                    .font(NestFont.rowMetric)
+                    .contentTransition(.numericText())
+                    .foregroundStyle(NestColors.textPrimary)
+            } else if store.appsScanFraction != nil {
+                NestShimmerBar(width: 48, height: 12)
+            } else {
+                Text("—")
+                    .font(NestFont.rowMetric)
+                    .foregroundStyle(NestColors.textTertiary)
+            }
         }
         .padding(.leading, 8)
         .padding(.trailing, 14)
@@ -801,9 +845,9 @@ public struct AppManagerView: View {
         NestGlassGroup(spacing: 10) {
             HStack(spacing: 14) {
                 HStack(spacing: 8) {
-                    if let progressText = store.batchUninstallProgressText {
-                        ProgressView().controlSize(.mini)
-                        Text(progressText)
+                    if let appName = store.batchUninstallCurrentAppName {
+                        NestStreamingWaveIndicator(tint: NestColors.coral)
+                        Text("正在卸载「\(appName)」")
                             .font(NestFont.captionMedium)
                             .foregroundStyle(NestColors.textPrimary)
                     } else {
@@ -846,6 +890,12 @@ public struct AppManagerView: View {
             }
             .padding(.horizontal, 18)
             .frame(height: NestControlHeight.lg)
+            .overlay(alignment: .bottom) {
+                if let frac = store.batchUninstallFraction {
+                    NestLiquidProgressHairline(progress: frac, isCompleting: false, tint: NestColors.coral)
+                        .padding(.horizontal, 16)
+                }
+            }
             .nestLiquidGlassCapsule(darkOverlay: scheme == .dark)
             .shadow(color: .black.opacity(scheme == .dark ? 0.44 : 0.14), radius: 22, y: 10)
         }

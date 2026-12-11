@@ -176,6 +176,11 @@ public final class NestCleanAppStore {
     public var preferredMediaBucket: CleanupBucket?
     public private(set) var apps: [InstalledApp] = []
     public private(set) var appsScanProgress: (scanned: Int, total: Int)?
+    public private(set) var appsSyncJustFinished = false
+    public var appsScanFraction: Double? {
+        guard let prog = appsScanProgress, prog.total > 0 else { return nil }
+        return max(0.08, min(0.98, Double(prog.scanned) / Double(prog.total)))
+    }
     public private(set) var homeScreenLayout: HomeScreenLayout?
     public private(set) var homeScreenPreviewLayout: HomeScreenLayout?
     public private(set) var homeScreenPreviewMode: String?
@@ -201,6 +206,8 @@ public final class NestCleanAppStore {
     public var highlightedHomeScreenBundleID: String?
     public private(set) var uninstallingBundleID: String?
     public private(set) var batchUninstallProgressText: String?
+    public private(set) var batchUninstallFraction: Double?
+    public private(set) var batchUninstallCurrentAppName: String?
     public var selectedFileEntryID: String?
     public var showInspector = false
     public var showHardwareReport = false
@@ -1635,7 +1642,21 @@ public final class NestCleanAppStore {
                           let ev = try? note.decodeParams(AppsProgressEvent.self) {
                     if self.overview?.device.udid == ev.udid || self.overview == nil {
                         self.apps = ev.apps
-                        self.appsScanProgress = ev.done ? nil : (ev.scannedCount, ev.totalCount)
+                        if ev.done {
+                            let hadActiveScan = self.appsScanProgress != nil
+                            self.appsScanProgress = nil
+                            if hadActiveScan {
+                                self.appsSyncJustFinished = true
+                                Task { [weak self] in
+                                    try? await Task.sleep(for: .milliseconds(1200))
+                                    guard let self, self.appsScanProgress == nil else { return }
+                                    self.appsSyncJustFinished = false
+                                }
+                            }
+                        } else {
+                            self.appsSyncJustFinished = false
+                            self.appsScanProgress = (ev.scannedCount, ev.totalCount)
+                        }
                         self.rebuildMissionPlan()
                     }
                 }
@@ -2536,11 +2557,17 @@ public final class NestCleanAppStore {
     public func batchUninstallStagedApps() async {
         let targets = stagedApps
         guard !targets.isEmpty else { return }
-        defer { batchUninstallProgressText = nil }
+        defer {
+            batchUninstallProgressText = nil
+            batchUninstallFraction = nil
+            batchUninstallCurrentAppName = nil
+        }
         var removedCount = 0
         var reclaimedBytes: Int64 = 0
         for (idx, app) in targets.enumerated() {
-            batchUninstallProgressText = "正在卸载 (\(idx + 1)/\(targets.count))：\(app.name)…"
+            batchUninstallCurrentAppName = app.name
+            batchUninstallFraction = Double(idx + 1) / Double(max(1, targets.count))
+            batchUninstallProgressText = "正在卸载「\(app.name)」…"
             await uninstallApp(app, refreshAfter: false)
             if !apps.contains(where: { $0.bundleID == app.bundleID }) {
                 removedCount += 1

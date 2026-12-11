@@ -12,6 +12,7 @@ import SwiftUI
 /// 4. Frameless 3-column precision telemetry strip at bottom
 public struct SpaceTriageHomeView: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let store: NestCleanAppStore
     let onSwitchTab: (WorkspaceTab) -> Void
 
@@ -229,14 +230,24 @@ public struct SpaceTriageHomeView: View {
                     .font(NestFont.rowTitle)
                     .foregroundStyle(NestColors.textPrimary)
 
-                if let prog = store.appsScanProgress {
-                    HStack(spacing: 5) {
-                        ProgressView().controlSize(.mini)
-                        Text("正在实时核对体积 \(prog.scanned)/\(prog.total)…")
+                if store.appsScanFraction != nil {
+                    HStack(spacing: 6) {
+                        NestStreamingWaveIndicator()
+                        Text("同步体积中")
                             .font(NestFont.caption)
-                            .monospacedDigit()
                             .foregroundStyle(NestColors.textTertiary)
                     }
+                    .transition(.opacity)
+                } else if store.appsSyncJustFinished {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(NestColors.celadon)
+                        Text("已核对")
+                            .font(NestFont.caption)
+                            .foregroundStyle(NestColors.celadon)
+                    }
+                    .transition(.opacity)
                 }
 
                 Spacer()
@@ -253,6 +264,18 @@ public struct SpaceTriageHomeView: View {
                 }
                 .buttonStyle(.plain)
             }
+
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: store.appsScanFraction != nil || store.appsSyncJustFinished)
+
+                if let frac = store.appsScanFraction {
+                    NestLiquidProgressHairline(progress: frac, isCompleting: false)
+                        .clipShape(Capsule())
+                        .transition(.opacity)
+                } else if store.appsSyncJustFinished {
+                    NestLiquidProgressHairline(progress: 1.0, isCompleting: true)
+                        .clipShape(Capsule())
+                        .transition(.opacity)
+                }
 
             if top6.isEmpty {
                 HStack(spacing: 10) {

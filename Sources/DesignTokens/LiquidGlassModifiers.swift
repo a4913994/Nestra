@@ -448,3 +448,155 @@ public extension View {
         modifier(NestScrollEdgeFadeModifier(topFade: top, bottomFade: bottom))
     }
 }
+
+// MARK: - Streaming Motion Primitives (Zero Raw Fractions, Zero Idle CPU when unmounted, 100% reduceMotion-safe!)
+
+/// Safari/Linear-grade 2pt luminous hairline progress sweep along a toolbar divider:
+/// - Smoothly fills with a traveling specular highlight while streaming
+/// - Flashes Celadon completion glow when `isCompleting == true`
+/// - Mount ONLY while active/completing so settled idle CPU stays strictly 0.0%!
+public struct NestLiquidProgressHairline: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let progress: Double
+    let isCompleting: Bool
+    let tint: Color
+
+    @State private var shimmerOffset: CGFloat = -0.3
+
+    public init(progress: Double, isCompleting: Bool = false, tint: Color = NestColors.persimmon) {
+        self.progress = progress
+        self.isCompleting = isCompleting
+        self.tint = tint
+    }
+
+    public var body: some View {
+        let clamped = max(0.06, min(1.0, isCompleting ? 1.0 : progress))
+        let activeColor = isCompleting ? NestColors.celadon : tint
+
+        GeometryReader { geo in
+            let fillW = max(18, geo.size.width * CGFloat(clamped))
+            ZStack(alignment: .leading) {
+                Rectangle()
+                    .fill(activeColor.opacity(0.12))
+                ZStack(alignment: .leading) {
+                    LinearGradient(
+                        colors: [activeColor.opacity(0.75), activeColor],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    if !reduceMotion && !isCompleting {
+                        LinearGradient(
+                            colors: [.clear, Color.white.opacity(0.65), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: 72)
+                        .offset(x: shimmerOffset * fillW)
+                    }
+                }
+                .frame(width: fillW)
+                .clipShape(Capsule(style: .continuous))
+                .shadow(color: activeColor.opacity(0.45), radius: 4, y: 0)
+                .animation(reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.88), value: clamped)
+            }
+        }
+        .frame(height: 2)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.linear(duration: 1.25).repeatForever(autoreverses: false)) {
+                shimmerOffset = 1.15
+            }
+        }
+    }
+}
+
+/// Sleek circular progress arc wrapping a 28×28 Liquid Glass circle button while streaming.
+public struct NestCircularProgressRing: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let progress: Double
+    let isCompleted: Bool
+    let tint: Color
+
+    public init(progress: Double, isCompleted: Bool = false, tint: Color = NestColors.persimmon) {
+        self.progress = progress
+        self.isCompleted = isCompleted
+        self.tint = tint
+    }
+
+    public var body: some View {
+        let clamped = max(0.08, min(1.0, isCompleted ? 1.0 : progress))
+        let color = isCompleted ? NestColors.celadon : tint
+        Circle()
+            .trim(from: 0, to: CGFloat(clamped))
+            .stroke(color, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
+            .rotationEffect(.degrees(-90))
+            .padding(1)
+            .shadow(color: color.opacity(0.45), radius: 2.5)
+            .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88), value: clamped)
+    }
+}
+
+/// 3-bar fluid wave indicator replacing raw "10/40" counters in section headers (zero CPU when unmounted).
+public struct NestStreamingWaveIndicator: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let tint: Color
+    @State private var pulsing = false
+
+    public init(tint: Color = NestColors.persimmon) {
+        self.tint = tint
+    }
+
+    public var body: some View {
+        HStack(spacing: 2.2) {
+            ForEach(0..<3, id: \.self) { idx in
+                let activeHeight: CGFloat = idx == 1 ? 10 : 7
+                let restHeight: CGFloat = idx == 1 ? 4 : 5
+                Capsule(style: .continuous)
+                    .fill(tint.opacity(0.85))
+                    .frame(width: 2.2, height: reduceMotion ? 7 : (pulsing ? activeHeight : restHeight))
+                    .animation(
+                        reduceMotion
+                            ? nil
+                            : .easeInOut(duration: 0.55)
+                                .repeatForever(autoreverses: true)
+                                .delay(Double(idx) * 0.14),
+                        value: pulsing
+                    )
+            }
+        }
+        .frame(height: 11)
+        .onAppear {
+            if !reduceMotion { pulsing = true }
+        }
+    }
+}
+
+/// Soft breathing skeleton shimmer capsule replacing static "统计中" text while sizes stream in.
+public struct NestShimmerBar: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let width: CGFloat
+    let height: CGFloat
+    @State private var glow = false
+
+    public init(width: CGFloat = 46, height: CGFloat = 11) {
+        self.width = width
+        self.height = height
+    }
+
+    public var body: some View {
+        Capsule(style: .continuous)
+            .fill(
+                scheme == .dark
+                    ? Color.white.opacity(reduceMotion ? 0.10 : (glow ? 0.16 : 0.07))
+                    : Color.black.opacity(reduceMotion ? 0.08 : (glow ? 0.13 : 0.05))
+            )
+            .frame(width: width, height: height)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
+                    glow = true
+                }
+            }
+    }
+}
