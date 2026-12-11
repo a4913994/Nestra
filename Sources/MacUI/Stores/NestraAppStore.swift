@@ -1652,6 +1652,8 @@ public final class NestraAppStore {
 
     public func shutdown() async {
         transactionTask?.cancel()
+        connectionEvalTask?.cancel()
+        connectionEvalTask = nil
         notificationTask?.cancel()
         notificationTask = nil
         trustPollTask?.cancel()
@@ -1838,10 +1840,15 @@ public final class NestraAppStore {
         }
     }
 
-    public func acceptSafetyPledgeAndContinue() {
+    private var connectionEvalTask: Task<Void, Never>?
+
+    public func acceptSafetyPledgeAndContinue(autoEvaluateConnection: Bool = true) {
         hasCompletedOnboarding = true
         handshakePhase = .waitingForCable
-        Task { await evaluateConnectionState() }
+        if autoEvaluateConnection {
+            connectionEvalTask?.cancel()
+            connectionEvalTask = Task { await evaluateConnectionState() }
+        }
     }
 
     public func enterSandboxPreview() async {

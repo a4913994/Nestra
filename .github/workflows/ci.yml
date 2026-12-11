@@ -36,5 +36,12 @@ jobs:
           CGO_ENABLED=0 go build -o ../build/nestra-daemon ./cmd/nestra-daemon
           CGO_ENABLED=0 go test -v ./...
 
-      - name: Run Swift package build & tests
-        run: swift test
+      - name: Build Swift package & tests
+        run: swift build --build-tests
+
+      - name: Run Swift unit & E2E tests
+        run: |
+          swift test --skip-build --filter MacUITests
+          swift test --skip-build --filter NativeBridgesTests
+          swift test --skip-build --filter MediaEngineTests
+          swift test --skip-build --filter IPCClientTests

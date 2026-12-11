@@ -19,7 +19,7 @@ final class AppStoreTests: XCTestCase {
         XCTAssertEqual(store.handshakePhase, .welcomePledge)
         XCTAssertFalse(store.isSandboxPreview)
 
-        store.acceptSafetyPledgeAndContinue()
+        store.acceptSafetyPledgeAndContinue(autoEvaluateConnection: false)
         XCTAssertTrue(store.hasCompletedOnboarding)
         XCTAssertEqual(store.handshakePhase, .waitingForCable)
         await store.shutdown()
