@@ -235,7 +235,7 @@ public struct HomeScreenWorkspaceView: View {
                             Image(systemName: store.showHomeScreenWallpaper ? "photo.fill" : "photo")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(store.showHomeScreenWallpaper ? NestColors.persimmon : NestColors.textSecondary)
-                            Text("真机壁纸")
+                            Text(L("真机壁纸", "Wallpaper"))
                                 .lineLimit(1)
                                 .fixedSize()
                         }
@@ -263,7 +263,7 @@ public struct HomeScreenWorkspaceView: View {
                             Image(systemName: "folder.badge.plus")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(NestColors.cobalt)
-                            Text("新建文件夹")
+                            Text(L("新建文件夹", "New Folder"))
                                 .lineLimit(1)
                                 .fixedSize()
                         }
@@ -303,7 +303,7 @@ public struct HomeScreenWorkspaceView: View {
                             Image(systemName: "sparkles")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(NestColors.persimmon)
-                            Text("智能整理")
+                            Text(L("智能整理", "Organize"))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .lineLimit(1)
                                 .fixedSize()
@@ -327,7 +327,7 @@ public struct HomeScreenWorkspaceView: View {
                             Image(systemName: store.homeScreenJustSavedPulse ? "checkmark.circle.fill" : "clock.arrow.circlepath")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(store.homeScreenJustSavedPulse ? NestColors.celadon : NestColors.textSecondary)
-                            Text("还原点")
+                            Text(L("还原点", "Snapshots"))
                                 .lineLimit(1)
                                 .fixedSize()
                             if !store.homeScreenSnapshots.isEmpty {
@@ -567,7 +567,7 @@ public struct HomeScreenWorkspaceView: View {
                         } else {
                             Image(systemName: "iphone.and.arrow.forward").font(.system(size: 10.5))
                         }
-                        Text(store.isApplyingHomeScreen ? "正在写入…" : "应用到 iPhone")
+                        Text(store.isApplyingHomeScreen ? L("正在写入…", "Applying…") : L("应用到 iPhone", "Apply to iPhone"))
                     }
                 }
                 .buttonStyle(NestPrimaryButtonStyle(compact: true))

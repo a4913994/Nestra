@@ -57,7 +57,7 @@ public struct MenuBarPopoverView: View {
                 Spacer()
                 HStack(spacing: 5) {
                     NestStatusGlowDot(store.overview != nil ? NestColors.celadon : NestColors.amber)
-                    Text(store.overview != nil ? "已连接" : "等待")
+                    Text(store.overview != nil ? L("已连接", "Connected") : L("等待", "Waiting"))
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(NestColors.textSecondary)
                 }
@@ -75,11 +75,11 @@ public struct MenuBarPopoverView: View {
                 // 4. Real 2×2 Quick Actions Grid (Zero Fake Buttons!)
                 VStack(spacing: 7) {
                     HStack(spacing: 7) {
-                        quickActionTile(icon: "sparkles", tint: NestColors.persimmon, title: "双端清理", subtitle: "iPhone + Mac") {
+                        quickActionTile(icon: "sparkles", tint: NestColors.persimmon, title: L("双端清理", "Dual Cleaner"), subtitle: "iPhone + Mac") {
                             store.router.navigate(to: .cleanup)
                             onOpenMainWindow()
                         }
-                        quickActionTile(icon: "photo.on.rectangle.angled", tint: NestColors.cobalt, title: "照片去重", subtitle: "相似/连拍/大视频") {
+                        quickActionTile(icon: "photo.on.rectangle.angled", tint: NestColors.cobalt, title: L("照片去重", "Photo Dedupe"), subtitle: L("相似/连拍/大视频", "Similar & Videos")) {
                             store.router.navigate(to: .photos(.duplicates))
                             onOpenMainWindow()
                         }
@@ -88,12 +88,12 @@ public struct MenuBarPopoverView: View {
                         quickActionTile(
                             icon: store.isRunningBackup ? "arrow.triangle.2.circlepath" : "archivebox",
                             tint: NestColors.celadon,
-                            title: store.isRunningBackup ? "归档中…" : "资料快照",
-                            subtitle: "清单/主屏/诊断"
+                            title: store.isRunningBackup ? L("归档中…", "Archiving…") : L("资料快照", "Archive Data"),
+                            subtitle: L("清单/主屏/诊断", "Apps & Layout")
                         ) {
                             Task { await store.runIncrementalBackup() }
                         }
-                        quickActionTile(icon: "checkmark.shield", tint: NestColors.amber, title: "验机与崩溃", subtitle: "MDM/闪退/日志") {
+                        quickActionTile(icon: "checkmark.shield", tint: NestColors.amber, title: L("验机与崩溃", "Diagnostics"), subtitle: L("MDM/闪退/日志", "MDM & Crashes")) {
                             store.showHardwareReport = true
                             onOpenMainWindow()
                         }
@@ -160,7 +160,7 @@ public struct MenuBarPopoverView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "macwindow").font(.system(size: 11))
-                    Text("打开 NestClean 主窗口")
+                    Text(L("打开 NestClean 主窗口", "Open NestClean"))
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -176,7 +176,7 @@ public struct MenuBarPopoverView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "gearshape").font(.system(size: 10.5))
-                        Text("设置…")
+                        Text(L("设置…", "Settings…"))
                     }
                     .font(NestFont.caption)
                     .foregroundStyle(NestColors.textSecondary)
@@ -185,7 +185,7 @@ public struct MenuBarPopoverView: View {
 
                 Spacer()
 
-                Button("刷新") {
+                Button(L("刷新", "Refresh")) {
                     Task { await store.evaluateConnectionState() }
                 }
                 .buttonStyle(.plain)
@@ -194,7 +194,7 @@ public struct MenuBarPopoverView: View {
 
                 Text("·").foregroundStyle(NestColors.textTertiary)
 
-                Button("退出") {
+                Button(L("退出", "Quit")) {
                     NSApp.terminate(nil)
                 }
                 .buttonStyle(.plain)

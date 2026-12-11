@@ -154,40 +154,6 @@ public struct NestCleanRootView: View {
                 .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
 
-            if store.showLicenseModal {
-                Color.black.opacity(resolvedScheme == .dark ? 0.48 : 0.22)
-                    .ignoresSafeArea()
-                    .transition(.opacity)
-                    .onTapGesture {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 1.0)) {
-                            store.showLicenseModal = false
-                        }
-                    }
-                LicenseModalView(store: store) {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 1.0)) {
-                        store.showLicenseModal = false
-                    }
-                }
-                .transition(.scale(scale: 0.96).combined(with: .opacity))
-            }
-
-            if store.showUpdateNoticeModal {
-                Color.black.opacity(resolvedScheme == .dark ? 0.48 : 0.22)
-                    .ignoresSafeArea()
-                    .transition(.opacity)
-                    .onTapGesture {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0)) {
-                            store.showUpdateNoticeModal = false
-                        }
-                    }
-                UpdateNoticeModalView(store: store) {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0)) {
-                        store.showUpdateNoticeModal = false
-                    }
-                }
-                .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
-            }
-
             // Instant 0ms ⌘K Command Palette
             if store.showCommandPalette {
                 Color.black.opacity(resolvedScheme == .dark ? 0.42 : 0.20)
@@ -219,16 +185,19 @@ public struct NestCleanRootView: View {
         }
         .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0), value: store.showHardwareReport)
         .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0), value: store.showBatteryHealthModal)
-        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 1.0), value: store.showUpdateNoticeModal)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: store.lightboxMediaPath != nil)
         .preferredColorScheme(effectiveColorScheme)
-        .alert("确认安全重启此 iPhone？", isPresented: $showConfirmRestartDevice) {
-            Button("取消", role: .cancel) {}
-            Button("立即重启", role: .destructive) {
+        .alert(L("确认安全重启此 iPhone？", "Restart This iPhone?"), isPresented: $showConfirmRestartDevice) {
+            Button(L("取消", "Cancel"), role: .cancel) {}
+            Button(L("立即重启", "Restart Now"), role: .destructive) {
                 Task { await store.restartConnectedDevice() }
             }
         } message: {
-            Text("将通过 Apple 原生诊断协议安全重启「\(store.overview?.device.name ?? "iPhone")」，重启期间 USB 连接会短暂断开约 30 秒。")
+            let devName = store.overview?.device.name ?? "iPhone"
+            Text(L(
+                "将通过 Apple 原生诊断协议安全重启「\(devName)」，重启期间 USB 连接会短暂断开约 30 秒。",
+                "NestClean will safely restart \"\(devName)\" via Apple Diagnostics Relay. USB connection will pause for ~30 seconds."
+            ))
         }
         .focusedSceneValue(\.activeWorkspaceTab, tabBinding)
         .onKeyPress(.escape) {
@@ -246,14 +215,6 @@ public struct NestCleanRootView: View {
             }
             if store.showPhotoDeleteHandoffModal {
                 store.showPhotoDeleteHandoffModal = false
-                return .handled
-            }
-            if store.showUpdateNoticeModal {
-                store.showUpdateNoticeModal = false
-                return .handled
-            }
-            if store.showLicenseModal {
-                store.showLicenseModal = false
                 return .handled
             }
             if store.lightboxMediaPath != nil {
@@ -444,13 +405,13 @@ public struct NestCleanRootView: View {
                         Menu {
                             let physicalDevices = store.connectedDevices
                             if physicalDevices.count > 1 {
-                                Section("切换已连接设备") {
+                                Section(L("切换已连接设备", "Switch Connected Device")) {
                                     ForEach(physicalDevices, id: \.udid) { dev in
                                         Button {
                                             Task { await store.switchActiveDevice(udid: dev.udid) }
                                         } label: {
                                             HStack {
-                                                Text("\(dev.name)（\(dev.modelName)）")
+                                                Text("\(dev.name) (\(dev.modelName))")
                                                 if store.overview?.device.udid == dev.udid {
                                                     Image(systemName: "checkmark")
                                                 }
@@ -461,48 +422,47 @@ public struct NestCleanRootView: View {
                                 Divider()
                             }
 
-                            Button("硬件验机与描述文件审计…") {
+                            Button(L("硬件验机与描述文件审计…", "Hardware Inspection & Profiles…")) {
                                 store.showHardwareReport = true
                             }
-                            Button("电池深度健康档案…") {
+                            Button(L("电池深度健康档案…", "Battery Health Archive…")) {
                                 store.showBatteryHealthModal = true
                             }
-                            Button(store.hasNewerVersionAvailable ? "发现新版本 — 查看更新…" : "检查客户端更新…") {
-                                Task { await store.checkForUpdates(silent: false) }
-                            }
-                            Button("重新检测连接") {
+                            Button(L("重新检测连接", "Refresh Connection")) {
                                 Task { await store.evaluateConnectionState() }
                             }
                             if let ov = store.overview, !ov.device.isDemo {
                                 Divider()
                                 let wifiOn = ov.device.wifiSyncEnabled ?? false
-                                Button(wifiOn ? "关闭 Wi-Fi 无线连接" : "开启 Wi-Fi 无线连接（免线可读）") {
+                                Button(wifiOn
+                                       ? L("关闭 Wi-Fi 无线连接", "Disable Wi-Fi Sync")
+                                       : L("开启 Wi-Fi 无线连接（免线可读）", "Enable Wi-Fi Sync")) {
                                     Task { await store.toggleWifiSync(!wifiOn) }
                                 }
-                                Button("安全重启 iPhone…", role: .destructive) {
+                                Button(L("安全重启 iPhone…", "Restart iPhone…"), role: .destructive) {
                                     showConfirmRestartDevice = true
                                 }
                             }
                             if !store.rememberedDevices.isEmpty {
                                 Divider()
-                                Section("历史设备") {
+                                Section(L("历史设备", "Previous Devices")) {
                                     ForEach(store.rememberedDevices.prefix(4)) { dev in
-                                        Text("\(dev.name)（已清理 \(ByteFormat.gbString(dev.totalReclaimedBytes))）")
+                                        Text("\(dev.name) (\(L("已清理", "Reclaimed")) \(ByteFormat.gbString(dev.totalReclaimedBytes)))")
                                     }
                                 }
                             }
                             Divider()
                             if store.isSandboxPreview {
-                                Button("退出体验模式") {
+                                Button(L("退出体验模式", "Exit Preview Mode")) {
                                     Task { await store.exitSandboxPreview() }
                                 }
                             } else {
-                                Button("进入体验模式") {
+                                Button(L("进入体验模式", "Enter Preview Mode")) {
                                     Task { await store.enterSandboxPreview() }
                                 }
                             }
                         } label: {
-                            Text(store.overview?.device.name ?? "未连接")
+                            Text(store.overview?.device.name ?? L("未连接", "Not Connected"))
                                 .font(NestFont.captionMedium)
                                 .foregroundStyle(NestColors.textSecondary)
                         }

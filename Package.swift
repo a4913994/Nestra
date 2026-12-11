@@ -37,11 +37,6 @@ let package = Package(
             path: "Sources/MediaEngine"
         ),
         .target(
-            name: "CloudClient",
-            dependencies: ["DeviceModels"],
-            path: "Sources/CloudClient"
-        ),
-        .target(
             name: "MacUI",
             dependencies: [
                 "DesignTokens",
@@ -49,7 +44,6 @@ let package = Package(
                 "IPCClient",
                 "NativeBridges",
                 "MediaEngine",
-                "CloudClient",
             ],
             path: "Sources/MacUI"
         ),
@@ -82,11 +76,6 @@ let package = Package(
             name: "MacUITests",
             dependencies: ["MacUI", "DeviceModels"],
             path: "Tests/MacUITests"
-        ),
-        .testTarget(
-            name: "CloudClientTests",
-            dependencies: ["CloudClient"],
-            path: "Tests/CloudClientTests"
         ),
     ]
 )

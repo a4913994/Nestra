@@ -1,7 +1,7 @@
 import AppKit
-import CloudClient
 import DesignTokens
 import DeviceModels
+import NativeBridges
 import SwiftUI
 
 /// Right-hand 360pt Master-Detail App Inspector strictly aligned with Duoasa/Liquid-Glass-Design-Spec:
@@ -52,9 +52,9 @@ public struct AppDetailInspectorView: View {
     }
 
     public var body: some View {
-        let cloudInfo = store.cloudAppMetadata[app.bundleID]
-        let storeMeta = cloudInfo?.store
-        let cloudPB = cloudInfo?.playbook
+        let storeMeta = store.localAppStoreMeta[app.bundleID]
+        let localKB = LocalAppKnowledgeBase.lookup(bundleID: app.bundleID, appName: app.name)
+        let isEN = NestL10n.shared.isEnglish
 
         VStack(spacing: 0) {
             ScrollView {
@@ -129,7 +129,7 @@ public struct AppDetailInspectorView: View {
 
                     // 2. Above-the-Fold Compact Decision Ribbon (Data Safety + Home Screen Location)
                     HStack(spacing: 6) {
-                        let (safetyText, safetyColor) = safetySummary(playbook: cloudPB)
+                        let (safetyText, safetyColor) = safetySummary(kb: localKB)
                         HStack(spacing: 5) {
                             NestStatusGlowDot(safetyColor)
                             Text(safetyText)
@@ -156,7 +156,7 @@ public struct AppDetailInspectorView: View {
                         Spacer(minLength: 0)
                     }
 
-                    // 3. Cloud App Store Status Banner (Delisted Warning / Clickable Newer Version + Rating)
+                    // 3. Direct Local App Store Status Banner (Delisted Warning / Clickable Newer Version + Rating)
                     if let storeMeta {
                         if storeMeta.delisted {
                             NestInsetCard(padding: 11, accentStroke: NestColors.amber.opacity(0.45)) {
@@ -164,7 +164,7 @@ public struct AppDetailInspectorView: View {
                                     Image(systemName: "exclamationmark.triangle.fill")
                                         .font(.system(size: 12))
                                         .foregroundStyle(NestColors.amber)
-                                    Text("已从当前区 App Store 下架，卸载后可能无法重新下载！")
+                                    Text(L("已从当前区 App Store 下架，卸载后可能无法重新下载！", "Appears delisted from the App Store — reinstalling may not be possible!"))
                                         .font(NestFont.captionMedium)
                                         .foregroundStyle(NestColors.amber)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -175,7 +175,7 @@ public struct AppDetailInspectorView: View {
                             NestInsetCard(padding: 10) {
                                 HStack(spacing: 7) {
                                     NestStatusGlowDot(NestColors.celadon)
-                                    Text("App Store 最新 v\(latest)\(storeMeta.staleOverYear ? " · 超1年未更" : "")")
+                                    Text(L("App Store 最新 v\(latest)\(storeMeta.staleOverYear ? " · 超1年未更" : "")", "App Store v\(latest)\(storeMeta.staleOverYear ? " · >1yr old" : "")"))
                                         .font(NestFont.caption)
                                         .foregroundStyle(NestColors.textSecondary)
                                         .lineLimit(1)
@@ -194,7 +194,7 @@ public struct AppDetailInspectorView: View {
                                                 .foregroundStyle(NestColors.cobalt)
                                         }
                                         .buttonStyle(.plain)
-                                        .help("在浏览器中查看 App Store 页面")
+                                        .help(L("在浏览器中查看 App Store 页面", "Open App Store page"))
                                     }
                                 }
                             }
@@ -205,15 +205,15 @@ public struct AppDetailInspectorView: View {
                     NestInsetCard(padding: 14) {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(alignment: .firstTextBaseline) {
-                                Text("空间占用拆解")
+                                Text(L("空间占用拆解", "Storage Breakdown"))
                                     .font(NestFont.captionMedium)
                                     .foregroundStyle(NestColors.textTertiary)
                                 if app.staticDiskBytes > 0 && app.dynamicDiskBytes > app.staticDiskBytes * 2 {
                                     let ratio = Double(app.dynamicDiskBytes) / Double(app.staticDiskBytes)
-                                    NestGlassMicroBadge(String(format: "文稿 %.1f×", ratio), tint: NestColors.persimmon)
+                                    NestGlassMicroBadge(L(String(format: "文稿 %.1f×", ratio), String(format: "Data %.1f×", ratio)), tint: NestColors.persimmon)
                                 }
                                 Spacer()
-                                Text(app.totalDiskBytes > 0 ? ByteFormat.gbString(app.totalDiskBytes) : "统计中")
+                                Text(app.totalDiskBytes > 0 ? ByteFormat.gbString(app.totalDiskBytes) : L("统计中", "Calculating"))
                                     .font(.system(size: 17, weight: .semibold).monospacedDigit())
                                     .contentTransition(.numericText())
                                     .foregroundStyle(NestColors.textPrimary)
@@ -243,8 +243,8 @@ public struct AppDetailInspectorView: View {
                                 .clipShape(Capsule())
 
                                 VStack(spacing: 6) {
-                                    breakdownRow(color: NestColors.systemSlate.opacity(0.75), label: "程序本体（重装即可恢复）", value: ByteFormat.gbString(app.staticDiskBytes))
-                                    breakdownRow(color: NestColors.sand, label: "文稿与缓存（占 \(dataRatioPct)%）", value: ByteFormat.gbString(app.dynamicDiskBytes))
+                                    breakdownRow(color: NestColors.systemSlate.opacity(0.75), label: L("程序本体（重装即可恢复）", "App Binary (Reinstallable)"), value: ByteFormat.gbString(app.staticDiskBytes))
+                                    breakdownRow(color: NestColors.sand, label: L("文稿与缓存（占 \(dataRatioPct)%）", "Documents & Cache (\(dataRatioPct)%)"), value: ByteFormat.gbString(app.dynamicDiskBytes))
                                 }
                             }
                         }
@@ -255,11 +255,21 @@ public struct AppDetailInspectorView: View {
                         sharedDocumentsManagerCard
                     }
 
-                    // 6. Tailored Cleanup Playbook (Cloud Hot-Updated first, offline fallback)
-                    if let cloudPB {
-                        playbookCard(title: cloudPB.title, steps: cloudPB.steps, isCloud: true, dataSafety: cloudPB.dataSafety)
-                    } else if let playbook = Self.cleanupPlaybook(for: app) {
-                        playbookCard(title: playbook.title, steps: playbook.steps, isCloud: false, dataSafety: app.hasICloudSync ? "cloud_safe" : nil)
+                    // 6. Rich 100% Local App Encyclopedia Playbook (70+ apps, Bilingual!)
+                    if let kb = localKB {
+                        playbookCard(
+                            title: isEN ? kb.playbookTitleEN : kb.playbookTitleZH,
+                            bloatReason: isEN ? kb.bloatReasonEN : kb.bloatReasonZH,
+                            steps: isEN ? kb.playbookStepsEN : kb.playbookStepsZH,
+                            hasLocalKB: true
+                        )
+                    } else if let playbook = Self.genericCleanupPlaybook(for: app) {
+                        playbookCard(
+                            title: playbook.title,
+                            bloatReason: nil,
+                            steps: playbook.steps,
+                            hasLocalKB: false
+                        )
                     }
 
                     // 7. Collapsible Technical Specs Inset Card (`components.md §4`: `44pt` disclosure header + 180° chevron)
@@ -279,7 +289,7 @@ public struct AppDetailInspectorView: View {
                                             .font(.system(size: 10.5, weight: .semibold))
                                             .foregroundStyle(NestColors.cobalt)
                                     }
-                                    Text("技术规格与容器详情")
+                                    Text(L("技术规格与容器详情", "Technical Specs & Containers"))
                                         .font(NestFont.captionMedium)
                                         .foregroundStyle(NestColors.textPrimary)
                                     Spacer()
@@ -296,30 +306,30 @@ public struct AppDetailInspectorView: View {
 
                             if isTechSpecsExpanded {
                                 NestInsetHairline()
-                                specRow("主屏位置", store.homeScreenLocationLabel(for: app.bundleID))
+                                specRow(L("主屏位置", "Home Screen"), store.homeScreenLocationLabel(for: app.bundleID))
                                 NestInsetHairline()
-                                specRow("iCloud 数据同步", app.hasICloudSync ? "已启用 iCloud 容器" : "仅本地沙盒")
-                                if let seller = storeMeta?.sellerName, !seller.isEmpty {
+                                specRow(L("iCloud 数据同步", "iCloud Sync"), app.hasICloudSync ? L("已启用 iCloud 容器", "iCloud Container Enabled") : L("仅本地沙盒", "Local Sandbox Only"))
+                                if let devLabel = (isEN ? localKB?.developerEN : localKB?.developerZH) ?? storeMeta?.sellerName, !devLabel.isEmpty {
                                     NestInsetHairline()
-                                    specRow("开发商", seller)
+                                    specRow(L("开发商", "Developer"), devLabel)
                                 }
                                 if !app.minimumOSVersion.isEmpty {
                                     NestInsetHairline()
-                                    specRow("最低系统要求", "iOS \(app.minimumOSVersion)")
+                                    specRow(L("最低系统要求", "Minimum iOS"), "iOS \(app.minimumOSVersion)")
                                 }
                                 if !app.builtWithSDK.isEmpty {
                                     NestInsetHairline()
-                                    specRow("编译 SDK", app.builtWithSDK)
+                                    specRow(L("编译 SDK", "Built with SDK"), app.builtWithSDK)
                                 }
                                 NestInsetHairline()
-                                specRow("文件共享接口", app.fileSharingEnabled ? "已开放（支持文件管理）" : "未开放（受沙盒保护）")
+                                specRow(L("文件共享接口", "File Sharing"), app.fileSharingEnabled ? L("已开放（支持文件管理）", "Enabled (Manageable)") : L("未开放（受沙盒保护）", "Sandboxed"))
                                 if app.groupContainerCount > 0 {
                                     NestInsetHairline()
-                                    specRow("共享容器组", "\(app.groupContainerCount) 个 App Group")
+                                    specRow(L("共享容器组", "App Groups"), L("\(app.groupContainerCount) 个 App Group", "\(app.groupContainerCount) App Groups"))
                                 }
                                 if !app.signerIdentity.isEmpty {
                                     NestInsetHairline()
-                                    specRow("签名来源", shortSignerLabel(app.signerIdentity))
+                                    specRow(L("签名来源", "Signer"), shortSignerLabel(app.signerIdentity))
                                 }
                             }
                         }
@@ -342,18 +352,18 @@ public struct AppDetailInspectorView: View {
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: "apps.iphone").font(.system(size: 10.5))
-                                    Text("主屏定位")
+                                    Text(L("主屏定位", "Locate"))
                                 }
                             }
                             .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                            .help("跳转到「主屏」并高亮定位此应用")
+                            .help(L("跳转到「主屏」并高亮定位此应用", "Locate and highlight on Home Screen"))
                         } else {
                             Button {} label: {
-                                Text("位于资源库")
+                                Text(L("位于资源库", "App Library"))
                             }
                             .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                             .disabled(true)
-                            .help("此应用已从主屏幕隐藏，仅保存在 App 资源库中")
+                            .help(L("此应用已从主屏幕隐藏，仅保存在 App 资源库中", "Hidden from Home Screen (App Library only)"))
                         }
                     }
 
@@ -364,7 +374,7 @@ public struct AppDetailInspectorView: View {
                             Image(systemName: isStaged ? "checkmark.circle.fill" : "plus.circle")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(isStaged ? NestColors.persimmon : NestColors.textSecondary)
-                            Text(isStaged ? "已勾选" : "批量勾选")
+                            Text(isStaged ? L("已勾选", "Staged") : L("批量勾选", "Stage"))
                         }
                     }
                     .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
@@ -381,7 +391,7 @@ public struct AppDetailInspectorView: View {
                             } else {
                                 Image(systemName: "trash").font(.system(size: 10.5))
                             }
-                            Text(isUninstallingThisApp ? "卸载中…" : "卸载")
+                            Text(isUninstallingThisApp ? L("卸载中…", "Removing…") : L("卸载", "Uninstall"))
                         }
                         .font(NestFont.captionMedium)
                         .foregroundStyle(isUninstallHovered ? Color.white : NestColors.coral)
@@ -550,22 +560,24 @@ public struct AppDetailInspectorView: View {
         return full
     }
 
-    private func safetySummary(playbook: CloudAppPlaybook?) -> (String, Color) {
-        if let safety = playbook?.dataSafety {
+    private func safetySummary(kb: LocalAppKnowledge?) -> (String, Color) {
+        if let safety = kb?.dataSafety {
             switch safety {
-            case "local_only": return ("本地核心数据 · 谨慎卸载", NestColors.amber)
-            case "cloud_safe": return ("云端同步 · 重装安全", NestColors.celadon)
-            default: return ("部分云同步", NestColors.cobalt)
+            case .localOnly: return (L("本地核心数据 · 谨慎卸载", "Local Data · Uninstall Caution"), NestColors.amber)
+            case .cloudSafe: return (L("云端同步 · 重装安全", "Cloud Synced · Safe Reinstall"), NestColors.celadon)
+            case .mixed: return (L("部分云同步", "Partially Cloud Synced"), NestColors.cobalt)
             }
         }
-        return app.hasICloudSync ? ("已接入 iCloud 容器", NestColors.celadon) : ("本地沙盒存储", NestColors.textTertiary)
+        return app.hasICloudSync
+            ? (L("已接入 iCloud 容器", "iCloud Enabled"), NestColors.celadon)
+            : (L("本地沙盒存储", "Local Sandbox"), NestColors.textTertiary)
     }
 
-    private func playbookCard(title: String, steps: String, isCloud: Bool, dataSafety: String?) -> some View {
+    private func playbookCard(title: String, bloatReason: String?, steps: String, hasLocalKB: Bool) -> some View {
         NestInsetCard(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    Image(systemName: isCloud ? "cloud" : "sparkles")
+                    Image(systemName: hasLocalKB ? "book.closed" : "sparkles")
                         .font(.system(size: 11))
                         .foregroundStyle(NestColors.persimmon)
                     Text(title)
@@ -573,9 +585,15 @@ public struct AppDetailInspectorView: View {
                         .foregroundStyle(NestColors.textPrimary)
                         .lineLimit(2)
                     Spacer(minLength: 4)
-                    if isCloud {
-                        NestGlassMicroBadge("云端攻略", tint: NestColors.cobalt)
+                    if hasLocalKB {
+                        NestGlassMicroBadge(L("本地百科", "Local Guide"), tint: NestColors.cobalt)
                     }
+                }
+                if let bloatReason, !bloatReason.isEmpty {
+                    Text(L("主要占用来源：\(bloatReason)", "Main bloat source: \(bloatReason)"))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(NestColors.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(steps)
                     .font(NestFont.caption)
@@ -640,49 +658,14 @@ public struct AppDetailInspectorView: View {
         let steps: String
     }
 
-    private static func cleanupPlaybook(for app: InstalledApp) -> CleanupPlaybook? {
-        let b = app.bundleID.lowercased()
-        let n = app.name.lowercased()
-        if b.contains("tencent.xin") || n == "微信" {
-            return CleanupPlaybook(
-                title: "微信安全瘦身指引（不丢聊天记录）",
-                steps: "1. 在 iPhone 打开微信 →「我」→「设置」→「通用」→「存储空间」；\n2. 先点击「清理缓存」（通常立刻腾出 1–3 GB，不影响任何聊天记录）；\n3. 点击「管理聊天记录」，按体积排序清理群聊视频与历史原图。"
-            )
-        }
-        if b.contains("tencent.ww") || n.contains("企业微信") {
-            return CleanupPlaybook(
-                title: "企业微信瘦身指引",
-                steps: "打开企业微信 →「我」→「设置」→「通用」→「存储空间」→ 清理缓存与旧工作群文件，可快速释放数 GB。"
-            )
-        }
-        if b.contains("aweme") || b.contains("douyin") || n.contains("抖音") {
-            return CleanupPlaybook(
-                title: "抖音极速瘦身指引",
-                steps: "打开抖音 →「我」→ 右上角「≡」→「设置」→「清理占用空间」→ 清理临时文件与离线视频缓存（账号与收藏全部在云端）。"
-            )
-        }
-        if b.contains("xingin") || b.contains("discover") || n.contains("小红书") {
-            return CleanupPlaybook(
-                title: "小红书极速瘦身指引",
-                steps: "打开小红书 →「我」→「设置」→「通用设置」→「存储空间」→ 清理缓存，图片与视频预览缓存可安全清空。"
-            )
-        }
-        if b.contains("alipay") || n.contains("支付宝") {
-            return CleanupPlaybook(
-                title: "支付宝瘦身指引",
-                steps: "打开支付宝 →「我的」→「设置」→「通用」→「存储空间管理」→ 清理缓存与小程序缓存，不影响账单与资产。"
-            )
-        }
-        if b.contains("taobao") || b.contains("360buy") || b.contains("jingdong") || n.contains("淘宝") || n.contains("京东") {
-            return CleanupPlaybook(
-                title: "电商缓存清理指引",
-                steps: "进入 App 内「设置」→「通用 / 清除缓存」；由于订单全在云端，直接卸载重装也可一键清空全部缓存。"
-            )
-        }
+    private static func genericCleanupPlaybook(for app: InstalledApp) -> CleanupPlaybook? {
         if app.dynamicDiskBytes >= 800_000_000 && app.dynamicDiskBytes > app.staticDiskBytes {
             return CleanupPlaybook(
-                title: "文稿与缓存明显偏高",
-                steps: "此应用的文稿与缓存（\(ByteFormat.gbString(app.dynamicDiskBytes))）远超程序本体（\(ByteFormat.gbString(app.staticDiskBytes))）。若账号数据已同步至云端，可在 App 内清理缓存或卸载重装。"
+                title: L("文稿与缓存明显偏高", "High Documents & Cache Ratio"),
+                steps: L(
+                    "此应用的文稿与缓存（\(ByteFormat.gbString(app.dynamicDiskBytes))）远超程序本体（\(ByteFormat.gbString(app.staticDiskBytes))）。若账号数据已同步至云端，可在 App 内清理缓存或卸载重装。",
+                    "Documents & cache (\(ByteFormat.gbString(app.dynamicDiskBytes))) far exceed app binary (\(ByteFormat.gbString(app.staticDiskBytes))). Clear in-app cache or reinstall if cloud-synced."
+                )
             )
         }
         return nil

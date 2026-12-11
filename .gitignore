@@ -17,4 +17,3 @@ build/
 
 # Local runtime state & caches
 .impeccable/
-server/state/

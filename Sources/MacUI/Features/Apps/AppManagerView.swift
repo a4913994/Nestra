@@ -1,5 +1,4 @@
 import AppKit
-import CloudClient
 import DesignTokens
 import DeviceModels
 import IPCClient
@@ -19,6 +18,14 @@ public enum AppSurfaceMode: String, CaseIterable, Identifiable, Sendable {
     case list = "应用列表"
     case homeScreen = "主屏布局"
     public var id: String { rawValue }
+
+    @MainActor
+    public var localizedLabel: String {
+        switch self {
+        case .list: return L("应用列表", "Apps List")
+        case .homeScreen: return L("主屏布局", "Home Screen")
+        }
+    }
 }
 
 public struct AppManagerView: View {
@@ -37,6 +44,16 @@ public struct AppManagerView: View {
         case heavyData = "缓存偏重"
         case fileSharing = "可管文档"
         var id: String { rawValue }
+
+        @MainActor
+        var localizedLabel: String {
+            switch self {
+            case .all: return L("全部", "All")
+            case .large: return L("大户 (>1GB)", "Large (>1GB)")
+            case .heavyData: return L("缓存偏重", "Heavy Cache")
+            case .fileSharing: return L("可管文档", "Shared Docs")
+            }
+        }
     }
 
     private enum SortKey: String, CaseIterable, Identifiable {
@@ -44,6 +61,15 @@ public struct AppManagerView: View {
         case dynamicData = "文稿缓存"
         case name = "名称"
         var id: String { rawValue }
+
+        @MainActor
+        var localizedLabel: String {
+            switch self {
+            case .total: return L("总占用", "Total Size")
+            case .dynamicData: return L("文稿缓存", "Data & Cache")
+            case .name: return L("名称", "Name")
+            }
+        }
     }
 
     @State private var surfaceMode: AppSurfaceMode = .list
@@ -229,9 +255,6 @@ public struct AppManagerView: View {
             if store.selectedAppBundleID == nil {
                 store.selectedAppBundleID = filteredApps.first?.bundleID
             }
-            if !store.cloudServerURL.isEmpty {
-                Task { await store.enrichAppsFromCloudServer() }
-            }
         }
         .onChange(of: initialSurfaceMode) { _, newMode in
             surfaceMode = newMode
@@ -320,18 +343,18 @@ public struct AppManagerView: View {
             // Row 1: Title + Spring-Gliding Mode Switcher (应用列表 | 主屏布局) + Inline Summary + Grouped Glass Controls
             HStack(spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("应用")
+                    Text(L("应用", "Apps"))
                         .font(NestFont.pageTitle)
                         .foregroundStyle(NestColors.textPrimary)
                     if totalAllAppsBytes > 0 {
-                        Text("\(store.apps.count) 个 · \(ByteFormat.gbString(totalAllAppsBytes))")
+                        Text(L("\(store.apps.count) 个 · \(ByteFormat.gbString(totalAllAppsBytes))", "\(store.apps.count) apps · \(ByteFormat.gbString(totalAllAppsBytes))"))
                             .font(NestFont.caption)
                             .monospacedDigit()
                             .contentTransition(.numericText())
                             .foregroundStyle(NestColors.textTertiary)
                     } else {
                         HStack(spacing: 6) {
-                            Text("\(store.apps.count) 个")
+                            Text(L("\(store.apps.count) 个", "\(store.apps.count) apps"))
                                 .font(NestFont.caption)
                                 .monospacedDigit()
                                 .foregroundStyle(NestColors.textTertiary)
@@ -349,7 +372,7 @@ public struct AppManagerView: View {
                                 surfaceMode = mode
                             }
                         } label: {
-                            Text(mode.rawValue)
+                            Text(mode.localizedLabel)
                                 .font(active ? NestFont.captionMedium : NestFont.caption)
                                 .lineLimit(1)
                                 .fixedSize()
@@ -393,7 +416,7 @@ public struct AppManagerView: View {
                         .frame(width: 64, height: 5)
                         .clipShape(Capsule())
 
-                        Text("本体 \(ByteFormat.gbString(totalStaticBytes)) · 文稿 \(ByteFormat.gbString(totalDynamicBytes)) (\(dynPct)%)")
+                        Text(L("本体 \(ByteFormat.gbString(totalStaticBytes)) · 文稿 \(ByteFormat.gbString(totalDynamicBytes)) (\(dynPct)%)", "App \(ByteFormat.gbString(totalStaticBytes)) · Data \(ByteFormat.gbString(totalDynamicBytes)) (\(dynPct)%)"))
                             .font(.system(size: 11))
                             .monospacedDigit()
                             .contentTransition(.numericText())
@@ -449,27 +472,34 @@ public struct AppManagerView: View {
                             }
                         }
 
-                        // Status Pill with `components.md §2` glowing 6×6 dot
-                        Button {
-                            store.showLicenseModal = true
-                        } label: {
-                            HStack(spacing: 6) {
-                                NestStatusGlowDot(
-                                    store.isProLicenseActive
-                                        ? NestColors.celadon
-                                        : (store.cloudServerURL.isEmpty ? NestColors.textTertiary.opacity(0.6) : NestColors.cobalt)
-                                )
-                                Text(store.isProLicenseActive ? "Pro" : "云端攻略")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(NestColors.textSecondary)
-                                    .lineLimit(1)
+                        // Optional zero-server direct Apple Store check (public bundle IDs only, 24h local cache)
+                        if surfaceMode == .list {
+                            Button {
+                                Task { await store.refreshLocalAppStoreMetadata(force: true) }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if store.isCheckingAppStoreStatus {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Image(systemName: "checkmark.seal")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(store.localAppStoreMeta.isEmpty ? NestColors.textSecondary : NestColors.celadon)
+                                    }
+                                    Text(L("核对商店", "Check Store"))
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(NestColors.textSecondary)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(height: NestControlHeight.sm)
+                                .nestLiquidGlassCapsule(interactive: !store.isCheckingAppStoreStatus)
                             }
-                            .padding(.horizontal, 10)
-                            .frame(height: NestControlHeight.sm)
-                            .nestLiquidGlassCapsule(interactive: true)
+                            .buttonStyle(.plain)
+                            .fixedSize()
+                            .disabled(store.isCheckingAppStoreStatus)
+                            .help(L("直连苹果官方商店接口核对下架与最新版本（仅发送公开 Bundle ID，无需第三方服务器）", "Check App Store availability & latest versions directly from Apple (public bundle IDs only, zero private server)"))
                         }
-                        .buttonStyle(.plain)
-                        .help("配置远程 nestclean-server 获取下架预警、热更新清理攻略与 Pro 授权")
 
                         if surfaceMode == .list {
                             Button {
@@ -481,7 +511,7 @@ public struct AppManagerView: View {
                                     } else {
                                         Image(systemName: "plus.app").font(.system(size: 10.5))
                                     }
-                                    Text(store.isInstallingIPA ? "安装中…" : "装 IPA")
+                                    Text(store.isInstallingIPA ? L("安装中…", "Installing…") : L("装 IPA", "Install IPA"))
                                         .font(.system(size: 11, weight: .medium))
                                         .lineLimit(1)
                                         .fixedSize()
@@ -543,8 +573,10 @@ public struct AppManagerView: View {
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Text(f.rawValue)
+                            Text(f.localizedLabel)
                                 .font(active ? NestFont.captionMedium : NestFont.caption)
+                                .lineLimit(1)
+                                .fixedSize()
                             if cnt > 0 {
                                 Text("\(cnt)")
                                     .font(.system(size: 10.5).monospacedDigit())
@@ -579,7 +611,7 @@ public struct AppManagerView: View {
                                     for a in filteredApps { store.stagedBundleIDs.insert(a.bundleID) }
                                 }
                             } label: {
-                                Text(isAllFilteredSelected ? "取消全选" : "全选本页")
+                                Text(isAllFilteredSelected ? L("取消全选", "Deselect All") : L("全选本页", "Select All"))
                                     .font(.system(size: 11, weight: .medium))
                                     .lineLimit(1)
                                     .fixedSize()
@@ -605,7 +637,7 @@ public struct AppManagerView: View {
                             }
                         } label: {
                             HStack(spacing: 4) {
-                                Text(selectedCategory).font(.system(size: 11, weight: .medium))
+                                Text(selectedCategory == "全部分类" ? L("全部分类", "All Categories") : selectedCategory).font(.system(size: 11, weight: .medium))
                                 Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
                             }
                             .foregroundStyle(selectedCategory == "全部分类" ? NestColors.textSecondary : NestColors.persimmon)
@@ -631,7 +663,7 @@ public struct AppManagerView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.up.arrow.down").font(.system(size: 9.5))
-                                Text(sortKey.rawValue).font(.system(size: 11, weight: .medium))
+                                Text(sortKey.localizedLabel).font(.system(size: 11, weight: .medium))
                             }
                             .foregroundStyle(NestColors.textSecondary)
                         }
@@ -679,7 +711,7 @@ public struct AppManagerView: View {
     private func appRow(_ app: InstalledApp) -> some View {
         let isChecked = store.stagedBundleIDs.contains(app.bundleID)
         let isInspected = inspectedApp?.bundleID == app.bundleID
-        let storeMeta = store.cloudAppMetadata[app.bundleID]?.store
+        let storeMeta = store.localAppStoreMeta[app.bundleID]
         let isDelisted = storeMeta?.delisted == true || app.appStoreDelisted
         let isStale = storeMeta?.staleOverYear == true
 
@@ -800,28 +832,33 @@ public struct AppManagerView: View {
 
     private func singleUninstallWarningMessage(for target: InstalledApp) -> String {
         var warnings: [String] = []
-        let cloud = store.cloudAppMetadata[target.bundleID]
-        if cloud?.store?.delisted == true || target.appStoreDelisted {
-            warnings.append("⚠️ 高危提醒：此应用已从当前区 App Store 下架，卸载后可能无法重新下载！")
+        let storeMeta = store.localAppStoreMeta[target.bundleID]
+        let kb = LocalAppKnowledgeBase.lookup(bundleID: target.bundleID, appName: target.name)
+        if storeMeta?.delisted == true || target.appStoreDelisted {
+            warnings.append(L("⚠️ 高危提醒：此应用已从当前区 App Store 下架，卸载后可能无法重新下载！", "⚠️ Warning: This app appears delisted from the App Store and may not be re-downloadable!"))
         }
-        if cloud?.playbook?.dataSafety == "local_only" || (!target.hasICloudSync && target.dynamicDiskBytes >= 1_000_000_000) {
-            warnings.append("⚠️ 本地数据提醒：此应用数据主要保存在本机沙盒（未检测到 iCloud 容器同步），卸载将永久清除 \(ByteFormat.gbString(target.dynamicDiskBytes)) 本地文稿与记录。")
+        if kb?.dataSafety == .localOnly || (!target.hasICloudSync && target.dynamicDiskBytes >= 1_000_000_000) {
+            warnings.append(L("⚠️ 本地数据提醒：此应用数据主要保存在本机沙盒（未检测到 iCloud 容器同步），卸载将永久清除 \(ByteFormat.gbString(target.dynamicDiskBytes)) 本地文稿与记录。", "⚠️ Local Data Warning: Data is stored primarily on-device. Uninstalling will permanently erase \(ByteFormat.gbString(target.dynamicDiskBytes)) of local data."))
         }
-        let base = "将从 iPhone 卸载「\(target.name)」，连带清除其 \(ByteFormat.gbString(target.dynamicDiskBytes)) 文稿与缓存（共释放 \(ByteFormat.gbString(target.totalDiskBytes))）。"
+        let base = L(
+            "将从 iPhone 卸载「\(target.name)」，连带清除其 \(ByteFormat.gbString(target.dynamicDiskBytes)) 文稿与缓存（共释放 \(ByteFormat.gbString(target.totalDiskBytes))）。",
+            "Uninstall \"\(target.name)\" from iPhone along with \(ByteFormat.gbString(target.dynamicDiskBytes)) of documents & cache (reclaiming \(ByteFormat.gbString(target.totalDiskBytes)))."
+        )
         return warnings.isEmpty ? base : (warnings.joined(separator: "\n") + "\n\n" + base)
     }
 
     private var batchUninstallWarningMessage: String {
         let names = stagedAppsList.prefix(8).map(\.name).joined(separator: "、")
-        let tail = stagedAppsList.count > 8 ? " 等 \(stagedAppsList.count) 个应用" : ""
+        let tail = stagedAppsList.count > 8 ? L(" 等 \(stagedAppsList.count) 个应用", " and \(stagedAppsList.count) apps") : ""
         let riskyNames = stagedAppsList.filter { app in
-            let c = store.cloudAppMetadata[app.bundleID]
-            return c?.store?.delisted == true || app.appStoreDelisted || c?.playbook?.dataSafety == "local_only"
+            let storeMeta = store.localAppStoreMeta[app.bundleID]
+            let kb = LocalAppKnowledgeBase.lookup(bundleID: app.bundleID, appName: app.name)
+            return storeMeta?.delisted == true || app.appStoreDelisted || kb?.dataSafety == .localOnly
         }.map(\.name)
         let riskPrefix = riskyNames.isEmpty
             ? ""
-            : "⚠️ 注意：包含高风险/本地数据应用（\(riskyNames.joined(separator: "、"))），请务必确认已备份！\n\n"
-        return "\(riskPrefix)将从 iPhone 永久卸载：\(names)\(tail)（同时清除其本地文稿与缓存，共释放约 \(ByteFormat.gbString(stagedAppsBytes))）。"
+            : L("⚠️ 注意：包含高风险/本地数据应用（\(riskyNames.joined(separator: "、"))），请务必确认已备份！\n\n", "⚠️ Includes local-data or delisted apps (\(riskyNames.joined(separator: ", "))). Please confirm backups first!\n\n")
+        return "\(riskPrefix)\(L("将从 iPhone 永久卸载：\(names)\(tail)（同时清除其本地文稿与缓存，共释放约 \(ByteFormat.gbString(stagedAppsBytes))）。", "Permanently uninstall from iPhone: \(names)\(tail) (reclaiming ~\(ByteFormat.gbString(stagedAppsBytes)))."))"
     }
 
     private func pickAndInstallIPA() {
@@ -838,10 +875,10 @@ public struct AppManagerView: View {
     private func subtitleLine(for app: InstalledApp) -> String {
         var parts = [app.category]
         if app.dynamicDiskBytes > 0 {
-            parts.append("文稿 \(ByteFormat.gbString(app.dynamicDiskBytes))")
+            parts.append(L("文稿 \(ByteFormat.gbString(app.dynamicDiskBytes))", "Data \(ByteFormat.gbString(app.dynamicDiskBytes))"))
         }
         if app.staticDiskBytes > 0 {
-            parts.append("本体 \(ByteFormat.gbString(app.staticDiskBytes))")
+            parts.append(L("本体 \(ByteFormat.gbString(app.staticDiskBytes))", "App \(ByteFormat.gbString(app.staticDiskBytes))"))
         }
         return parts.joined(separator: " · ")
     }

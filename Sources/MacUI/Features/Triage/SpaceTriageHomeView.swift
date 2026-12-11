@@ -112,11 +112,11 @@ public struct SpaceTriageHomeView: View {
                         .foregroundStyle(NestColors.textPrimary)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("可用空间 · \(ov.device.modelName) 已用 \(usedPct)%")
+                        Text(L("可用空间 · \(ov.device.modelName) 已用 \(usedPct)%", "Available · \(ov.device.modelName) \(usedPct)% Used"))
                             .font(NestFont.bodyMedium)
                             .monospacedDigit()
                             .foregroundStyle(NestColors.textSecondary)
-                        Text("已用 \(ByteFormat.gbString(ov.storage.usedBytes)) / \(ByteFormat.gbString(ov.storage.totalBytes)) · 点击下方应用或右侧手机图标直接加入整理托盘")
+                        Text(L("已用 \(ByteFormat.gbString(ov.storage.usedBytes)) / \(ByteFormat.gbString(ov.storage.totalBytes)) · 点击下方应用或右侧手机图标直接加入整理托盘", "\(ByteFormat.gbString(ov.storage.usedBytes)) of \(ByteFormat.gbString(ov.storage.totalBytes)) used · Click any app or iPhone icon to stage"))
                             .font(NestFont.caption)
                             .monospacedDigit()
                             .foregroundStyle(NestColors.textTertiary)
@@ -134,7 +134,7 @@ public struct SpaceTriageHomeView: View {
                                 Image(systemName: "chart.line.uptrend.xyaxis")
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(NestColors.celadon)
-                                Text("空间趋势")
+                                Text(L("空间趋势", "Trend"))
                             }
                         }
                         .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
@@ -156,12 +156,12 @@ public struct SpaceTriageHomeView: View {
                         usbCapabilityPopover(ov)
                     }
 
-                    Button("双端清理") {
+                    Button(L("双端清理", "Cleaner")) {
                         store.router.navigate(to: .cleanup)
                     }
                     .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
 
-                    Button("硬件检测") {
+                    Button(L("硬件检测", "Inspect")) {
                         store.showHardwareReport = true
                     }
                     .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
@@ -250,14 +250,14 @@ public struct SpaceTriageHomeView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Text("空间占用大户")
+                Text(L("空间占用大户", "Largest Apps"))
                     .font(NestFont.rowTitle)
                     .foregroundStyle(NestColors.textPrimary)
 
                 if store.appsScanFraction != nil {
                     HStack(spacing: 6) {
                         NestStreamingWaveIndicator()
-                        Text("同步体积中")
+                        Text(L("同步体积中", "Syncing sizes"))
                             .font(NestFont.caption)
                             .foregroundStyle(NestColors.textTertiary)
                     }
@@ -267,7 +267,7 @@ public struct SpaceTriageHomeView: View {
                         Image(systemName: "checkmark")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(NestColors.celadon)
-                        Text("已核对")
+                        Text(L("已核对", "Synced"))
                             .font(NestFont.caption)
                             .foregroundStyle(NestColors.celadon)
                     }
@@ -280,7 +280,9 @@ public struct SpaceTriageHomeView: View {
                     store.router.navigate(to: .apps(.all))
                 } label: {
                     HStack(spacing: 3) {
-                        Text(tailCount > 0 && tailBytes > 0 ? "其余 \(tailCount) 个（\(ByteFormat.gbString(tailBytes))）" : "全部 \(store.apps.count) 个应用")
+                        Text(tailCount > 0 && tailBytes > 0
+                             ? L("其余 \(tailCount) 个（\(ByteFormat.gbString(tailBytes))）", "\(tailCount) more (\(ByteFormat.gbString(tailBytes)))")
+                             : L("全部 \(store.apps.count) 个应用", "All \(store.apps.count) Apps"))
                         Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
                     }
                     .font(NestFont.captionMedium)

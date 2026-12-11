@@ -20,6 +20,14 @@ public struct VaultWorkspaceView: View {
         case backups = "备份与归档"
         case files = "设备文件"
         var id: String { rawValue }
+
+        @MainActor
+        var localizedLabel: String {
+            switch self {
+            case .backups: return L("备份与归档", "Backups & Archive")
+            case .files: return L("设备文件", "Device Files")
+            }
+        }
     }
 
     @State private var surfaceMode: VaultSurfaceMode = .backups
@@ -120,10 +128,10 @@ public struct VaultWorkspaceView: View {
     private var unifiedTopBar: some View {
         HStack(spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("备份")
+                Text(L("备份", "Backup"))
                     .font(NestFont.pageTitle)
                     .foregroundStyle(NestColors.textPrimary)
-                Text("\(store.backups.count) 份记录")
+                Text(L("\(store.backups.count) 份记录", "\(store.backups.count) records"))
                     .font(NestFont.caption)
                     .monospacedDigit()
                     .foregroundStyle(NestColors.textTertiary)
@@ -138,7 +146,7 @@ public struct VaultWorkspaceView: View {
                             surfaceMode = mode
                         }
                     } label: {
-                        Text(mode.rawValue)
+                        Text(mode.localizedLabel)
                             .font(active ? NestFont.captionMedium : NestFont.caption)
                             .lineLimit(1)
                             .fixedSize()
@@ -166,12 +174,12 @@ public struct VaultWorkspaceView: View {
             NestGlassGroup(spacing: 10) {
                 HStack(spacing: 8) {
                     if surfaceMode == .backups {
-                        Button("更改位置…") { pickBackupDestination() }
+                        Button(L("更改位置…", "Change Folder…")) { pickBackupDestination() }
                             .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
                             .fixedSize()
 
                         if !store.backupConfig.destinationPath.isEmpty {
-                            Button("访达打开") {
+                            Button(L("访达打开", "Finder")) {
                                 let url = URL(fileURLWithPath: store.backupConfig.destinationPath)
                                 try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
                                 NSWorkspace.shared.open(url)

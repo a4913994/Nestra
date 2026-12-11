@@ -1,5 +1,5 @@
 import AppKit
-import CloudClient
+import DesignTokens
 import DeviceModels
 import Foundation
 import IPCClient
@@ -238,29 +238,14 @@ public final class NestCleanAppStore {
     public var showCommandPalette = false
     public var showStandaloneMacCleaner = false
     public var showPhotoDeleteHandoffModal = false
-    public var showLicenseModal = false
-    public var showUpdateNoticeModal = false
     public var lightboxMediaPath: String?
-    public private(set) var latestReleaseInfo: CloudLatestRelease?
-    public var hasNewerVersionAvailable: Bool {
-        guard let latest = latestReleaseInfo else { return false }
-        let cur = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.2.0"
-        return NestCleanCloudClient.isVersion(latest.version, newerThan: cur)
-    }
     public private(set) var connectedDevices: [DeviceSummary] = []
     public private(set) var activeDeviceUDID: String?
     public private(set) var isTranscodingVideos = false
 
-    // MARK: - Optional Remote Cloud Catalog & Ed25519 Pro License
-    public var cloudServerURL: String = "" {
-        didSet {
-            UserDefaults.standard.set(cloudServerURL, forKey: "nestclean.cloudServerURL")
-        }
-    }
-    public private(set) var cloudAppMetadata: [String: CloudEnrichedAppInfo] = [:]
-    public private(set) var isSyncingCloudCatalog = false
-    public private(set) var licenseReceipt: CloudSignedReceipt?
-    public var isProLicenseActive: Bool { licenseReceipt != nil }
+    // MARK: - 100% Local App Store Direct Lookup Cache (Zero Private Server!)
+    public private(set) var localAppStoreMeta: [String: LocalAppStoreMeta] = [:]
+    public private(set) var isCheckingAppStoreStatus = false
 
     // MARK: - Dual Cleanup, Shared Files, Real Vision Triage & Proactive Photo Deletion Preflight
     public private(set) var cleanupScan: CleanupScanResult?
@@ -305,7 +290,7 @@ public final class NestCleanAppStore {
     private let analyzer = VisionMediaAnalyzer()
     private let keychainStore = KeychainBackupStore()
     private let imageCaptureBridge = ImageCaptureBridge()
-    private let cloudClient = NestCleanCloudClient()
+    private let localStoreLookup = LocalAppStoreLookup()
     private var photoLibraryObserver: MacPhotoLibraryObserver?
     private var lastMediaRefreshAt: Date = .distantPast
     private var notificationTask: Task<Void, Never>?
@@ -339,12 +324,6 @@ public final class NestCleanAppStore {
         if let rawChan = defaults.string(forKey: "nestclean.preferredDeleteChannel"),
            let parsedChan = PreferredPhotoDeleteChannel(rawValue: rawChan) {
             self.preferredDeleteChannel = parsedChan
-        }
-
-        if let envURL = ProcessInfo.processInfo.environment["NESTCLEAN_SERVER_URL"], !envURL.isEmpty {
-            self.cloudServerURL = envURL
-        } else if let savedURL = defaults.string(forKey: "nestclean.cloudServerURL") {
-            self.cloudServerURL = savedURL
         }
 
         // Immediately honor already-granted macOS PhotoKit access at t=0ms (zero amber banner flash on relaunch!).
@@ -1625,7 +1604,7 @@ public final class NestCleanAppStore {
 
     public func bootstrap() async {
         Task { [weak self] in
-            await self?.restorePersistedCloudState()
+            await self?.loadPersistedAppStoreCache()
         }
         setupEventDrivenHotPlugObservers()
         imageCaptureBridge.start()
@@ -2961,43 +2940,33 @@ public final class NestCleanAppStore {
         if let res = try? await client.listApps(udid: overview?.device.udid) {
             self.apps = res.apps
             rebuildMissionPlan()
-            Task { await enrichAppsFromCloudServer(force: true) }
         }
     }
 
-    public func restorePersistedCloudState() async {
-        let cached = await cloudClient.loadCachedCatalog()
+    public func loadPersistedAppStoreCache() async {
+        let cached = await localStoreLookup.loadCached()
         if !cached.isEmpty {
-            self.cloudAppMetadata = cached
-        }
-        if let receipt = await cloudClient.loadPersistedReceipt(),
-           NestCleanCloudClient.verifyOfflineSignature(for: receipt) {
-            self.licenseReceipt = receipt
-        }
-        if !cloudServerURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            await checkForUpdates(silent: true)
+            self.localAppStoreMeta = cached
         }
     }
 
-    public func checkForUpdates(silent: Bool = false) async {
-        let trimmed = cloudServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            if !silent {
-                showToast(.info, "请先在「云端攻略」中配置 nestclean-server 服务端地址")
-                showLicenseModal = true
-            }
-            return
-        }
-        do {
-            let rel = try await cloudClient.fetchLatestRelease(baseURL: trimmed)
-            self.latestReleaseInfo = rel
-            if !silent {
-                showUpdateNoticeModal = true
-            }
-        } catch {
-            if !silent {
-                showToast(.warning, "检查更新失败：\(error.localizedDescription)")
-            }
+    /// Optional direct lookup against Apple's public iTunes Lookup API (zero private server, 24h local cache).
+    public func refreshLocalAppStoreMetadata(force: Bool = false) async {
+        guard !apps.isEmpty, !isCheckingAppStoreStatus else { return }
+        isCheckingAppStoreStatus = true
+        defer { isCheckingAppStoreStatus = false }
+        let ids = apps.map(\.bundleID)
+        let country = NestL10n.shared.isEnglish ? "us" : "cn"
+        let fetched = await localStoreLookup.lookup(bundleIDs: ids, country: country, forceRefresh: force)
+        self.localAppStoreMeta = fetched
+        if force {
+            let delistedCount = fetched.values.filter(\.delisted).count
+            showToast(
+                .info,
+                delistedCount > 0
+                    ? L("已完成商店核对，发现 \(delistedCount) 款可能已下架应用", "Store check complete: \(delistedCount) potentially delisted apps found")
+                    : L("已完成 App Store 版本与下架核对", "App Store version & availability check complete")
+            )
         }
     }
 
@@ -3077,60 +3046,23 @@ public final class NestCleanAppStore {
         }
     }
 
-    public func enrichAppsFromCloudServer(force: Bool = false) async {
-        let trimmed = cloudServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !apps.isEmpty, !isSyncingCloudCatalog else { return }
-        if !force && cloudAppMetadata.count >= apps.count { return }
-        isSyncingCloudCatalog = true
-        defer { isSyncingCloudCatalog = false }
-        let ids = apps.map(\.bundleID)
-        if let enriched = try? await cloudClient.enrichApps(baseURL: trimmed, bundleIDs: ids, country: "cn") {
-            self.cloudAppMetadata = enriched
-        }
-    }
-
-    public func testCloudServerConnection() async -> Result<CloudServerHealth, Error> {
-        do {
-            let h = try await cloudClient.healthCheck(baseURL: cloudServerURL)
-            return .success(h)
-        } catch {
-            return .failure(error)
-        }
-    }
-
-    public func activateProLicense(key: String) async throws -> CloudSignedReceipt {
-        let deviceHash = NestCleanCloudClient.stableMacDeviceHash()
-        let receipt = try await cloudClient.activateLicense(baseURL: cloudServerURL, key: key, deviceHash: deviceHash)
-        self.licenseReceipt = receipt
-        showToast(.success, "NestClean Pro 授权激活成功（支持离线验签）")
-        return receipt
-    }
-
-    public func deactivateProLicense() async {
-        guard let cur = licenseReceipt else { return }
-        let deviceHash = NestCleanCloudClient.stableMacDeviceHash()
-        try? await cloudClient.deactivateLicense(baseURL: cloudServerURL, key: cur.payload.licenseKey, deviceHash: deviceHash)
-        self.licenseReceipt = nil
-        showToast(.info, "已解绑当前 Mac 设备的 Pro 授权")
-    }
-
     /// Locates an app's exact position on the user's real iPhone Home Screen (Dock / Page N / Folder / App Library only).
     public func homeScreenLocationLabel(for bundleID: String) -> String {
-        guard let layout = homeScreenLayout else { return "尚未读取主屏布局" }
+        guard let layout = homeScreenLayout else { return L("尚未读取主屏布局", "Home Screen not loaded") }
         if layout.dock.contains(where: { $0.bundleID == bundleID }) {
-            return "底部固定 Dock"
+            return L("底部固定 Dock", "Pinned in Dock")
         }
         for (pageIdx, nodes) in layout.pages.enumerated() {
             for node in nodes {
                 if node.bundleID == bundleID {
-                    return "主屏第 \(pageIdx + 1) 页"
+                    return L("主屏第 \(pageIdx + 1) 页", "Home Screen Page \(pageIdx + 1)")
                 }
                 if let children = node.children, children.contains(where: { $0.bundleID == bundleID }) {
-                    return "第 \(pageIdx + 1) 页 ·「\(node.displayName)」文件夹"
+                    return L("第 \(pageIdx + 1) 页 ·「\(node.displayName)」文件夹", "Page \(pageIdx + 1) · \"\(node.displayName)\" Folder")
                 }
             }
         }
-        return "仅在 App 资源库（桌面已隐藏）"
+        return L("仅在 App 资源库（桌面已隐藏）", "App Library Only (Hidden from Home Screen)")
     }
 
     public func isAppVisibleOnHomeScreen(_ bundleID: String) -> Bool {
@@ -3273,8 +3205,6 @@ public final class NestCleanAppStore {
         case "photoconnect":
             router.navigate(to: .photos(.all))
             showPhotoDeleteHandoffModal = true
-        case "license":
-            showLicenseModal = true
         case "palette": showCommandPalette = true
         default: break
         }

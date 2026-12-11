@@ -75,13 +75,7 @@ struct NestCleanCommands: Commands {
             .keyboardShortcut("i", modifiers: [.command, .option])
         }
 
-        CommandGroup(after: .appInfo) {
-            Button("检查更新…") {
-                Task { await store.checkForUpdates(silent: false) }
-            }
-        }
-
-        CommandMenu("设备") {
+        CommandMenu(L("设备", "Device")) {
             Button("命令面板…") {
                 store.showCommandPalette.toggle()
             }
@@ -111,7 +105,7 @@ struct NestCleanCommands: Commands {
             .keyboardShortcut("h", modifiers: [.command, .shift])
         }
 
-        CommandMenu("工作区") {
+        CommandMenu(L("工作区", "Workspace")) {
             ForEach(WorkspaceTab.allCases) { tab in
                 Button(tab.title) {
                     store.router.switchTab(tab)

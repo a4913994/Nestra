@@ -1,24 +1,27 @@
+import DesignTokens
 import Foundation
 
 /// 4 crisp, symmetrical flagship workspaces for NestClean:
-/// 空间 (⌘1) · 照片 (⌘2) · 应用 (⌘3，含「应用列表 | 主屏布局」) · 备份 (⌘4)
+/// 空间 / Space (⌘1) · 照片 / Photos (⌘2) · 应用 / Apps (⌘3) · 备份 / Backup (⌘4)
 public enum WorkspaceTab: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
-    case triage // 空间
-    case media  // 照片
-    case apps   // 应用（内含 应用列表 | 主屏布局）
-    case vault  // 备份
+    case triage // 空间 / Space
+    case media  // 照片 / Photos
+    case apps   // 应用 / Apps
+    case vault  // 备份 / Backup
 
     public var id: String { rawValue }
 
+    @MainActor
     public var title: String {
         switch self {
-        case .triage: return "空间"
-        case .media: return "照片"
-        case .apps: return "应用"
-        case .vault: return "备份"
+        case .triage: return L("空间", "Space")
+        case .media: return L("照片", "Photos")
+        case .apps: return L("应用", "Apps")
+        case .vault: return L("备份", "Backup")
         }
     }
 
+    @MainActor
     public var shortLabel: String { title }
 
     public var systemImage: String {

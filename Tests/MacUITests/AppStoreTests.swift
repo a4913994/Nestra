@@ -1,4 +1,5 @@
 import CoreGraphics
+import DesignTokens
 import DeviceModels
 import MacUI
 import XCTest
@@ -36,6 +37,10 @@ final class AppStoreTests: XCTestCase {
     }
 
     func testPlainLanguageCopyAndIsolatedProgressBoundaries() {
+        let isZh = NestL10n.shared.language
+        NestL10n.shared.language = .zhHans
+        defer { NestL10n.shared.language = isZh }
+
         let tabs = WorkspaceTab.allCases.map(\.title)
         XCTAssertEqual(tabs, ["空间", "照片", "应用", "备份"])
 
@@ -228,5 +233,41 @@ final class AppStoreTests: XCTestCase {
         let dock4 = HomeScreenLayoutEditor.moveAppToDock(bundleID: "com.tencent.xin", in: dissolved)
         XCTAssertEqual(dock4?.dock.count, 4)
         XCTAssertNil(HomeScreenLayoutEditor.moveAppToDock(bundleID: "com.alipay.iphoneclient", in: dock4!))
+    }
+
+    func testLocalAppKnowledgeBaseCoverageAndBilingualPlaybooks() {
+        XCTAssertGreaterThanOrEqual(LocalAppKnowledgeBase.entries.count, 65)
+
+        let wechat = LocalAppKnowledgeBase.lookup(bundleID: "com.tencent.xin")
+        XCTAssertNotNil(wechat)
+        XCTAssertEqual(wechat?.dataSafety, .localOnly)
+        XCTAssertFalse(wechat?.reinstallSafe ?? true)
+        XCTAssertFalse(wechat?.playbookStepsZH.isEmpty ?? true)
+        XCTAssertFalse(wechat?.playbookStepsEN.isEmpty ?? true)
+
+        let douyin = LocalAppKnowledgeBase.lookup(bundleID: "com.ss.iphone.ugc.Aweme")
+        XCTAssertNotNil(douyin)
+        XCTAssertEqual(douyin?.dataSafety, .cloudSafe)
+
+        let genshin = LocalAppKnowledgeBase.lookup(bundleID: "com.miHoYo.Yuanshen")
+        XCTAssertNotNil(genshin)
+        XCTAssertEqual(genshin?.categoryEN, "Games")
+
+        let telegram = LocalAppKnowledgeBase.lookup(bundleID: "ph.telegra.Telegraph")
+        XCTAssertNotNil(telegram)
+        XCTAssertEqual(telegram?.dataSafety, .cloudSafe)
+    }
+
+    func testLiveLanguageSwitchingZHAndEN() {
+        let prev = NestL10n.shared.language
+        defer { NestL10n.shared.language = prev }
+
+        NestL10n.shared.language = .zhHans
+        XCTAssertEqual(WorkspaceTab.allCases.map(\.title), ["空间", "照片", "应用", "备份"])
+        XCTAssertEqual(L("应用列表", "Apps List"), "应用列表")
+
+        NestL10n.shared.language = .en
+        XCTAssertEqual(WorkspaceTab.allCases.map(\.title), ["Space", "Photos", "Apps", "Backup"])
+        XCTAssertEqual(L("应用列表", "Apps List"), "Apps List")
     }
 }
