@@ -73,7 +73,16 @@ public enum VideoTranscoder {
         session.metadata = try? await asset.load(.metadata)
 
         do {
-            try await session.export(to: outputURL, as: .mp4)
+            if #available(macOS 15.0, *) {
+                try await session.export(to: outputURL, as: .mp4)
+            } else {
+                session.outputURL = outputURL
+                session.outputFileType = .mp4
+                await session.export()
+                if let err = session.error {
+                    throw err
+                }
+            }
         } catch {
             try? fm.removeItem(at: outputURL)
             throw error
