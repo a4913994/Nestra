@@ -129,6 +129,13 @@ final class AppStoreTests: XCTestCase {
         store.clearStagingTray()
         XCTAssertTrue(store.stagedBundleIDs.isEmpty)
         XCTAssertTrue(store.stagedMediaPaths.isEmpty)
+
+        // Verify macOS Shift+Click contiguous range selection (forward & backward).
+        let ordered = ["/DCIM/1.JPG", "/DCIM/2.JPG", "/DCIM/3.JPG", "/DCIM/4.JPG", "/DCIM/5.JPG"]
+        let fwd = PhotoSelectionHelper.rangeSelection(orderedPaths: ordered, anchor: "/DCIM/2.JPG", target: "/DCIM/4.JPG")
+        XCTAssertEqual(fwd, Set(["/DCIM/2.JPG", "/DCIM/3.JPG", "/DCIM/4.JPG"]))
+        let bwd = PhotoSelectionHelper.rangeSelection(orderedPaths: ordered, anchor: "/DCIM/4.JPG", target: "/DCIM/1.JPG")
+        XCTAssertEqual(bwd, Set(["/DCIM/1.JPG", "/DCIM/2.JPG", "/DCIM/3.JPG", "/DCIM/4.JPG"]))
     }
 
     func testCommandPaletteFuzzyMatchingAndArrowNavigation() {

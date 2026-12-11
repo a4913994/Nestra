@@ -376,7 +376,11 @@ public struct SpaceTriageHomeView: View {
     // MARK: - 3. Real iPhone Camera Roll Live Filmstrip (6 Real Thumbnails Right on Landing Stage!)
 
     private func cameraRollFilmstripSection(_ ov: DeviceOverview) -> some View {
-        let previewItems = Array((store.deviceMediaIndex?.items ?? []).prefix(6))
+        let activeItems = store.activeDeviceMediaItems
+        let previewItems = Array(activeItems.prefix(6))
+        let photoCount = activeItems.filter { $0.kind == "photo" }.count
+        let videoCount = activeItems.filter { $0.kind == "video" }.count
+        let totalBytes = activeItems.reduce(Int64(0)) { $0 + $1.byteSize }
 
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
@@ -384,8 +388,8 @@ public struct SpaceTriageHomeView: View {
                     Text("相机胶卷")
                         .font(NestFont.rowTitle)
                         .foregroundStyle(NestColors.textPrimary)
-                    if let idx = store.deviceMediaIndex {
-                        Text("\(idx.photoCount) 张照片 · \(idx.videoCount) 段视频 · \(ByteFormat.gbString(idx.totalBytes))")
+                    if store.deviceMediaIndex != nil {
+                        Text("\(photoCount) 张照片 · \(videoCount) 段视频 · \(ByteFormat.gbString(totalBytes))")
                             .font(NestFont.caption)
                             .monospacedDigit()
                             .foregroundStyle(NestColors.textTertiary)

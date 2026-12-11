@@ -6,6 +6,20 @@ import MediaEngine
 import NativeBridges
 import Observation
 
+public enum PhotoSelectionHelper {
+    /// Pure helper for macOS-native `Shift + Click` contiguous range selection across an ordered list of paths.
+    public static func rangeSelection(orderedPaths: [String], anchor: String?, target: String) -> Set<String> {
+        guard let anchor,
+              let aIdx = orderedPaths.firstIndex(of: anchor),
+              let tIdx = orderedPaths.firstIndex(of: target) else {
+            return [target]
+        }
+        let lo = min(aIdx, tIdx)
+        let hi = max(aIdx, tIdx)
+        return Set(orderedPaths[lo...hi])
+    }
+}
+
 public enum PhotoDeletionPreflight: Equatable, Sendable {
     case checking
     case usbDirectReady
@@ -197,6 +211,8 @@ public final class NestCleanAppStore {
     public private(set) var lastMediaDeleteOutcome: SafeCameraDeleteOutcome?
     public private(set) var photoDeletionPreflight: PhotoDeletionPreflight = .checking
     public private(set) var lastCompanionDeleteBatch: CompanionDeleteBatchExport?
+    /// Local 0-USB-cost PhotoKit metadata index enriching /DCIM with real capture dates, screenshots, and favorites.
+    public private(set) var photoKitMetadataByFilename: [String: [PhotoKitAssetMetadata]] = [:]
     public var activeHomeScreenMode = "original"
 
     // MARK: - Dependencies
@@ -347,7 +363,8 @@ public final class NestCleanAppStore {
         if state == .authorized || state == .limited {
             photoDeletionPreflight = .iCloudMacPhotoKitReady
             startPhotoLibraryLiveObserverIfAuthorized()
-            showToast(.success, "已授权本机照片库：后续归档核对后将自动移入 iCloud 30 天「最近删除」")
+            Task { await refreshPhotoKitMetadataIndex() }
+            showToast(.success, "已授权本机照片库：时间轴已同步真实拍摄日期，删除将直接移入 30 天「最近删除」")
         } else {
             photoDeletionPreflight = .iCloudNeedsSetup(macAuth: state)
             showToast(.warning, "未获得本机「照片」权限，可前往系统设置开启或直接使用方案 2「手机快捷指令」")
@@ -369,6 +386,183 @@ public final class NestCleanAppStore {
             }
         }
         photoLibraryObserver?.startIfAuthorized()
+        Task { await refreshPhotoKitMetadataIndex() }
+    }
+
+    public func refreshPhotoKitMetadataIndex() async {
+        let index = await MacPhotoLibraryBridge.buildFilenameMetadataIndex()
+        if !index.isEmpty {
+            self.photoKitMetadataByFilename = index
+        }
+    }
+
+    public func photoKitMetadata(for item: DeviceMediaItem) -> PhotoKitAssetMetadata? {
+        guard let list = photoKitMetadataByFilename[item.filename.lowercased()], !list.isEmpty else {
+            return nil
+        }
+        if list.count == 1 { return list[0] }
+        if let exactSize = list.first(where: { ($0.fileSize ?? -1) == item.byteSize }) {
+            return exactSize
+        }
+        return list[0]
+    }
+
+    private static let sharedISOFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        return f
+    }()
+
+    public func effectiveCaptureDate(for item: DeviceMediaItem) -> Date? {
+        if let real = photoKitMetadata(for: item)?.creationDate {
+            return real
+        }
+        return Self.sharedISOFormatter.date(from: item.modifiedAt)
+    }
+
+    /// Zero-allocation O(1) sort timestamp string (ISO-8601 UTC sorts identically lexicographically!).
+    public func effectiveSortTimestamp(for item: DeviceMediaItem) -> String {
+        if let real = photoKitMetadata(for: item)?.creationDate {
+            return Self.sharedISOFormatter.string(from: real)
+        }
+        return item.modifiedAt
+    }
+
+    public func effectiveYearMonth(for item: DeviceMediaItem) -> String {
+        if let d = photoKitMetadata(for: item)?.creationDate {
+            let cal = Calendar.current
+            let y = cal.component(.year, from: d)
+            let m = cal.component(.month, from: d)
+            return String(format: "%04d-%02d", y, m)
+        }
+        let ym = String(item.modifiedAt.prefix(7))
+        return ym.count == 7 ? ym : "更早"
+    }
+
+    public func isTrueScreenshot(_ item: DeviceMediaItem) -> Bool {
+        if let meta = photoKitMetadata(for: item) {
+            return meta.isScreenshot
+        }
+        return item.kind == "photo" && item.filename.uppercased().hasSuffix(".PNG")
+    }
+
+    public func isFavoritePhoto(_ item: DeviceMediaItem) -> Bool {
+        photoKitMetadata(for: item)?.isFavorite ?? false
+    }
+
+    /// Moves junk/duplicate/screenshot media directly into Apple's reversible 30-day "Recently Deleted"
+    /// WITHOUT copying junk files onto the user's Mac SSD first.
+    @discardableResult
+    public func deleteMediaDirectlyToRecentlyDeleted(remotePaths: [String]) async -> SafeCameraDeleteOutcome? {
+        guard !remotePaths.isEmpty else { return nil }
+
+        if photoDeletionPreflight == .checking {
+            await runPhotoDeletionPreflight()
+        }
+
+        let indexByPath = Dictionary(uniqueKeysWithValues: (deviceMediaIndex?.items ?? []).map { ($0.path, $0) })
+        let iso = ISO8601DateFormatter()
+        var filenames = Set<String>()
+        var remoteByLowerName: [String: String] = [:]
+        var specs: [VerifiedPhotoMatchSpec] = []
+
+        for rp in remotePaths {
+            let fname = (rp as NSString).lastPathComponent
+            filenames.insert(fname)
+            remoteByLowerName[fname.lowercased()] = rp
+            let item = indexByPath[rp]
+            let pkMeta = item.flatMap { photoKitMetadata(for: $0) }
+            let createdDate = pkMeta?.creationDate ?? item.flatMap { iso.date(from: $0.modifiedAt) }
+            specs.append(VerifiedPhotoMatchSpec(
+                remotePath: rp,
+                filename: fname,
+                byteSize: item?.byteSize ?? 0,
+                sha256: "",
+                createdAt: createdDate,
+                pixelWidth: pkMeta?.pixelWidth,
+                pixelHeight: pkMeta?.pixelHeight
+            ))
+        }
+
+        transaction.stage = .awaitingDeleteConfirm
+        transaction.progress = 0.45
+        transaction.statusLine = "正在将 \(remotePaths.count) 项直接移入 30 天「最近删除」（不占 Mac 备份空间）…"
+
+        var actuallyDeletedRemotePaths = Set<String>()
+        var outcome: SafeCameraDeleteOutcome
+        var toastLevel: ToastMessage.Level = .success
+
+        switch photoDeletionPreflight {
+        case .usbDirectReady:
+            let usbRes = await imageCaptureBridge.deleteVerifiedMediaFiles(filenames: filenames)
+            outcome = usbRes
+            for name in usbRes.deletedFilenames {
+                if let rp = remoteByLowerName[name.lowercased()] {
+                    actuallyDeletedRemotePaths.insert(rp)
+                }
+            }
+            if usbRes.deletedCount < filenames.count { toastLevel = .warning }
+
+        case .iCloudMacPhotoKitReady:
+            let macRes = await MacPhotoLibraryBridge.deleteDirectlyToRecentlyDeleted(specs)
+            for name in macRes.deletedFilenames {
+                if let rp = remoteByLowerName[name.lowercased()] {
+                    actuallyDeletedRemotePaths.insert(rp)
+                }
+            }
+            outcome = SafeCameraDeleteOutcome(
+                requestedCount: macRes.requestedCount,
+                deletedCount: macRes.deletedCount,
+                deletedFilenames: macRes.deletedFilenames,
+                lockedCount: macRes.unmatchedFilenames.count,
+                catalogCount: macRes.matchedCount,
+                message: macRes.message
+            )
+            if !macRes.unmatchedFilenames.isEmpty {
+                let unmatchedSet = Set(macRes.unmatchedFilenames.map { $0.lowercased() })
+                let remSpecs = specs.filter { unmatchedSet.contains($0.filename.lowercased()) }
+                if let exportedBatch = try? CompanionDeleteHandoff.exportDeleteBatch(specs: remSpecs, archiveDirectory: archiveDirectory) {
+                    self.lastCompanionDeleteBatch = exportedBatch
+                    CompanionDeleteHandoff.copyFilenamesToUniversalClipboard(exportedBatch.filenames)
+                    if macRes.deletedCount == 0 {
+                        self.showPhotoDeleteHandoffModal = true
+                    }
+                }
+                toastLevel = .warning
+            }
+
+        case .iCloudNeedsSetup, .deviceLocked, .unavailable, .checking:
+            if let exportedBatch = try? CompanionDeleteHandoff.exportDeleteBatch(specs: specs, archiveDirectory: archiveDirectory) {
+                self.lastCompanionDeleteBatch = exportedBatch
+                CompanionDeleteHandoff.copyFilenamesToUniversalClipboard(exportedBatch.filenames)
+            }
+            self.showPhotoDeleteHandoffModal = true
+            let msg = "手机开启了 iCloud 照片，请先一键「授权本机照片库（方案 1）」直接删入最近删除，或用已复制的手机快捷指令清单删除。"
+            outcome = SafeCameraDeleteOutcome(requestedCount: specs.count, deletedCount: 0, lockedCount: specs.count, message: msg)
+            toastLevel = .warning
+        }
+
+        self.lastMediaDeleteOutcome = outcome
+
+        if !actuallyDeletedRemotePaths.isEmpty {
+            pruneHandledMedia(archivedOrHandled: actuallyDeletedRemotePaths, deletedFromPhone: actuallyDeletedRemotePaths)
+            let deletedBytes = actuallyDeletedRemotePaths.reduce(Int64(0)) { acc, rp in
+                acc + (indexByPath[rp]?.byteSize ?? 0)
+            }
+            transaction.lastReclaimedBytes = deletedBytes
+            transaction.lastVerifiedCount = actuallyDeletedRemotePaths.count
+        }
+        transaction.stage = .completed
+        transaction.progress = 1.0
+        transaction.statusLine = outcome.message
+        showToast(toastLevel, outcome.message)
+
+        if !actuallyDeletedRemotePaths.isEmpty {
+            await refreshDeviceMediaIndex(forceRefresh: true)
+            if let udid = overview?.device.udid, let freshOv = try? await client.deviceOverview(udid: udid) {
+                self.overview = freshOv
+            }
+        }
+        return outcome
     }
 
     @discardableResult

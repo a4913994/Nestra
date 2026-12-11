@@ -55,6 +55,37 @@ public struct LocalMediaEXIFMetadata: Sendable, Equatable {
     }
 }
 
+public struct PhotoKitAssetMetadata: Sendable, Equatable {
+    public let originalFilename: String
+    public let creationDate: Date?
+    public let isScreenshot: Bool
+    public let isFavorite: Bool
+    public let isLivePhoto: Bool
+    public let pixelWidth: Int
+    public let pixelHeight: Int
+    public let fileSize: Int64?
+
+    public init(
+        originalFilename: String,
+        creationDate: Date?,
+        isScreenshot: Bool,
+        isFavorite: Bool,
+        isLivePhoto: Bool,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        fileSize: Int64?
+    ) {
+        self.originalFilename = originalFilename
+        self.creationDate = creationDate
+        self.isScreenshot = isScreenshot
+        self.isFavorite = isFavorite
+        self.isLivePhoto = isLivePhoto
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.fileSize = fileSize
+    }
+}
+
 public struct VerifiedPhotoMatchSpec: Codable, Sendable, Equatable, Identifiable {
     public var id: String { remotePath }
     public let remotePath: String
@@ -285,23 +316,80 @@ public enum MacPhotoLibraryBridge {
         return false
     }
 
+    /// Fast local (0 USB cost) metadata index from macOS Photo Library (including iCloud Photos)
+    /// to enrich /DCIM timeline with REAL EXIF capture years/months, true Apple `photoScreenshot` flags, and `isFavorite` hearts!
+    public static func buildFilenameMetadataIndex() async -> [String: [PhotoKitAssetMetadata]] {
+        let state = authorizationState()
+        guard state == .authorized || state == .limited else { return [:] }
+
+        return await Task.detached(priority: .utility) {
+            let opts = PHFetchOptions()
+            opts.includeHiddenAssets = false
+            let assets = PHAsset.fetchAssets(with: opts)
+            var index: [String: [PhotoKitAssetMetadata]] = [:]
+            index.reserveCapacity(min(assets.count, 5000))
+
+            assets.enumerateObjects { asset, _, _ in
+                let resources = PHAssetResource.assetResources(for: asset)
+                let isShot = asset.mediaSubtypes.contains(.photoScreenshot)
+                let isLive = asset.mediaSubtypes.contains(.photoLive)
+                let isFav = asset.isFavorite
+                for res in resources {
+                    let lower = res.originalFilename.lowercased()
+                    guard !lower.isEmpty else { continue }
+                    let sz = (res.value(forKey: "fileSize") as? NSNumber)?.int64Value
+                    let meta = PhotoKitAssetMetadata(
+                        originalFilename: res.originalFilename,
+                        creationDate: asset.creationDate,
+                        isScreenshot: isShot,
+                        isFavorite: isFav,
+                        isLivePhoto: isLive,
+                        pixelWidth: asset.pixelWidth,
+                        pixelHeight: asset.pixelHeight,
+                        fileSize: sz
+                    )
+                    index[lower, default: []].append(meta)
+                }
+            }
+            return index
+        }.value
+    }
+
+    /// Moves junk/duplicate/screenshot photos directly to Apple's reversible 30-day "Recently Deleted"
+    /// via PhotoKit WITHOUT forcing a copy onto the user's Mac SSD first.
+    public static func deleteDirectlyToRecentlyDeleted(_ specs: [VerifiedPhotoMatchSpec]) async -> MacPhotoDeleteOutcome {
+        await performPhotoKitDelete(specs, requireArchiveSHA256: false)
+    }
+
     /// Matches Mac-verified archived photos in the local macOS Photo Library (including iCloud Photos)
     /// and moves matched PHAssets cleanly into 30-day "Recently Deleted".
     public static func deleteVerifiedArchivedPhotos(_ specs: [VerifiedPhotoMatchSpec]) async -> MacPhotoDeleteOutcome {
+        await performPhotoKitDelete(specs, requireArchiveSHA256: true)
+    }
+
+    private static func performPhotoKitDelete(
+        _ specs: [VerifiedPhotoMatchSpec],
+        requireArchiveSHA256: Bool
+    ) async -> MacPhotoDeleteOutcome {
         guard !specs.isEmpty else {
             return MacPhotoDeleteOutcome(
                 requestedCount: 0, matchedCount: 0, deletedCount: 0,
-                deletedFilenames: [], unmatchedFilenames: [], message: "没有待处理的已归档照片"
+                deletedFilenames: [], unmatchedFilenames: [], message: "没有待处理的照片"
             )
         }
 
-        let validSpecs = specs.filter { $0.sha256.count == 64 }
-        guard validSpecs.count == specs.count else {
-            return MacPhotoDeleteOutcome(
-                requestedCount: specs.count, matchedCount: 0, deletedCount: 0,
-                deletedFilenames: [], unmatchedFilenames: specs.map(\.filename),
-                message: "安全拦截：部分照片缺少 Mac 端 SHA-256 校验凭证，已中止删除。"
-            )
+        let validSpecs: [VerifiedPhotoMatchSpec]
+        if requireArchiveSHA256 {
+            validSpecs = specs.filter { $0.sha256.count == 64 }
+            guard validSpecs.count == specs.count else {
+                return MacPhotoDeleteOutcome(
+                    requestedCount: specs.count, matchedCount: 0, deletedCount: 0,
+                    deletedFilenames: [], unmatchedFilenames: specs.map(\.filename),
+                    message: "安全拦截：部分照片缺少 Mac 端 SHA-256 校验凭证，已中止删除。"
+                )
+            }
+        } else {
+            validSpecs = specs
         }
 
         let state = authorizationState()

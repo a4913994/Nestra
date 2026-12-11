@@ -1,6 +1,7 @@
 import AppKit
 import DesignTokens
 import DeviceModels
+import NativeBridges
 import SwiftUI
 
 /// 100% Real, Closed-Loop Multi-Batch Pitch-Black `#000000` Photo Triage Darkroom:
@@ -129,6 +130,10 @@ public struct CinemaReviewOverlayView: View {
         .onAppear {
             isDarkroomFocused = true
             clampGroupIndex()
+            if store.scanSummary == nil && !store.isRunningDeviceVisionTriage && store.untriagedPhotoCount > 0 {
+                // Auto-start full-library triage immediately on entering Darkroom (zero extra click!)
+                Task { await store.runDevicePhotoVisionTriage(scanAllRemaining: true) }
+            }
             if selectedRemotePaths.isEmpty && !groups.isEmpty {
                 preselectRecommendedForCurrentGroup()
             }
@@ -222,7 +227,7 @@ public struct CinemaReviewOverlayView: View {
         .alert("确认归档核对并删除手机原件？", isPresented: $showConfirmDeleteAlert) {
             Button("取消", role: .cancel) {}
             Button("归档并删除 \(selectedRemotePaths.count) 张", role: .destructive) {
-                executeDirectClosure(releaseFromPhone: true)
+                executeDirectClosure(archiveFirst: true, releaseFromPhone: true)
             }
         } message: {
             Text("系统会先将这 \(selectedRemotePaths.count) 张原图无损归档至「\(store.archiveDirectory.lastPathComponent)」并逐文件校验字节大小与 SHA-256；校验全部通过后，再调用苹果系统相册接口安全删除手机原件，并即时从暗房移除已处理项。")
@@ -827,8 +832,8 @@ public struct CinemaReviewOverlayView: View {
                 Spacer()
 
                 if !selectedRemotePaths.isEmpty && !isExecutingClosure {
-                    Button("放入托盘稍后处理") {
-                        stageSelectedAndClose()
+                    Button("仅归档备份") {
+                        executeDirectClosure(archiveFirst: true, releaseFromPhone: false)
                     }
                     .buttonStyle(.plain)
                     .font(NestFont.captionMedium)
@@ -837,8 +842,8 @@ public struct CinemaReviewOverlayView: View {
                     .padding(.vertical, 7)
                     .background(Color.white.opacity(0.12), in: Capsule())
 
-                    Button("仅归档至 Mac（保留手机）") {
-                        executeDirectClosure(releaseFromPhone: false)
+                    Button("先归档再删除") {
+                        showConfirmDeleteAlert = true
                     }
                     .buttonStyle(.plain)
                     .font(NestFont.captionMedium)
@@ -847,12 +852,8 @@ public struct CinemaReviewOverlayView: View {
                     .padding(.vertical, 7)
                     .background(Color.white.opacity(0.18), in: Capsule())
 
-                    Button(store.photoDeletionPreflight.shortActionLabel) {
-                        if store.photoDeletionPreflight.isAutoDeleteReady {
-                            showConfirmDeleteAlert = true
-                        } else {
-                            executeDirectClosure(releaseFromPhone: true)
-                        }
+                    Button("直接移入最近删除（不占 Mac 空间）") {
+                        executeDirectClosure(archiveFirst: false, releaseFromPhone: true)
                     }
                     .buttonStyle(.plain)
                     .font(NestFont.captionMedium)
@@ -1043,7 +1044,7 @@ public struct CinemaReviewOverlayView: View {
         onClose()
     }
 
-    private func executeDirectClosure(releaseFromPhone: Bool) {
+    private func executeDirectClosure(archiveFirst: Bool, releaseFromPhone: Bool) {
         let targets = Array(selectedRemotePaths)
         guard !targets.isEmpty, !isExecutingClosure else { return }
         isExecutingClosure = true
@@ -1051,14 +1052,22 @@ public struct CinemaReviewOverlayView: View {
         closureSucceededDeleteCount = nil
 
         Task {
-            let outcome = await store.exportStagedMediaVerified(
-                remotePaths: targets,
-                releaseFromPhone: releaseFromPhone
-            )
+            let outcome: SafeCameraDeleteOutcome?
+            if archiveFirst {
+                outcome = await store.exportStagedMediaVerified(
+                    remotePaths: targets,
+                    releaseFromPhone: releaseFromPhone
+                )
+            } else {
+                outcome = await store.deleteMediaDirectlyToRecentlyDeleted(remotePaths: targets)
+            }
             isExecutingClosure = false
             selectedRemotePaths.subtract(targets)
             showSummaryWall = false
             clampGroupIndex()
+            if !groups.isEmpty {
+                ensureGroupHasInitialRecommendationIfUnvisited()
+            }
             if let outcome {
                 closureSucceededDeleteCount = outcome.deletedCount
                 closureMessage = outcome.message

@@ -44,7 +44,8 @@ public struct PhotoTimeMachineView: View {
 
     private var yearBuckets: [YearBucket] {
         let grouped = Dictionary(grouping: items) { item -> String in
-            let prefix = String(item.modifiedAt.prefix(4))
+            let ym = store.effectiveYearMonth(for: item)
+            let prefix = String(ym.prefix(4))
             return prefix.count == 4 ? prefix : "未知"
         }
         return grouped.map { year, list in
@@ -59,10 +60,7 @@ public struct PhotoTimeMachineView: View {
     }
 
     private var monthHeatCells: [MonthHeatCell] {
-        let grouped = Dictionary(grouping: items) { item -> String in
-            let ym = String(item.modifiedAt.prefix(7))
-            return ym.count == 7 ? ym : "未知"
-        }
+        let grouped = Dictionary(grouping: items) { store.effectiveYearMonth(for: $0) }
         return grouped.compactMap { ym, list -> MonthHeatCell? in
             guard ym.count == 7 else { return nil }
             let yr = String(ym.prefix(4).suffix(2))
@@ -76,17 +74,16 @@ public struct PhotoTimeMachineView: View {
         }.sorted { $0.yearMonth > $1.yearMonth }
     }
 
-    /// Finds "On This Day / This Week" in previous years, or falls back to largest visual highlights.
+    /// Finds "On This Day / This Week" in previous years using real PhotoKit EXIF dates, or falls back to high-res highlights.
     private var memoryHighlights: (title: String, subtitle: String, items: [DeviceMediaItem]) {
         let cal = Calendar.current
         let now = Date()
         let curYear = cal.component(.year, from: now)
         let curMonth = cal.component(.month, from: now)
         let curDay = cal.component(.day, from: now)
-        let iso = ISO8601DateFormatter()
 
         let pastSameWeek = items.filter { item in
-            guard let d = iso.date(from: item.modifiedAt) else { return false }
+            guard let d = store.effectiveCaptureDate(for: item) else { return false }
             let y = cal.component(.year, from: d)
             let m = cal.component(.month, from: d)
             let day = cal.component(.day, from: d)
@@ -294,8 +291,8 @@ public struct PhotoTimeMachineView: View {
                             Spacer()
 
                             Button("查看时间轴") {
-                                if let firstYM = bucket.items.first.map({ String($0.modifiedAt.prefix(7)) }) {
-                                    onJumpToYearMonth(firstYM)
+                                if let first = bucket.items.first {
+                                    onJumpToYearMonth(store.effectiveYearMonth(for: first))
                                 }
                             }
                             .buttonStyle(NestSubtleGlassButtonStyle(compact: true))

@@ -21,6 +21,7 @@ public struct PhotoLightboxOverlayView: View {
     @State private var player: AVPlayer?
     @State private var exif: LocalMediaEXIFMetadata?
     @State private var isLoadingMedia = false
+    @State private var isDeletingCurrent = false
     @State private var loadError: String?
 
     public init(
@@ -109,6 +110,30 @@ public struct PhotoLightboxOverlayView: View {
             }
             return .handled
         }
+        .onKeyPress(.delete) {
+            guard !isDeletingCurrent, let item = currentItem else { return .ignored }
+            deleteCurrentPhotoAndAdvance(item)
+            return .handled
+        }
+    }
+
+    private func deleteCurrentPhotoAndAdvance(_ item: DeviceMediaItem) {
+        isDeletingCurrent = true
+        let deletedPath = item.path
+        Task {
+            let outcome = await store.deleteMediaDirectlyToRecentlyDeleted(remotePaths: [deletedPath])
+            isDeletingCurrent = false
+            if (outcome?.deletedCount ?? 0) > 0 {
+                // Advance smoothly to next photo (or close if none left).
+                if items.count <= 1 {
+                    onClose()
+                } else if currentIndex >= items.count - 1 {
+                    currentIndex = max(0, currentIndex - 1)
+                } else {
+                    currentIndex += 1
+                }
+            }
+        }
     }
 
     // MARK: - Top Toolbar
@@ -149,11 +174,31 @@ public struct PhotoLightboxOverlayView: View {
                 .buttonStyle(.plain)
 
                 Button {
+                    deleteCurrentPhotoAndAdvance(item)
+                } label: {
+                    HStack(spacing: 5) {
+                        if isDeletingCurrent {
+                            ProgressView().controlSize(.mini).tint(.white)
+                        } else {
+                            Image(systemName: "trash").font(.system(size: 11))
+                        }
+                        Text("移入最近删除 (⌫)")
+                    }
+                    .font(NestFont.captionMedium)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(NestColors.persimmon, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isDeletingCurrent)
+
+                Button {
                     Task {
                         await store.exportStagedMediaVerified(remotePaths: [item.path], releaseFromPhone: false)
                     }
                 } label: {
-                    Text("无损归档此张")
+                    Text("无损归档")
                         .font(NestFont.captionMedium)
                         .foregroundStyle(.white.opacity(0.85))
                         .padding(.horizontal, 11)
