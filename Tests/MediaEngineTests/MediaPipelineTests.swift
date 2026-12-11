@@ -147,6 +147,10 @@ final class MediaPipelineTests: XCTestCase {
     }
 
     func testVisionSimilarityBlurAndOfflinePlaces() async throws {
+        try XCTSkipIf(
+            ProcessInfo.processInfo.environment["CI"] != nil,
+            "Apple Vision / CoreML models hang on virtualized headless macOS CI VMs without GPU/ANE"
+        )
         let workDir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: workDir) }
 
