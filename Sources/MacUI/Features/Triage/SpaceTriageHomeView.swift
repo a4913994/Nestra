@@ -56,10 +56,11 @@ public struct SpaceTriageHomeView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        // Right: Bidirectional Living Physical iPhone (20 real installed App icons!)
+                        // Right: 1:1 Real Multi-Page Living Physical iPhone Mirror!
                         LiveiPhoneDeviceView(
                             overview: ov,
                             topApps: store.apps.sorted { $0.totalDiskBytes > $1.totalDiskBytes },
+                            homeScreenLayout: store.homeScreenLayout,
                             client: store.client,
                             isWaitingMode: false,
                             highlightedBundleID: highlightedBundleID,
@@ -74,6 +75,9 @@ public struct SpaceTriageHomeView: View {
                             },
                             onTapBattery: {
                                 store.showBatteryHealthModal = true
+                            },
+                            onTapOpenHomeScreenStudio: {
+                                store.router.navigate(to: .homeScreen)
                             }
                         )
                     }
