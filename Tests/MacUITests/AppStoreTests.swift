@@ -13,7 +13,7 @@ final class AppStoreTests: XCTestCase {
         XCTAssertEqual(shortcuts.count, 4)
     }
 
-    func testLifecycleOnboardingStartsHonestlyWithoutFakeHardware() {
+    func testLifecycleOnboardingStartsHonestlyWithoutFakeHardware() async {
         UserDefaults.standard.removeObject(forKey: "nestra.hasCompletedOnboarding")
         let store = NestraAppStore(socketPath: "/tmp/nc-unit-nonexistent.sock")
         XCTAssertEqual(store.handshakePhase, .welcomePledge)
@@ -22,6 +22,7 @@ final class AppStoreTests: XCTestCase {
         store.acceptSafetyPledgeAndContinue()
         XCTAssertTrue(store.hasCompletedOnboarding)
         XCTAssertEqual(store.handshakePhase, .waitingForCable)
+        await store.shutdown()
     }
 
     func testMissionReclaimBytesReflectsUserSelection() {

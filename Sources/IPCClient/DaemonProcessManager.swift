@@ -85,7 +85,7 @@ public actor DaemonProcessManager {
         proc.arguments = ["serve", "--socket", socketPath, "--watch-stdin"]
         proc.standardInput = pipe
         proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.standardError
+        proc.standardError = FileHandle.nullDevice
 
         try proc.run()
         self.process = proc
