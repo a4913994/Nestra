@@ -251,6 +251,12 @@ public final class NestCleanAppStore {
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         self.archiveDirectory = downloads.appendingPathComponent("NestClean-Archive", isDirectory: true)
+
+        // Immediately honor already-granted macOS PhotoKit access at t=0ms (zero amber banner flash on relaunch!).
+        let initialPhotoAuth = MacPhotoLibraryBridge.authorizationState()
+        if initialPhotoAuth == .authorized || initialPhotoAuth == .limited {
+            self.photoDeletionPreflight = .iCloudMacPhotoKitReady
+        }
     }
 
     // MARK: - Computed Metrics

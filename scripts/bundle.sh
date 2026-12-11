@@ -85,7 +85,21 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-echo "==> [4/4] Ad-hoc signing bundle..."
-codesign --force --deep --sign - "$APP_BUNDLE"
+echo "==> [4/4] Signing bundle..."
+# Prefer a stable local signing identity (Developer ID / Apple Development / NestClean Local Dev)
+# so macOS TCC (Photos privacy permission) persists permanently across rebuilds!
+AUTO_SIGN_ID="${SIGN_IDENTITY:-}"
+if [[ -z "$AUTO_SIGN_ID" ]]; then
+  AUTO_SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application|Apple Development|NestClean Local Dev/ {print $2; exit}' || true)"
+fi
+
+if [[ -n "$AUTO_SIGN_ID" ]]; then
+  echo "    Using stable signing identity: $AUTO_SIGN_ID (TCC permissions will persist across rebuilds)"
+  codesign --force --sign "$AUTO_SIGN_ID" "$APP_BUNDLE/Contents/Helpers/nestclean-daemon"
+  codesign --force --sign "$AUTO_SIGN_ID" "$APP_BUNDLE"
+else
+  echo "    Using ad-hoc signing (tip: run ./scripts/setup_local_codesign.sh once to keep TCC PhotoKit permissions across rebuilds)"
+  codesign --force --deep --sign - "$APP_BUNDLE"
+fi
 
 echo "Done: $APP_BUNDLE"
