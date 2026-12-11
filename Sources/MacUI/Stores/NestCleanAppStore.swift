@@ -176,6 +176,7 @@ public final class NestCleanAppStore {
     public var showCinemaReview = false
     public var showStandaloneMacCleaner = false
     public var showPhotoDeleteHandoffModal = false
+    public var lightboxMediaPath: String?
 
     // MARK: - Dual Cleanup, Shared Files, Real Vision Triage & Proactive Photo Deletion Preflight
     public private(set) var cleanupScan: CleanupScanResult?
@@ -386,13 +387,16 @@ public final class NestCleanAppStore {
                     verifiedFilenames.insert(fname)
                     verifiedRemotePaths.insert(receipt.remotePath)
                     remoteByLowerName[fname.lowercased()] = receipt.remotePath
-                    let createdDate = indexByPath[receipt.remotePath].flatMap { iso.date(from: $0.modifiedAt) }
+                    let exifMeta = MacPhotoLibraryBridge.extractEXIFMetadata(from: URL(fileURLWithPath: receipt.localPath))
+                    let fallbackDate = indexByPath[receipt.remotePath].flatMap { iso.date(from: $0.modifiedAt) }
                     verifiedSpecs.append(VerifiedPhotoMatchSpec(
                         remotePath: receipt.remotePath,
                         filename: fname,
                         byteSize: receipt.byteSize,
                         sha256: receipt.sha256,
-                        createdAt: createdDate
+                        createdAt: exifMeta.captureDate ?? fallbackDate,
+                        pixelWidth: exifMeta.pixelWidth,
+                        pixelHeight: exifMeta.pixelHeight
                     ))
                 }
             }
@@ -1683,6 +1687,12 @@ public final class NestCleanAppStore {
         case "vault", "backup": router.navigate(to: .vault)
         case "hardware": showHardwareReport = true
         case "battery": showBatteryHealthModal = true
+        case "lightbox":
+            if let first = deviceMediaIndex?.items.first(where: { $0.kind == "photo" }) ?? deviceMediaIndex?.items.first {
+                lightboxMediaPath = first.path
+            }
+        case "videos":
+            router.navigate(to: .photos(.videosOnly))
         case "palette": showCommandPalette = true
         default: break
         }

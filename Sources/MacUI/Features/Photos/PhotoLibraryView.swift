@@ -1,221 +1,135 @@
-import AppKit
 import DesignTokens
 import DeviceModels
 import IPCClient
+import NativeBridges
 import SwiftUI
 
-/// Direct-from-iPhone Camera Roll & Large Videos workspace (powered by AFC /DCIM).
-/// Zero confusing "Scan local folder" chrome — plugged-in iPhone photos and large videos appear directly.
+/// Flagship Gallery-Grade Photos Workspace:
+/// - Edge-to-Edge Editorial Timeline Gallery (zero mechanical filename clutter below tiles, 3pt tight gallery rhythm)
+/// - Sticky Year-Month Timeline headers with 1-click "选中本月" + Floating Right-Edge Timeline Scrubber
+/// - Smooth Density Zoom Slider (⌘- / ⌘+): 8-col dense overview ↔ 5-col gallery ↔ 3-col curation
+/// - Dedicated "时光机 (Time Machine)" view (On This Day + Year-in-Review + Monthly Activity & Space Heatmap)
+/// - Spacebar / Double-Click Instant Lightbox + Native AVPlayer Video + `I` Key EXIF Inspector
+/// - Compact Ready-State Deletion Channel Pill (returns 90% of screen height to photos!)
 public struct PhotoLibraryView: View {
     @Environment(\.colorScheme) private var scheme
     let store: NestCleanAppStore
     let initialFilter: PhotoRouteFilter
 
-    @State private var filter: PhotoRouteFilter
+    private enum GallerySurfaceMode: String, CaseIterable, Identifiable {
+        case timeline = "时间轴"
+        case timeMachine = "时光机"
+        var id: String { rawValue }
+    }
+
+    private enum SmartSubFilter: String, CaseIterable, Identifiable {
+        case all = "全部"
+        case photos = "照片"
+        case videos = "视频"
+        case largeVideos = "大视频"
+        case screenshots = "截屏"
+        case heavyOriginals = "大原图 (>4MB)"
+        var id: String { rawValue }
+    }
+
+    private struct TimelineMonthSection: Identifiable {
+        let yearMonth: String      // "2026-12"
+        let displayTitle: String   // "2026 年 12 月"
+        let shortLabel: String     // "26/12"
+        let items: [DeviceMediaItem]
+        let totalBytes: Int64
+        var id: String { yearMonth }
+    }
+
+    @State private var surfaceMode: GallerySurfaceMode = .timeline
+    @State private var subFilter: SmartSubFilter = .all
+    @State private var tileSizeLevel: Double = 152 // 96 (dense) .. 230 (large)
     @State private var hoveredPath: String?
     @State private var isExporting = false
+    @State private var pendingScrollTargetMonth: String?
 
     public init(store: NestCleanAppStore, initialFilter: PhotoRouteFilter = .all) {
         self.store = store
         self.initialFilter = initialFilter
-        self._filter = State(initialValue: initialFilter)
-    }
-
-    private var mediaItems: [DeviceMediaItem] {
-        guard let index = store.deviceMediaIndex else { return [] }
-        switch filter {
-        case .all:
-            return index.items
-        case .largeVideos:
-            return index.items.filter(\.isLargeVideo).sorted { $0.byteSize > $1.byteSize }
-        case .videosOnly:
-            return index.items.filter { $0.kind == "video" }.sorted { $0.byteSize > $1.byteSize }
-        case .photosOnly:
-            return index.items.filter { $0.kind == "photo" }
+        switch initialFilter {
+        case .all: _subFilter = State(initialValue: .all)
+        case .photosOnly: _subFilter = State(initialValue: .photos)
+        case .videosOnly: _subFilter = State(initialValue: .videos)
+        case .largeVideos: _subFilter = State(initialValue: .largeVideos)
         }
     }
 
     private var selectedPaths: Set<String> { store.stagedMediaPaths }
 
+    private var filteredItems: [DeviceMediaItem] {
+        let all = store.deviceMediaIndex?.items ?? []
+        switch subFilter {
+        case .all:
+            return all
+        case .photos:
+            return all.filter { $0.kind == "photo" }
+        case .videos:
+            return all.filter { $0.kind == "video" }.sorted { $0.byteSize > $1.byteSize }
+        case .largeVideos:
+            return all.filter { $0.isLargeVideo }.sorted { $0.byteSize > $1.byteSize }
+        case .screenshots:
+            return all.filter { $0.kind == "photo" && $0.filename.uppercased().hasSuffix(".PNG") }
+        case .heavyOriginals:
+            return all.filter { $0.kind == "photo" && $0.byteSize >= 4_000_000 }.sorted { $0.byteSize > $1.byteSize }
+        }
+    }
+
+    private var timelineSections: [TimelineMonthSection] {
+        let grouped = Dictionary(grouping: filteredItems) { item -> String in
+            let ym = String(item.modifiedAt.prefix(7))
+            return ym.count == 7 ? ym : "更早"
+        }
+        return grouped.map { ym, list in
+            let title: String
+            let short: String
+            if ym.count == 7 {
+                let y = String(ym.prefix(4))
+                let m = Int(ym.suffix(2)) ?? 1
+                title = "\(y) 年 \(m) 月"
+                short = "\(String(y.suffix(2)))/\(m)月"
+            } else {
+                title = "更早记录"
+                short = "更早"
+            }
+            return TimelineMonthSection(
+                yearMonth: ym,
+                displayTitle: title,
+                shortLabel: short,
+                items: list,
+                totalBytes: list.reduce(0) { $0 + $1.byteSize }
+            )
+        }.sorted { $0.yearMonth > $1.yearMonth }
+    }
+
     private var selectedTotalBytes: Int64 {
-        mediaItems.filter { store.stagedMediaPaths.contains($0.path) }.reduce(0) { $0 + $1.byteSize }
+        filteredItems.filter { selectedPaths.contains($0.path) }.reduce(0) { $0 + $1.byteSize }
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            // 1. Minimal frameless header
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text("照片与视频")
-                                .font(NestFont.pageTitle)
-                                .foregroundStyle(NestColors.textPrimary)
-                            if let idx = store.deviceMediaIndex {
-                                Text("\(idx.photoCount) 张照片 · \(idx.videoCount) 段视频 · 共 \(ByteFormat.gbString(idx.totalBytes))")
-                                    .font(NestFont.body)
-                                    .monospacedDigit()
-                                    .foregroundStyle(NestColors.textSecondary)
-                            }
-                        }
-                        Text("直接读取 iPhone 本机已存储的相机胶卷原片；开启 iCloud 优化存储的云端占位项不会重复拉取。")
-                            .font(NestFont.caption)
-                            .foregroundStyle(NestColors.textTertiary)
-                    }
+            editorialTopBar
 
-                    Spacer()
-
-                    if !selectedPaths.isEmpty {
-                        Button(isExporting ? "归档核对中…" : "无损归档（\(ByteFormat.gbString(selectedTotalBytes))）") {
-                            let paths = Array(selectedPaths)
-                            isExporting = true
-                            Task {
-                                await store.exportStagedMediaVerified(remotePaths: paths, releaseFromPhone: false)
-                                isExporting = false
-                                store.stagedMediaPaths.removeAll()
-                            }
-                        }
-                        .buttonStyle(NestPrimaryButtonStyle(compact: true))
-                        .disabled(isExporting)
-                    }
-
-                    if store.isRunningDeviceVisionTriage {
-                        Button {
-                            store.cancelDevicePhotoVisionTriage()
-                        } label: {
-                            HStack(spacing: 5) {
-                                ProgressView().controlSize(.mini)
-                                if let prog = store.deviceVisionProgress {
-                                    Text("体检 \(prog.done)/\(prog.total) · 停止")
-                                        .monospacedDigit()
-                                } else {
-                                    Text("体检中 · 停止")
-                                }
-                            }
-                        }
-                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                    } else {
-                        Menu {
-                            Button("体检下一批（+80 张，剩余 \(store.untriagedPhotoCount) 张）") {
-                                Task { await store.runDevicePhotoVisionTriage(batchSize: 80, scanAllRemaining: false) }
-                            }
-                            .disabled(store.untriagedPhotoCount == 0)
-
-                            Button("扫描全部剩余照片（\(store.untriagedPhotoCount) 张）") {
-                                Task { await store.runDevicePhotoVisionTriage(scanAllRemaining: true) }
-                            }
-                            .disabled(store.untriagedPhotoCount == 0)
-
-                            if !store.triagedMediaPaths.isEmpty {
-                                Divider()
-                                Button("重置体检进度（重新全库扫描）") {
-                                    store.resetDevicePhotoVisionTriage()
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "sparkles").font(.system(size: 11))
-                                Text(store.triagedMediaPaths.isEmpty ? "智能体检" : "继续体检（已检 \(store.triagedMediaPaths.count)）")
-                                    .monospacedDigit()
-                                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                            }
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5.5)
-                        .background(NestColors.elevatedSurface(for: scheme), in: Capsule())
-                        .overlay(Capsule().strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.75))
-                        .fixedSize()
-                    }
-
-                    Button("暗房对比") {
-                        store.showCinemaReview = true
-                    }
-                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-
-                    Button("刷新") {
-                        Task { await store.refreshDeviceMediaIndex(forceRefresh: true) }
-                    }
-                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                }
-
-                // Proactive Photo Deletion Channel Preflight Banner (shows BEFORE user spends time curating!)
-                photoDeletionPreflightStrip
-
-                if let summary = store.scanSummary, !summary.allItems.isEmpty {
-                    HStack(spacing: 12) {
-                        Circle().fill(NestColors.persimmon).frame(width: 6.5, height: 6.5)
-                        let blurryCount = summary.bucketItems[.blurryPhotos]?.count ?? 0
-                        let shotCount = summary.bucketItems[.oldScreenshots]?.count ?? 0
-                        Text("本机智能体检结果：相似连拍 \(summary.similarityGroups.count) 组 · 模糊 \(blurryCount) 张 · 截屏 \(shotCount) 张（可回收约 \(ByteFormat.gbString(summary.totalReclaimableBytes))）")
-                            .font(NestFont.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(NestColors.textSecondary)
-                        Spacer()
-                        Button("进入暗房筛选 ›") {
-                            store.showCinemaReview = true
-                        }
-                        .buttonStyle(.plain)
-                        .font(NestFont.captionMedium)
-                        .foregroundStyle(NestColors.persimmon)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-
-                // Filter tabs
-                HStack(spacing: 6) {
-                    ForEach(PhotoRouteFilter.allCases, id: \.self) { f in
-                        let count = countForFilter(f)
-                        Button {
-                            filter = f
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text(f.rawValue)
-                                    .font(NestFont.captionMedium)
-                                if count > 0 {
-                                    Text("\(count)")
-                                        .font(NestFont.caption)
-                                        .monospacedDigit()
-                                        .foregroundStyle(NestColors.textTertiary)
-                                }
-                            }
-                            .foregroundStyle(filter == f ? NestColors.textPrimary : NestColors.textTertiary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4.5)
-                            .background(
-                                filter == f ? NestColors.selectionFill(for: scheme) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Spacer()
-
-                    if !mediaItems.isEmpty {
-                        Button(selectedPaths.count == mediaItems.count ? "取消全选" : "全选当前") {
-                            if selectedPaths.count == mediaItems.count {
-                                store.stagedMediaPaths.removeAll()
-                            } else {
-                                store.stagedMediaPaths = Set(mediaItems.prefix(200).map(\.path))
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .font(NestFont.captionMedium)
-                        .foregroundStyle(NestColors.accent)
-                    }
-                }
+            // Only show full amber banner when setup/unlock is needed; ready states sit quietly inside top bar!
+            if needsExpandedPreflightBanner {
+                expandedPreflightBanner
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 10)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 20)
-            .padding(.bottom, 12)
+
+            if let summary = store.scanSummary, !summary.allItems.isEmpty {
+                visionTriageBanner(summary)
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 10)
+            }
 
             NestHairlineDivider()
 
-            // 2. Content area
+            // Main Gallery / Time Machine / Video Canvas
             if store.isIndexingDeviceMedia && store.deviceMediaIndex == nil {
                 VStack(spacing: 10) {
                     ProgressView()
@@ -224,27 +138,41 @@ public struct PhotoLibraryView: View {
                         .foregroundStyle(NestColors.textSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if mediaItems.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: filter == .largeVideos ? "film" : "photo.on.rectangle")
-                        .font(.system(size: 28, weight: .light))
-                        .foregroundStyle(NestColors.textTertiary)
-                    Text(filter == .largeVideos ? "没有超过 100 MB 的大视频" : "当前筛选下暂无媒体文件")
-                        .font(NestFont.rowTitle)
-                        .foregroundStyle(NestColors.textPrimary)
-                    Text("若手机开启了「优化 iPhone 储存空间」，部分历史原片仅保存在 iCloud 云端。")
-                        .font(NestFont.caption)
-                        .foregroundStyle(NestColors.textTertiary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if filter == .largeVideos || filter == .videosOnly {
-                videoListView
+            } else if surfaceMode == .timeMachine {
+                PhotoTimeMachineView(
+                    store: store,
+                    items: store.deviceMediaIndex?.items ?? [],
+                    onJumpToYearMonth: { ym in
+                        subFilter = .all
+                        surfaceMode = .timeline
+                        pendingScrollTargetMonth = ym
+                    },
+                    onOpenLightbox: { item in
+                        store.lightboxMediaPath = item.path
+                    }
+                )
+            } else if filteredItems.isEmpty {
+                emptyFilterState
+            } else if subFilter == .videos || subFilter == .largeVideos {
+                cinemaVideoGalleryView
             } else {
-                mediaGridView
+                editorialTimelineGallery
             }
         }
         .onChange(of: initialFilter) { _, newVal in
-            filter = newVal
+            switch newVal {
+            case .all: subFilter = .all
+            case .photosOnly: subFilter = .photos
+            case .videosOnly: subFilter = .videos
+            case .largeVideos: subFilter = .largeVideos
+            }
+        }
+        .onKeyPress(.space) {
+            if let path = hoveredPath ?? selectedPaths.first ?? filteredItems.first?.path {
+                store.lightboxMediaPath = path
+                return .handled
+            }
+            return .ignored
         }
         .task {
             if store.deviceMediaIndex == nil && store.overview != nil {
@@ -253,122 +181,453 @@ public struct PhotoLibraryView: View {
         }
     }
 
-    // MARK: - Large Videos / Videos Clean Hairline Table
+    // MARK: - 1. Compact Editorial Top Bar (Max Screen Real Estate for Photos!)
 
-    private var videoListView: some View {
-        let maxBytes = Double(max(1, mediaItems.map(\.byteSize).max() ?? 1))
-        return ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(mediaItems) { item in
-                    let isSelected = selectedPaths.contains(item.path)
-                    let isHovered = hoveredPath == item.path
-                    HStack(spacing: 14) {
+    private var editorialTopBar: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                // Title + Surface Mode Pill (时间轴 / 时光机)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("照片")
+                                .font(NestFont.pageTitle)
+                                .foregroundStyle(NestColors.textPrimary)
+                            if let idx = store.deviceMediaIndex {
+                                Text("\(idx.photoCount) 照 · \(idx.videoCount) 视频 · \(ByteFormat.gbString(idx.totalBytes))")
+                                    .font(NestFont.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(NestColors.textTertiary)
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 2) {
+                        ForEach(GallerySurfaceMode.allCases) { m in
+                            let active = surfaceMode == m
+                            Button {
+                                surfaceMode = m
+                            } label: {
+                                Text(m.rawValue)
+                                    .font(active ? NestFont.captionMedium : NestFont.caption)
+                                    .foregroundStyle(active ? NestColors.textPrimary : NestColors.textSecondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4.5)
+                                    .background(active ? NestColors.elevatedSurface(for: scheme) : .clear, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(2.5)
+                    .background(NestColors.bentoTileFill(for: scheme), in: Capsule())
+                }
+
+                Spacer()
+
+                // Compact green status pill when deletion channel is ALREADY ready (zero vertical height wasted!)
+                if !needsExpandedPreflightBanner, let pillText = compactReadyChannelLabel {
+                    Button {
+                        store.showPhotoDeleteHandoffModal = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Circle().fill(NestColors.celadon).frame(width: 6, height: 6)
+                            Text(pillText)
+                                .font(NestFont.caption)
+                                .foregroundStyle(NestColors.textSecondary)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(NestColors.bentoTileFill(for: scheme), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("点击管理 iCloud 同步删除 / 手机快捷指令通道")
+                }
+
+                if !selectedPaths.isEmpty {
+                    Button(isExporting ? "归档核对中…" : "归档已选（\(selectedPaths.count)）") {
+                        let paths = Array(selectedPaths)
+                        isExporting = true
+                        Task {
+                            await store.exportStagedMediaVerified(remotePaths: paths, releaseFromPhone: false)
+                            isExporting = false
+                        }
+                    }
+                    .buttonStyle(NestPrimaryButtonStyle(compact: true))
+                    .disabled(isExporting)
+                }
+
+                visionTriageMenuButton
+
+                Button("暗房对比") {
+                    store.showCinemaReview = true
+                }
+                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+
+                Button {
+                    Task { await store.refreshDeviceMediaIndex(forceRefresh: true) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11.5))
+                }
+                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                .help("强制刷新 iPhone 相机胶卷")
+            }
+
+            // Secondary row: Smart Filter Capsules + Smooth Density Zoom Slider
+            if surfaceMode == .timeline {
+                HStack(spacing: 6) {
+                    ForEach(SmartSubFilter.allCases) { f in
+                        let cnt = countForSubFilter(f)
+                        let active = subFilter == f
                         Button {
-                            toggleSelection(item.path)
+                            subFilter = f
                         } label: {
-                            NestCheckCircle(isSelected: isSelected)
-                                .frame(width: 24, height: 24)
-                                .contentShape(Rectangle())
+                            HStack(spacing: 4) {
+                                Text(f.rawValue)
+                                    .font(active ? NestFont.captionMedium : NestFont.caption)
+                                if cnt > 0 {
+                                    Text("\(cnt)")
+                                        .font(.system(size: 10.5).monospacedDigit())
+                                        .foregroundStyle(NestColors.textTertiary)
+                                }
+                            }
+                            .foregroundStyle(active ? NestColors.textPrimary : NestColors.textTertiary)
+                            .padding(.horizontal, 9.5)
+                            .padding(.vertical, 4)
+                            .background(
+                                active ? NestColors.selectionFill(for: scheme) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            )
                         }
                         .buttonStyle(.plain)
+                    }
 
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(NestColors.elevatedSurface(for: scheme))
-                            .frame(width: 44, height: 32)
-                            .overlay(
-                                Image(systemName: "film")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(NestColors.textTertiary)
-                            )
+                    Spacer()
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.filename)
-                                .font(NestFont.rowTitle)
-                                .foregroundStyle(NestColors.textPrimary)
-                            Text("\(item.folder) · \(String(item.modifiedAt.prefix(10)))")
-                                .font(NestFont.caption)
-                                .monospacedDigit()
+                    if subFilter != .videos && subFilter != .largeVideos {
+                        // Smooth Apple Photos-style Density Zoom Slider
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.grid.3x3")
+                                .font(.system(size: 10))
+                                .foregroundStyle(NestColors.textTertiary)
+                            Slider(value: $tileSizeLevel, in: 98...236)
+                                .controlSize(.mini)
+                                .frame(width: 86)
+                            Image(systemName: "square.grid.2x2")
+                                .font(.system(size: 10.5))
                                 .foregroundStyle(NestColors.textTertiary)
                         }
-
-                        Spacer()
-
-                        // Proportional size bar
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(NestColors.barTrack.opacity(0.6))
-                                .frame(width: 120, height: 5)
-                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                .fill(NestColors.accent)
-                                .frame(width: max(4, 120 * CGFloat(Double(item.byteSize) / maxBytes)), height: 5)
-                        }
-
-                        Text(ByteFormat.gbString(item.byteSize))
-                            .font(NestFont.rowMetric)
-                            .foregroundStyle(NestColors.textPrimary)
-                            .frame(width: 82, alignment: .trailing)
+                        .padding(.trailing, 8)
                     }
-                    .padding(.horizontal, 28)
-                    .frame(height: 54)
-                    .background(
-                        isSelected
-                            ? NestColors.selectionFill(for: scheme)
-                            : (isHovered ? NestColors.hoverFill(for: scheme) : Color.clear)
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture { toggleSelection(item.path) }
-                    .onHover { h in hoveredPath = h ? item.path : (hoveredPath == item.path ? nil : hoveredPath) }
 
-                    NestHairlineDivider()
-                        .padding(.horizontal, 28)
+                    if !filteredItems.isEmpty {
+                        Button(selectedPaths.count >= min(filteredItems.count, 200) && !selectedPaths.isEmpty ? "取消全选" : "全选") {
+                            if !selectedPaths.isEmpty && selectedPaths.count >= min(filteredItems.count, 200) {
+                                store.stagedMediaPaths.removeAll()
+                            } else {
+                                store.stagedMediaPaths = Set(filteredItems.prefix(200).map(\.path))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(NestFont.captionMedium)
+                        .foregroundStyle(NestColors.persimmon)
+                    }
                 }
             }
-            .padding(.bottom, 24)
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+    }
+
+    @ViewBuilder
+    private var visionTriageMenuButton: some View {
+        if store.isRunningDeviceVisionTriage {
+            Button {
+                store.cancelDevicePhotoVisionTriage()
+            } label: {
+                HStack(spacing: 5) {
+                    ProgressView().controlSize(.mini)
+                    if let prog = store.deviceVisionProgress {
+                        Text("体检 \(prog.done)/\(prog.total) · 停").monospacedDigit()
+                    } else {
+                        Text("体检中 · 停")
+                    }
+                }
+            }
+            .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+        } else {
+            Menu {
+                Button("体检下一批（+80 张，剩余 \(store.untriagedPhotoCount) 张）") {
+                    Task { await store.runDevicePhotoVisionTriage(batchSize: 80, scanAllRemaining: false) }
+                }
+                .disabled(store.untriagedPhotoCount == 0)
+
+                Button("扫描全部剩余照片（\(store.untriagedPhotoCount) 张）") {
+                    Task { await store.runDevicePhotoVisionTriage(scanAllRemaining: true) }
+                }
+                .disabled(store.untriagedPhotoCount == 0)
+
+                if !store.triagedMediaPaths.isEmpty {
+                    Divider()
+                    Button("重置体检进度（重新全库扫描）") {
+                        store.resetDevicePhotoVisionTriage()
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles").font(.system(size: 11))
+                    Text(store.triagedMediaPaths.isEmpty ? "智能体检" : "继续体检 (\(store.triagedMediaPaths.count))")
+                        .monospacedDigit()
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(NestColors.elevatedSurface(for: scheme), in: Capsule())
+            .overlay(Capsule().strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.75))
+            .fixedSize()
         }
     }
 
-    // MARK: - Direct-from-iPhone Photo & Video Grid (On-Demand Cached Thumbnails)
+    // MARK: - 2. Edge-to-Edge Editorial Timeline Gallery + Right Floating Scrubber
 
-    private var mediaGridView: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 156, maximum: 196), spacing: 10)], spacing: 10) {
-                ForEach(mediaItems.prefix(240)) { item in
+    private var editorialTimelineGallery: some View {
+        let sections = timelineSections
+        let minCol = CGFloat(tileSizeLevel)
+        let rowHeight = CGFloat(tileSizeLevel * 0.88)
+
+        return ScrollViewReader { proxy in
+            ZStack(alignment: .trailing) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 18, pinnedViews: [.sectionHeaders]) {
+                        ForEach(sections) { sec in
+                            Section {
+                                LazyVGrid(
+                                    columns: [GridItem(.adaptive(minimum: minCol, maximum: minCol + 42), spacing: 3)],
+                                    spacing: 3
+                                ) {
+                                    ForEach(sec.items.prefix(240)) { item in
+                                        galleryTile(item: item, height: rowHeight)
+                                    }
+                                }
+                                .padding(.horizontal, 28)
+                            } header: {
+                                timelineSectionHeader(sec)
+                            }
+                            .id(sec.yearMonth)
+                        }
+                    }
+                    .padding(.top, 8)
+                    .padding(.bottom, 64)
+                    .padding(.trailing, sections.count > 1 ? 46 : 0)
+                }
+
+                // Floating Right-Edge Timeline Scrubber (like Apple Photos / Immich!)
+                if sections.count > 1 {
+                    VStack(spacing: 3) {
+                        ForEach(sections.prefix(16)) { sec in
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.25)) {
+                                    proxy.scrollTo(sec.yearMonth, anchor: .top)
+                                }
+                            } label: {
+                                Text(sec.shortLabel)
+                                    .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(NestColors.textSecondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(NestColors.elevatedSurface(for: scheme).opacity(0.86), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.trailing, 8)
+                }
+            }
+            .onAppear {
+                if let target = pendingScrollTargetMonth {
+                    pendingScrollTargetMonth = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(target, anchor: .top)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func timelineSectionHeader(_ sec: TimelineMonthSection) -> some View {
+        let secPaths = Set(sec.items.map(\.path))
+        let allSelected = !secPaths.isEmpty && secPaths.isSubset(of: selectedPaths)
+
+        return HStack(spacing: 10) {
+            Text(sec.displayTitle)
+                .font(NestFont.rowTitle)
+                .monospacedDigit()
+                .foregroundStyle(NestColors.textPrimary)
+            Text("\(sec.items.count) 项 · \(ByteFormat.gbString(sec.totalBytes))")
+                .font(NestFont.caption)
+                .monospacedDigit()
+                .foregroundStyle(NestColors.textTertiary)
+            Spacer()
+            Button(allSelected ? "取消本月" : "勾选本月") {
+                if allSelected {
+                    store.stagedMediaPaths.subtract(secPaths)
+                } else {
+                    store.stagedMediaPaths.formUnion(secPaths)
+                }
+            }
+            .buttonStyle(.plain)
+            .font(NestFont.captionMedium)
+            .foregroundStyle(allSelected ? NestColors.persimmon : NestColors.textSecondary)
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial)
+    }
+
+    /// Pure borderless gallery tile — zero filename clutter below, hover reveals delicate glass metadata & quick-zoom!
+    private func galleryTile(item: DeviceMediaItem, height: CGFloat) -> some View {
+        let isSelected = selectedPaths.contains(item.path)
+        let isHovered = hoveredPath == item.path
+        let ext = (item.filename as NSString).pathExtension.uppercased()
+
+        return ZStack {
+            DeviceMediaThumbnailView(
+                item: item,
+                udid: store.overview?.device.udid,
+                client: store.client,
+                height: height
+            )
+            .frame(maxWidth: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(isSelected ? NestColors.persimmon : .clear, lineWidth: 2.2)
+            )
+
+            // Top-right selection circle (always visible when selected, subtle on hover)
+            if isSelected || isHovered {
+                VStack {
+                    HStack {
+                        if isHovered {
+                            Button {
+                                store.lightboxMediaPath = item.path
+                            } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 22, height: 22)
+                                    .background(Color.black.opacity(0.55), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("灯箱查看高清大图与 EXIF（空格）")
+                        }
+                        Spacer()
+                        NestCheckCircle(isSelected: isSelected)
+                            .scaleEffect(0.92)
+                    }
+                    .padding(6)
+
+                    Spacer()
+
+                    // Hover-only delicate bottom glass metadata strip (replaces permanent ugly filename row!)
+                    if isHovered && item.kind != "video" {
+                        HStack {
+                            Text(ext.isEmpty ? "PHOTO" : ext)
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Spacer()
+                            Text(ByteFormat.gbString(item.byteSize))
+                                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            LinearGradient(colors: [.clear, .black.opacity(0.68)], startPoint: .top, endPoint: .bottom)
+                        )
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            }
+        }
+        .scaleEffect(isSelected ? 0.965 : 1.0)
+        .animation(.easeOut(duration: 0.14), value: isSelected)
+        .contentShape(Rectangle())
+        .onHover { h in
+            hoveredPath = h ? item.path : (hoveredPath == item.path ? nil : hoveredPath)
+        }
+        .onTapGesture(count: 2) {
+            store.lightboxMediaPath = item.path
+        }
+        .onTapGesture(count: 1) {
+            store.toggleStagedMedia(item.path)
+        }
+    }
+
+    // MARK: - 3. Cinema 16:9 Real-Frame Video Gallery
+
+    private var cinemaVideoGalleryView: some View {
+        let maxBytes = Double(max(1, filteredItems.map(\.byteSize).max() ?? 1))
+        return ScrollView {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 240, maximum: 300), spacing: 14)],
+                spacing: 16
+            ) {
+                ForEach(filteredItems) { item in
                     let isSelected = selectedPaths.contains(item.path)
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         ZStack(alignment: .topTrailing) {
                             DeviceMediaThumbnailView(
                                 item: item,
                                 udid: store.overview?.device.udid,
-                                client: store.client
+                                client: store.client,
+                                height: 148
                             )
-                            .frame(height: 136)
                             .frame(maxWidth: .infinity)
-                            .clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .strokeBorder(isSelected ? NestColors.accent : NestColors.hairline(for: scheme), lineWidth: isSelected ? 2 : 0.5)
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(isSelected ? NestColors.persimmon : NestColors.hairline(for: scheme), lineWidth: isSelected ? 2.2 : 0.6)
                             )
 
-                            if isSelected {
-                                NestCheckCircle(isSelected: true)
-                                    .padding(7)
-                            }
+                            NestCheckCircle(isSelected: isSelected)
+                                .padding(8)
                         }
 
-                        HStack {
-                            Text(item.filename)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(item.filename)
+                                    .font(NestFont.bodyMedium)
+                                    .foregroundStyle(NestColors.textPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(ByteFormat.gbString(item.byteSize))
+                                    .font(NestFont.rowMetric)
+                                    .foregroundStyle(item.isLargeVideo ? NestColors.persimmon : NestColors.textPrimary)
+                            }
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(NestColors.barTrack.opacity(0.6))
+                                    Capsule()
+                                        .fill(item.isLargeVideo ? NestColors.persimmon : NestColors.cobalt)
+                                        .frame(width: max(4, geo.size.width * CGFloat(Double(item.byteSize) / maxBytes)))
+                                }
+                            }
+                            .frame(height: 3)
+                            Text(String(item.modifiedAt.prefix(10)))
                                 .font(NestFont.caption)
-                                .foregroundStyle(NestColors.textSecondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(ByteFormat.gbString(item.byteSize))
-                                .font(NestFont.captionMedium)
+                                .monospacedDigit()
                                 .foregroundStyle(NestColors.textTertiary)
                         }
                     }
                     .contentShape(Rectangle())
-                    .onTapGesture { toggleSelection(item.path) }
+                    .onTapGesture(count: 2) { store.lightboxMediaPath = item.path }
+                    .onTapGesture(count: 1) { store.toggleStagedMedia(item.path) }
                 }
             }
             .padding(.horizontal, 28)
@@ -376,51 +635,47 @@ public struct PhotoLibraryView: View {
         }
     }
 
-    @ViewBuilder
-    private var photoDeletionPreflightStrip: some View {
+    // MARK: - Compact Preflight & Status Helpers
+
+    private var needsExpandedPreflightBanner: Bool {
         switch store.photoDeletionPreflight {
-        case .usbDirectReady:
-            HStack(spacing: 8) {
-                Circle().fill(NestColors.celadon).frame(width: 6.5, height: 6.5)
-                Text("删除通道已就绪：支持归档核对后通过 USB 直接安全释放手机原件。")
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textSecondary)
-                Spacer()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        case .iCloudNeedsSetup, .deviceLocked: return true
+        case .unavailable: return store.overview?.device.isDemo == false
+        default: return false
+        }
+    }
 
-        case .iCloudMacPhotoKitReady:
-            HStack(spacing: 8) {
-                Circle().fill(NestColors.celadon).frame(width: 6.5, height: 6.5)
-                Text("iCloud 同步删已就绪（方案 1）：归档校验通过后将自动通过本机照片库移入 30 天「最近删除」，手机同步清理。")
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textSecondary)
-                Spacer()
-                Button("手机快捷指令 ›") { store.showPhotoDeleteHandoffModal = true }
-                    .buttonStyle(.plain)
-                    .font(NestFont.captionMedium)
-                    .foregroundStyle(NestColors.textTertiary)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    private var compactReadyChannelLabel: String? {
+        switch store.photoDeletionPreflight {
+        case .usbDirectReady: return "USB 直删就绪"
+        case .iCloudMacPhotoKitReady: return "iCloud 同步删就绪"
+        case .checking: return "检测通道…"
+        default: return nil
+        }
+    }
 
-        case .iCloudNeedsSetup:
+    @ViewBuilder
+    private var expandedPreflightBanner: some View {
+        switch store.photoDeletionPreflight {
+        case .iCloudNeedsSetup, .deviceLocked, .unavailable:
             HStack(spacing: 10) {
                 Circle().fill(NestColors.amber).frame(width: 7, height: 7)
-                Text("提前提示：检测到手机开启了「iCloud 照片」，苹果禁用 USB 直删。开始整理前建议先开启同步删除通道：")
-                    .font(NestFont.captionMedium)
+                Text(store.photoDeletionPreflight == .deviceLocked
+                     ? "提前提示：iPhone 处于锁屏状态，请解锁或先授权本机照片库以启用自动同步删除："
+                     : "提前提示：检测到手机开启了「iCloud 照片」（苹果禁用 USB 直删），开始整理前建议选好删除通道：")
+                    .font(NestFont.caption)
                     .foregroundStyle(NestColors.textPrimary)
                     .lineLimit(1)
                 Spacer()
-                Button("授权本机照片库（推荐）") {
+                Button("重新检测") {
+                    Task { await store.runPhotoDeletionPreflight() }
+                }
+                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+                Button("授权本机照片库（方案 1）") {
                     Task { await store.requestMacPhotoLibraryAccessForDeletion() }
                 }
                 .buttonStyle(NestPrimaryButtonStyle(compact: true))
-
-                Button("手机快捷指令（方案 2）") {
+                Button("手机快捷指令") {
                     store.showPhotoDeleteHandoffModal = true
                 }
                 .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
@@ -428,79 +683,58 @@ public struct PhotoLibraryView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(NestColors.amber.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-        case .deviceLocked:
-            HStack(spacing: 10) {
-                Circle().fill(NestColors.amber).frame(width: 7, height: 7)
-                Text("提前提示：iPhone 当前处于锁屏状态，请解锁屏幕以检测 USB/iCloud 删除通道，或先授权本机照片库。")
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textPrimary)
-                Spacer()
-                Button("重新检测") {
-                    Task { await store.runPhotoDeletionPreflight() }
-                }
-                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                Button("授权本机照片库") {
-                    Task { await store.requestMacPhotoLibraryAccessForDeletion() }
-                }
-                .buttonStyle(NestPrimaryButtonStyle(compact: true))
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(NestColors.amber.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-        case .checking:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.mini)
-                Text("正在提前检测手机照片删除通道（USB 直删 / iCloud 照片库）…")
-                    .font(NestFont.caption)
-                    .foregroundStyle(NestColors.textTertiary)
-                Spacer()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-
-        case .unavailable:
-            if store.overview?.device.isDemo == false {
-                HStack(spacing: 10) {
-                    Circle().fill(NestColors.amber).frame(width: 7, height: 7)
-                    Text("提前提示：未获取到 USB 相册直删权限（手机可能处于锁屏或已开启 iCloud 照片），可先选定同步删除通道：")
-                        .font(NestFont.caption)
-                        .foregroundStyle(NestColors.textPrimary)
-                        .lineLimit(1)
-                    Spacer()
-                    Button("重新检测") {
-                        Task { await store.runPhotoDeletionPreflight() }
-                    }
-                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                    Button("授权本机照片库（方案 1）") {
-                        Task { await store.requestMacPhotoLibraryAccessForDeletion() }
-                    }
-                    .buttonStyle(NestPrimaryButtonStyle(compact: true))
-                    Button("手机快捷指令") {
-                        store.showPhotoDeleteHandoffModal = true
-                    }
-                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(NestColors.amber.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            }
+        default:
+            EmptyView()
         }
     }
 
-    private func countForFilter(_ f: PhotoRouteFilter) -> Int {
+    private func visionTriageBanner(_ summary: MediaScanSummary) -> some View {
+        let blurryCount = summary.bucketItems[.blurryPhotos]?.count ?? 0
+        let shotCount = summary.bucketItems[.oldScreenshots]?.count ?? 0
+        return HStack(spacing: 10) {
+            Circle().fill(NestColors.persimmon).frame(width: 6.5, height: 6.5)
+            Text("智能体检结果：相似连拍 \(summary.similarityGroups.count) 组 · 模糊 \(blurryCount) 张 · 截屏 \(shotCount) 张（可回收约 \(ByteFormat.gbString(summary.totalReclaimableBytes))）")
+                .font(NestFont.caption)
+                .monospacedDigit()
+                .foregroundStyle(NestColors.textSecondary)
+            Spacer()
+            Button("进入暗房批量处理 ›") {
+                store.showCinemaReview = true
+            }
+            .buttonStyle(.plain)
+            .font(NestFont.captionMedium)
+            .foregroundStyle(NestColors.persimmon)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7.5)
+        .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private var emptyFilterState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: subFilter == .largeVideos ? "film" : "photo.on.rectangle")
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(NestColors.textTertiary)
+            Text("当前筛选下暂无媒体文件")
+                .font(NestFont.rowTitle)
+                .foregroundStyle(NestColors.textPrimary)
+            Text("可切换其他智能筛选胶囊，或点「时光机」回顾年度记忆。")
+                .font(NestFont.caption)
+                .foregroundStyle(NestColors.textTertiary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func countForSubFilter(_ f: SmartSubFilter) -> Int {
         guard let idx = store.deviceMediaIndex else { return 0 }
         switch f {
         case .all: return idx.items.count
+        case .photos: return idx.photoCount
+        case .videos: return idx.videoCount
         case .largeVideos: return idx.largeVideoCount
-        case .videosOnly: return idx.videoCount
-        case .photosOnly: return idx.photoCount
+        case .screenshots: return idx.items.filter { $0.kind == "photo" && $0.filename.uppercased().hasSuffix(".PNG") }.count
+        case .heavyOriginals: return idx.items.filter { $0.kind == "photo" && $0.byteSize >= 4_000_000 }.count
         }
-    }
-
-    private func toggleSelection(_ path: String) {
-        store.toggleStagedMedia(path)
     }
 }
 
@@ -514,8 +748,8 @@ private actor DeviceMediaThumbnailLoader {
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init() {
-        cache.countLimit = 300
-        durationCache.countLimit = 300
+        cache.countLimit = 320
+        durationCache.countLimit = 320
     }
 
     func preview(item: DeviceMediaItem, udid: String?, client: NestCleanClient) async -> MediaPreviewResult? {
@@ -541,7 +775,7 @@ private actor DeviceMediaThumbnailLoader {
         }
         guard let decoded = await ThumbnailCache.shared.preview(
             for: URL(fileURLWithPath: res.localPath),
-            maxPixelSize: 360
+            maxPixelSize: 420
         ) else {
             return nil
         }
@@ -597,10 +831,10 @@ public struct DeviceMediaThumbnailView: View {
                         .overlay {
                             VStack(spacing: 4) {
                                 Image(systemName: item.kind == "video" ? "play.rectangle" : "photo")
-                                    .font(.system(size: 19, weight: .light))
+                                    .font(.system(size: 18, weight: .light))
                                     .foregroundStyle(NestColors.textTertiary)
                                 if item.kind == "video" && item.byteSize > 80_000_000 {
-                                    Text("超大视频")
+                                    Text("4K 超大视频")
                                         .font(.system(size: 10))
                                         .foregroundStyle(NestColors.textTertiary)
                                 }

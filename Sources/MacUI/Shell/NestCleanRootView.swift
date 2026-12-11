@@ -139,6 +139,16 @@ public struct NestCleanRootView: View {
                     store.showCinemaReview = false
                 }
             }
+
+            if let lbPath = store.lightboxMediaPath {
+                PhotoLightboxOverlayView(
+                    store: store,
+                    items: store.deviceMediaIndex?.items ?? [],
+                    initialPath: lbPath
+                ) {
+                    store.lightboxMediaPath = nil
+                }
+            }
         }
         .preferredColorScheme(effectiveColorScheme)
         .focusedSceneValue(\.activeWorkspaceTab, tabBinding)
@@ -157,6 +167,10 @@ public struct NestCleanRootView: View {
             }
             if store.showPhotoDeleteHandoffModal {
                 store.showPhotoDeleteHandoffModal = false
+                return .handled
+            }
+            if store.lightboxMediaPath != nil {
+                store.lightboxMediaPath = nil
                 return .handled
             }
             if store.showCinemaReview {

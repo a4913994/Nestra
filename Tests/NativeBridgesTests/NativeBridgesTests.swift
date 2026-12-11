@@ -76,29 +76,57 @@ final class NativeBridgesTests: XCTestCase {
             filename: "IMG_2480.JPG",
             byteSize: 2_345_678,
             sha256: String(repeating: "a", count: 64),
-            createdAt: now
+            createdAt: now,
+            pixelWidth: 4032,
+            pixelHeight: 3024
         )
 
-        // Exact case-insensitive filename + exact byte size => match.
+        // Tier 1: Exact case-insensitive filename + exact byte size => match.
         XCTAssertTrue(MacPhotoLibraryBridge.matchesSpec(
             resourceFilename: "img_2480.jpg",
             resourceByteSize: 2_345_678,
+            assetPixelWidth: 4032,
+            assetPixelHeight: 3024,
             assetCreationDate: now.addingTimeInterval(3600),
             spec: spec
         ))
 
-        // Same filename from a different year with different byte size => MUST reject to prevent false deletion!
+        // Tier 2: Same filename + exact pixel dimensions (handles minor iCloud resource size delta) => match.
+        XCTAssertTrue(MacPhotoLibraryBridge.matchesSpec(
+            resourceFilename: "IMG_2480.JPG",
+            resourceByteSize: 2_340_000,
+            assetPixelWidth: 3024,
+            assetPixelHeight: 4032,
+            assetCreationDate: now.addingTimeInterval(3600),
+            spec: spec
+        ))
+
+        // Tier 3: Renamed WeChat/PNG save with exact pixel dimensions + EXIF capture timestamp within 2s => match.
+        XCTAssertTrue(MacPhotoLibraryBridge.matchesSpec(
+            resourceFilename: "mmexport17330001.jpg",
+            resourceByteSize: 2_340_111,
+            assetPixelWidth: 4032,
+            assetPixelHeight: 3024,
+            assetCreationDate: now.addingTimeInterval(1.5),
+            spec: spec
+        ))
+
+        // Same filename from a different year with different byte size AND different pixel dimensions => MUST reject!
         XCTAssertFalse(MacPhotoLibraryBridge.matchesSpec(
             resourceFilename: "IMG_2480.JPG",
             resourceByteSize: 9_876_543,
+            assetPixelWidth: 1920,
+            assetPixelHeight: 1080,
             assetCreationDate: now.addingTimeInterval(-86400 * 365),
             spec: spec
         ))
 
-        // Different filename => reject.
+        // Different filename AND different dimensions => reject.
         XCTAssertFalse(MacPhotoLibraryBridge.matchesSpec(
             resourceFilename: "IMG_9999.JPG",
             resourceByteSize: 2_345_678,
+            assetPixelWidth: 1200,
+            assetPixelHeight: 900,
             assetCreationDate: now,
             spec: spec
         ))

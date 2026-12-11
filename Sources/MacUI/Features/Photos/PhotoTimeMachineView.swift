@@ -1,0 +1,317 @@
+import DesignTokens
+import DeviceModels
+import SwiftUI
+
+/// Dedicated "时光机 (Time Machine)" Storytelling View inside the Photos workspace:
+/// - "那年今日 / 记忆精选" Editorial Hero Triptych
+/// - Year-in-Review Collage Wall (click to jump into that year's timeline, or 1-click archive whole year!)
+/// - Monthly Photo & Space Activity Heatmap (Warm Titanium → Signal Persimmon intensity cells)
+public struct PhotoTimeMachineView: View {
+    @Environment(\.colorScheme) private var scheme
+    let store: NestCleanAppStore
+    let items: [DeviceMediaItem]
+    let onJumpToYearMonth: (String) -> Void
+    let onOpenLightbox: (DeviceMediaItem) -> Void
+
+    public init(
+        store: NestCleanAppStore,
+        items: [DeviceMediaItem],
+        onJumpToYearMonth: @escaping (String) -> Void,
+        onOpenLightbox: @escaping (DeviceMediaItem) -> Void
+    ) {
+        self.store = store
+        self.items = items
+        self.onJumpToYearMonth = onJumpToYearMonth
+        self.onOpenLightbox = onOpenLightbox
+    }
+
+    private struct YearBucket: Identifiable {
+        let year: String
+        let items: [DeviceMediaItem]
+        let photoCount: Int
+        let videoCount: Int
+        let totalBytes: Int64
+        var id: String { year }
+    }
+
+    private struct MonthHeatCell: Identifiable {
+        let yearMonth: String // "2026-10"
+        let displayLabel: String // "26年10月"
+        let count: Int
+        let totalBytes: Int64
+        var id: String { yearMonth }
+    }
+
+    private var yearBuckets: [YearBucket] {
+        let grouped = Dictionary(grouping: items) { item -> String in
+            let prefix = String(item.modifiedAt.prefix(4))
+            return prefix.count == 4 ? prefix : "未知"
+        }
+        return grouped.map { year, list in
+            YearBucket(
+                year: year,
+                items: list,
+                photoCount: list.filter { $0.kind == "photo" }.count,
+                videoCount: list.filter { $0.kind == "video" }.count,
+                totalBytes: list.reduce(0) { $0 + $1.byteSize }
+            )
+        }.sorted { $0.year > $1.year }
+    }
+
+    private var monthHeatCells: [MonthHeatCell] {
+        let grouped = Dictionary(grouping: items) { item -> String in
+            let ym = String(item.modifiedAt.prefix(7))
+            return ym.count == 7 ? ym : "未知"
+        }
+        return grouped.compactMap { ym, list -> MonthHeatCell? in
+            guard ym.count == 7 else { return nil }
+            let yr = String(ym.prefix(4).suffix(2))
+            let mo = Int(ym.suffix(2)) ?? 1
+            return MonthHeatCell(
+                yearMonth: ym,
+                displayLabel: "\(yr)年\(mo)月",
+                count: list.count,
+                totalBytes: list.reduce(0) { $0 + $1.byteSize }
+            )
+        }.sorted { $0.yearMonth > $1.yearMonth }
+    }
+
+    /// Finds "On This Day / This Week" in previous years, or falls back to largest visual highlights.
+    private var memoryHighlights: (title: String, subtitle: String, items: [DeviceMediaItem]) {
+        let cal = Calendar.current
+        let now = Date()
+        let curYear = cal.component(.year, from: now)
+        let curMonth = cal.component(.month, from: now)
+        let curDay = cal.component(.day, from: now)
+        let iso = ISO8601DateFormatter()
+
+        let pastSameWeek = items.filter { item in
+            guard let d = iso.date(from: item.modifiedAt) else { return false }
+            let y = cal.component(.year, from: d)
+            let m = cal.component(.month, from: d)
+            let day = cal.component(.day, from: d)
+            return y < curYear && m == curMonth && abs(day - curDay) <= 7
+        }
+        if !pastSameWeek.isEmpty {
+            return (
+                "那年今日 · \(curMonth) 月记忆",
+                "找到 \(pastSameWeek.count) 项往年此时拍摄的照片与视频，双击可进入高清灯箱重温。",
+                Array(pastSameWeek.prefix(5))
+            )
+        }
+
+        // Otherwise surface high-resolution / largest recent moments cleanly.
+        let gems = items.filter { $0.kind == "photo" && $0.byteSize >= 1_500_000 }.prefix(5)
+        let finalGems = gems.isEmpty ? Array(items.prefix(5)) : Array(gems)
+        return (
+            "高画质原片精选",
+            "按原片画质与体积精选的高清瞬间 · 点击直接进入灯箱查看 EXIF 相机参数。",
+            finalGems
+        )
+    }
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                // 1. Editorial Memory Hero Triptych
+                memoryHeroSection
+
+                // 2. Monthly Shooting & Storage Heatmap
+                if !monthHeatCells.isEmpty {
+                    activityHeatmapSection
+                }
+
+                // 3. Year-in-Review Collage Cards
+                if !yearBuckets.isEmpty {
+                    yearReviewSection
+                }
+            }
+            .padding(.horizontal, 32)
+            .padding(.vertical, 20)
+        }
+    }
+
+    // MARK: - 1. Hero Memory Strip
+
+    private var memoryHeroSection: some View {
+        let mem = memoryHighlights
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mem.title)
+                        .font(NestFont.pageTitle)
+                        .foregroundStyle(NestColors.textPrimary)
+                    Text(mem.subtitle)
+                        .font(NestFont.caption)
+                        .foregroundStyle(NestColors.textTertiary)
+                }
+                Spacer()
+            }
+
+            if !mem.items.isEmpty {
+                HStack(spacing: 10) {
+                    ForEach(Array(mem.items.enumerated()), id: \.element.id) { idx, item in
+                        ZStack(alignment: .bottomLeading) {
+                            DeviceMediaThumbnailView(
+                                item: item,
+                                udid: store.overview?.device.udid,
+                                client: store.client,
+                                height: 210
+                            )
+                            .frame(maxWidth: .infinity)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.6)
+                            )
+
+                            LinearGradient(
+                                colors: [.clear, .black.opacity(0.58)],
+                                startPoint: .center,
+                                endPoint: .bottom
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(String(item.modifiedAt.prefix(10)))
+                                    .font(NestFont.captionMedium)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white)
+                                Text(ByteFormat.gbString(item.byteSize))
+                                    .font(.system(size: 10.5).monospacedDigit())
+                                    .foregroundStyle(.white.opacity(0.75))
+                            }
+                            .padding(11)
+                        }
+                        .frame(maxWidth: idx == 0 ? .infinity : nil)
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .onTapGesture { onOpenLightbox(item) }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 2. Photo & Storage Monthly Activity Heatmap
+
+    private var activityHeatmapSection: some View {
+        let cells = Array(monthHeatCells.prefix(18))
+        let maxBytes = Double(max(1, cells.map(\.totalBytes).max() ?? 1))
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("月度拍摄与空间热力图")
+                        .font(NestFont.rowTitle)
+                        .foregroundStyle(NestColors.textPrimary)
+                    Text("色块越深表示当月占用空间越大，点击任意月份直接跳转至时间轴对应位置。")
+                        .font(NestFont.caption)
+                        .foregroundStyle(NestColors.textTertiary)
+                }
+                Spacer()
+            }
+
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 118, maximum: 156), spacing: 8)],
+                spacing: 8
+            ) {
+                ForEach(cells) { cell in
+                    let intensity = max(0.12, min(1.0, Double(cell.totalBytes) / maxBytes))
+                    Button {
+                        onJumpToYearMonth(cell.yearMonth)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(cell.displayLabel)
+                                    .font(NestFont.captionMedium)
+                                    .monospacedDigit()
+                                    .foregroundStyle(intensity > 0.55 ? .white : NestColors.textPrimary)
+                                Spacer()
+                                Text("\(cell.count) 项")
+                                    .font(.system(size: 10).monospacedDigit())
+                                    .foregroundStyle(intensity > 0.55 ? .white.opacity(0.85) : NestColors.textTertiary)
+                            }
+                            Text(ByteFormat.gbString(cell.totalBytes))
+                                .font(NestFont.rowMetric)
+                                .foregroundStyle(intensity > 0.55 ? .white : NestColors.textSecondary)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(NestColors.persimmon.opacity(0.08 + intensity * 0.78))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    // MARK: - 3. Year-in-Review Collage Wall
+
+    private var yearReviewSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("年度记忆胶卷")
+                .font(NestFont.rowTitle)
+                .foregroundStyle(NestColors.textPrimary)
+
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 290, maximum: 380), spacing: 14)],
+                spacing: 14
+            ) {
+                ForEach(yearBuckets) { bucket in
+                    let covers = Array(bucket.items.prefix(3))
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 4) {
+                            ForEach(covers) { item in
+                                DeviceMediaThumbnailView(
+                                    item: item,
+                                    udid: store.overview?.device.udid,
+                                    client: store.client,
+                                    height: 112
+                                )
+                                .frame(maxWidth: .infinity)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                        }
+
+                        HStack(alignment: .center) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(bucket.year) 年")
+                                    .font(NestFont.pageTitle.monospacedDigit())
+                                    .foregroundStyle(NestColors.textPrimary)
+                                Text("\(bucket.photoCount) 照片 · \(bucket.videoCount) 视频 · \(ByteFormat.gbString(bucket.totalBytes))")
+                                    .font(NestFont.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(NestColors.textTertiary)
+                            }
+                            Spacer()
+
+                            Button("查看时间轴") {
+                                if let firstYM = bucket.items.first.map({ String($0.modifiedAt.prefix(7)) }) {
+                                    onJumpToYearMonth(firstYM)
+                                }
+                            }
+                            .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+
+                            Button("归档整年") {
+                                for it in bucket.items {
+                                    store.stagedMediaPaths.insert(it.path)
+                                }
+                                store.showToast(.success, "已将 \(bucket.year) 年全部 \(bucket.items.count) 项加入右下角整理托盘")
+                            }
+                            .buttonStyle(NestPrimaryButtonStyle(compact: true))
+                        }
+                    }
+                    .nestBentoTile(cornerRadius: 14, padding: 14)
+                }
+            }
+        }
+    }
+}
