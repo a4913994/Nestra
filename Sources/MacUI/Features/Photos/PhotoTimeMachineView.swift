@@ -128,7 +128,7 @@ public struct PhotoTimeMachineView: View {
                     yearReviewSection
                 }
             }
-            .padding(.horizontal, 32)
+            .padding(.horizontal, 40)
             .padding(.vertical, 20)
         }
     }

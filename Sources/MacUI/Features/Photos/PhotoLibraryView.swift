@@ -14,6 +14,7 @@ import SwiftUI
 /// - Native macOS Right-Click Context Menu + Arrow-Key Cursor Navigation + Shift Range Select + Unified Bottom Action Bar
 public struct PhotoLibraryView: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let store: NestCleanAppStore
     let initialFilter: PhotoRouteFilter
 
@@ -224,7 +225,7 @@ public struct PhotoLibraryView: View {
 
                 if needsExpandedPreflightBanner {
                     expandedPreflightBanner
-                        .padding(.horizontal, 28)
+                        .padding(.horizontal, 40)
                         .padding(.bottom, 10)
                 }
 
@@ -361,13 +362,43 @@ public struct PhotoLibraryView: View {
         return "\(favWarning)共 \(selectedPaths.count) 项（\(ByteFormat.gbString(selectedTotalBytes))）将直接移入苹果官方 30 天「最近删除」（不在 Mac 额外留存副本，30 天内随时可恢复）。"
     }
 
-    // MARK: - 1. Clean 2-Row Top Bar (Search · Sort · Aspect Toggle · Density Zoom)
+    // MARK: - 1. Symmetrical 40pt-Aligned Top Bar (Centered Liquid Glass Mode Pill + 28pt Controls)
 
     private var cleanTwoRowTopBar: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                HStack(spacing: 12) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+            ZStack {
+                // Centered Native Liquid Glass 3-Mode Surface Island (Apple Photos balance!)
+                HStack(spacing: 2) {
+                    ForEach(GallerySurfaceMode.allCases) { m in
+                        let active = surfaceMode == m
+                        let dupCount = store.scanSummary?.similarityGroups.count ?? 0
+                        Button {
+                            surfaceMode = m
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(m.rawValue)
+                                    .font(active ? NestFont.captionMedium : NestFont.caption)
+                                if m == .duplicates && dupCount > 0 {
+                                    Text("\(dupCount)")
+                                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(NestColors.persimmon)
+                                }
+                            }
+                            .foregroundStyle(active ? NestColors.textPrimary : NestColors.textSecondary)
+                            .padding(.horizontal, 12)
+                            .frame(height: NestControlHeight.sm - 4)
+                            .background(active ? NestColors.elevatedSurface(for: scheme) : .clear, in: Capsule(style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .frame(height: NestControlHeight.sm)
+                .nestLiquidGlassCapsule()
+
+                HStack(spacing: 10) {
+                    // Left: Title + Calm Single-Line Telemetry
+                    HStack(alignment: .firstTextBaseline, spacing: 9) {
                         Text("照片")
                             .font(NestFont.pageTitle)
                             .foregroundStyle(NestColors.textPrimary)
@@ -376,126 +407,111 @@ public struct PhotoLibraryView: View {
                                 .font(NestFont.caption)
                                 .monospacedDigit()
                                 .foregroundStyle(NestColors.textTertiary)
+                                .lineLimit(1)
                         }
                     }
 
-                    HStack(spacing: 2) {
-                        ForEach(GallerySurfaceMode.allCases) { m in
-                            let active = surfaceMode == m
-                            let dupCount = store.scanSummary?.similarityGroups.count ?? 0
-                            Button {
-                                surfaceMode = m
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text(m.rawValue)
-                                        .font(active ? NestFont.captionMedium : NestFont.caption)
-                                    if m == .duplicates && dupCount > 0 {
-                                        Text("\(dupCount)")
-                                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                            .foregroundStyle(NestColors.persimmon)
+                    Spacer()
+
+                    // Right: Optically Grouped 28pt Liquid Glass Controls (GlassEffectContainer!)
+                    NestGlassGroup(spacing: 8) {
+                        HStack(spacing: 8) {
+                            if store.recentlyDeletedPendingEmptyCount > 0 {
+                                Button {
+                                    NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Photos.app"))
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Circle().fill(NestColors.cobalt).frame(width: 6, height: 6)
+                                        Text("最近删除 \(store.recentlyDeletedPendingEmptyCount)")
+                                            .font(NestFont.caption)
+                                            .monospacedDigit()
+                                            .foregroundStyle(NestColors.textSecondary)
                                     }
+                                    .padding(.horizontal, 10)
+                                    .frame(height: NestControlHeight.sm)
+                                    .nestLiquidGlassCapsule(interactive: true)
                                 }
-                                .foregroundStyle(active ? NestColors.textPrimary : NestColors.textSecondary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4.5)
-                                .background(active ? NestColors.elevatedSurface(for: scheme) : .clear, in: Capsule())
+                                .buttonStyle(.plain)
+                                .help("点击打开 Mac「照片」彻底清空 30 天最近删除以立即释放空间")
                             }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(2.5)
-                    .background(NestColors.bentoTileFill(for: scheme), in: Capsule())
-                }
 
-                Spacer()
+                            if !needsExpandedPreflightBanner, let pillText = compactReadyChannelLabel {
+                                Button {
+                                    store.showPhotoDeleteHandoffModal = true
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Circle().fill(NestColors.celadon).frame(width: 6, height: 6)
+                                        Text(pillText)
+                                            .font(NestFont.caption)
+                                            .foregroundStyle(NestColors.textSecondary)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .frame(height: NestControlHeight.sm)
+                                    .nestLiquidGlassCapsule(interactive: true)
+                                }
+                                .buttonStyle(.plain)
+                                .help("管理照片删除通道")
+                            }
 
-                if store.recentlyDeletedPendingEmptyCount > 0 {
-                    Button {
-                        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Photos.app"))
-                    } label: {
-                        HStack(spacing: 5) {
-                            Circle().fill(NestColors.cobalt).frame(width: 6, height: 6)
-                            Text("最近删除 \(store.recentlyDeletedPendingEmptyCount)")
-                                .font(NestFont.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(NestColors.textSecondary)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(NestColors.bentoTileFill(for: scheme), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help("点击打开 Mac「照片」彻底清空 30 天最近删除以立即释放空间")
-                }
+                            if surfaceMode == .timeline {
+                                if showSearchField || !searchQuery.isEmpty {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "magnifyingglass")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(NestColors.textTertiary)
+                                        TextField("文件名 / 年月…", text: $searchQuery)
+                                            .textFieldStyle(.plain)
+                                            .font(NestFont.caption)
+                                            .frame(width: 112)
+                                        Button {
+                                            searchQuery = ""
+                                            showSearchField = false
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(NestColors.textTertiary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .frame(height: NestControlHeight.sm)
+                                    .nestLiquidGlassCapsule()
+                                } else {
+                                    Button { showSearchField = true } label: {
+                                        Image(systemName: "magnifyingglass")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(NestColors.textSecondary)
+                                            .frame(width: NestControlHeight.sm, height: NestControlHeight.sm)
+                                            .nestLiquidGlassCircle(interactive: true)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("搜索照片（文件名 / 年月 / 格式）")
+                                }
+                            }
 
-                if !needsExpandedPreflightBanner, let pillText = compactReadyChannelLabel {
-                    Button {
-                        store.showPhotoDeleteHandoffModal = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Circle().fill(NestColors.celadon).frame(width: 6, height: 6)
-                            Text(pillText)
-                                .font(NestFont.caption)
-                                .foregroundStyle(NestColors.textSecondary)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(NestColors.bentoTileFill(for: scheme), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help("管理照片删除通道")
-                }
-
-                // Collapsible Search Field
-                if surfaceMode == .timeline {
-                    if showSearchField || !searchQuery.isEmpty {
-                        HStack(spacing: 5) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(NestColors.textTertiary)
-                            TextField("文件名 / 年月 / MP4…", text: $searchQuery)
-                                .textFieldStyle(.plain)
-                                .font(NestFont.caption)
-                                .frame(width: 118)
                             Button {
-                                searchQuery = ""
-                                showSearchField = false
+                                Task {
+                                    await store.refreshDeviceMediaIndex(forceRefresh: true)
+                                    await store.refreshPhotoKitMetadataIndex()
+                                }
                             } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(NestColors.textTertiary)
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(NestColors.textSecondary)
+                                    .frame(width: NestControlHeight.sm, height: NestControlHeight.sm)
+                                    .nestLiquidGlassCircle(interactive: true)
                             }
                             .buttonStyle(.plain)
+                            .help("刷新照片与拍摄日期")
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(NestColors.elevatedSurface(for: scheme), in: Capsule())
-                        .overlay(Capsule().strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.75))
-                    } else {
-                        Button { showSearchField = true } label: {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 11.5))
-                        }
-                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                        .help("搜索照片（文件名 / 年月 / 格式）")
                     }
                 }
-
-                Button {
-                    Task {
-                        await store.refreshDeviceMediaIndex(forceRefresh: true)
-                        await store.refreshPhotoKitMetadataIndex()
-                    }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11.5))
-                }
-                .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-                .help("刷新照片与拍摄日期")
             }
+            .frame(height: NestControlHeight.md)
 
+            // Row 2: Unified 28pt Filter & View Controls Baseline
             if surfaceMode == .timeline {
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     ForEach(SmartSubFilter.allCases) { f in
                         let cnt = gallery.counts[f] ?? 0
                         let active = subFilter == f
@@ -510,18 +526,18 @@ public struct PhotoLibraryView: View {
                                 }
                                 Text(f.rawValue)
                                     .font(active ? NestFont.captionMedium : NestFont.caption)
-                                if cnt > 0 {
+                                if cnt > 0 && (f == .all || active || f == .videos || f == .unarchived) {
                                     Text("\(cnt)")
                                         .font(.system(size: 10.5).monospacedDigit())
                                         .foregroundStyle(NestColors.textTertiary)
                                 }
                             }
                             .foregroundStyle(active ? NestColors.textPrimary : NestColors.textTertiary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, 10)
+                            .frame(height: NestControlHeight.sm)
                             .background(
                                 active ? NestColors.selectionFill(for: scheme) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                in: Capsule(style: .continuous)
                             )
                         }
                         .buttonStyle(.plain)
@@ -529,7 +545,6 @@ public struct PhotoLibraryView: View {
 
                     Spacer()
 
-                    // Sort Order Menu
                     Menu {
                         ForEach(PhotoSortOrder.allCases) { order in
                             Button {
@@ -542,32 +557,31 @@ public struct PhotoLibraryView: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 3) {
+                        HStack(spacing: 4) {
                             Image(systemName: "arrow.up.arrow.down").font(.system(size: 9.5))
                             Text(sortOrder.rawValue).font(NestFont.caption)
                         }
                         .foregroundStyle(NestColors.textSecondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(NestColors.bentoTileFill(for: scheme), in: Capsule())
+                        .padding(.horizontal, 10)
+                        .frame(height: NestControlHeight.sm)
+                        .background(NestColors.bentoTileFill(for: scheme), in: Capsule(style: .continuous))
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
 
                     if subFilter != .videos {
-                        // Original Aspect Ratio ↔ Square Grid Toggle (like Apple Photos!)
                         Button {
                             useOriginalAspectRatio.toggle()
                         } label: {
                             Image(systemName: useOriginalAspectRatio ? "rectangle.grid.2x2" : "aspectratio")
                                 .font(.system(size: 11))
                                 .foregroundStyle(useOriginalAspectRatio ? NestColors.persimmon : NestColors.textSecondary)
-                                .frame(width: 24, height: 22)
-                                .background(NestColors.bentoTileFill(for: scheme), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .frame(width: NestControlHeight.sm, height: NestControlHeight.sm)
+                                .background(NestColors.bentoTileFill(for: scheme), in: Circle())
                         }
                         .buttonStyle(.plain)
-                        .help(useOriginalAspectRatio ? "切换为整齐方格" : "切换为原比例画廊（不裁切人像与横图）")
+                        .help(useOriginalAspectRatio ? "切换为经典 1:1 方格" : "切换为原比例画廊（不裁切人像与横图）")
 
                         HStack(spacing: 5) {
                             Image(systemName: "square.grid.3x3")
@@ -580,7 +594,8 @@ public struct PhotoLibraryView: View {
                                 .font(.system(size: 10))
                                 .foregroundStyle(NestColors.textTertiary)
                         }
-                        .padding(.trailing, 4)
+                        .frame(height: NestControlHeight.sm)
+                        .padding(.horizontal, 4)
                     }
 
                     if !gallery.filteredItems.isEmpty {
@@ -596,74 +611,80 @@ public struct PhotoLibraryView: View {
                         .buttonStyle(.plain)
                         .font(NestFont.captionMedium)
                         .foregroundStyle(NestColors.persimmon)
+                        .frame(height: NestControlHeight.sm)
+                        .padding(.leading, 4)
                         .keyboardShortcut("a", modifiers: .command)
                     }
                 }
             }
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 14)
+        .padding(.horizontal, 40)
+        .padding(.top, 12)
         .padding(.bottom, 10)
     }
 
-    // MARK: - 2. Unified Bottom Floating Action Bar
+    // MARK: - 2. Native Liquid Glass Floating Bottom Selection Action Bar
 
     private var bottomSelectionActionBar: some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 8) {
-                Text("已选 \(selectedPaths.count) 项")
-                    .font(NestFont.bodyMedium)
-                    .monospacedDigit()
-                    .foregroundStyle(NestColors.textPrimary)
-                Text(ByteFormat.gbString(selectedTotalBytes))
-                    .font(NestFont.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(NestColors.textTertiary)
-                Button("取消") {
-                    store.stagedMediaPaths.removeAll()
-                }
-                .buttonStyle(.plain)
-                .font(NestFont.caption)
-                .foregroundStyle(NestColors.textTertiary)
-            }
-
-            NestHairlineDivider(vertical: true).frame(height: 18)
-
-            if isExecutingAction {
+        NestGlassGroup(spacing: 10) {
+            HStack(spacing: 14) {
                 HStack(spacing: 8) {
-                    ProgressView().controlSize(.mini)
-                    Text(store.transaction.statusLine.isEmpty ? "正在处理所选项目…" : store.transaction.statusLine)
-                        .font(NestFont.captionMedium)
-                        .foregroundStyle(NestColors.textSecondary)
-                        .lineLimit(1)
-                }
-            } else {
-                Button("仅导出备份") { runExportOnlySelected() }
-                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-
-                Button("归档并删除") { showConfirmArchiveDelete = true }
-                    .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
-
-                Button {
-                    showConfirmDirectDelete = true
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "trash").font(.system(size: 11))
-                        Text("移入最近删除")
+                    Text("已选 \(selectedPaths.count) 项")
+                        .font(NestFont.bodyMedium)
+                        .monospacedDigit()
+                        .foregroundStyle(NestColors.textPrimary)
+                    Text(ByteFormat.gbString(selectedTotalBytes))
+                        .font(NestFont.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(NestColors.textTertiary)
+                    Button("取消") {
+                        store.stagedMediaPaths.removeAll()
                     }
-                    .font(NestFont.captionMedium)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 6.5)
-                    .background(NestColors.persimmon, in: Capsule())
+                    .buttonStyle(.plain)
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary)
                 }
-                .buttonStyle(.plain)
+
+                Rectangle()
+                    .fill(NestColors.hairline(for: scheme))
+                    .frame(width: 0.5, height: 18)
+
+                if isExecutingAction {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.mini)
+                        Text(store.transaction.statusLine.isEmpty ? "正在处理所选项目…" : store.transaction.statusLine)
+                            .font(NestFont.captionMedium)
+                            .foregroundStyle(NestColors.textSecondary)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Button("仅导出备份") { runExportOnlySelected() }
+                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+
+                    Button("归档并删除") { showConfirmArchiveDelete = true }
+                        .buttonStyle(NestSubtleGlassButtonStyle(compact: true))
+
+                    Button {
+                        showConfirmDirectDelete = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "trash").font(.system(size: 11))
+                            Text("移入最近删除")
+                        }
+                        .font(NestFont.captionMedium)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(height: NestControlHeight.sm)
+                        .background(NestColors.persimmon, in: Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
+            .padding(.horizontal, 18)
+            .frame(height: NestControlHeight.lg)
+            .nestLiquidGlassCapsule()
+            .shadow(color: .black.opacity(scheme == .dark ? 0.42 : 0.14), radius: 22, y: 10)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .nestFloatingGlass(cornerRadius: 999)
-        .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.16), radius: 18, y: 8)
     }
 
     // MARK: - 3. Single-Grid 120fps Timeline Gallery + Minimalist Year/Month Hover Scrubber
@@ -672,17 +693,17 @@ public struct PhotoLibraryView: View {
         let sections = gallery.sections
         let orderedPaths = gallery.orderedPaths
         let minCol = CGFloat(tileSizeLevel)
-        let rowHeight = CGFloat(tileSizeLevel * 0.88)
+        // Classic 1:1 Apple Photos square gallery proportions (no awkward flattened rectangles!)
+        let rowHeight = CGFloat(tileSizeLevel)
         let udid = store.overview?.device.udid
 
         return ScrollViewReader { proxy in
             ZStack(alignment: .trailing) {
                 if useOriginalAspectRatio {
-                    // Justified Original-Aspect-Ratio Gallery (uses JustifiedPhotoPacker!)
                     GeometryReader { geo in
-                        let contentWidth = max(320, geo.size.width - 56 - (sections.count > 1 ? 24 : 0))
+                        let contentWidth = max(320, geo.size.width - 80 - (sections.count > 1 ? 24 : 0))
                         ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
+                            LazyVStack(alignment: .leading, spacing: 22, pinnedViews: [.sectionHeaders]) {
                                 ForEach(sections) { sec in
                                     let layoutItems = sec.items.map {
                                         PhotoLayoutItem(id: $0.path, aspectRatio: store.aspectRatio(for: $0))
@@ -690,7 +711,7 @@ public struct PhotoLibraryView: View {
                                     let rows = JustifiedPhotoPacker.pack(
                                         items: layoutItems,
                                         containerWidth: contentWidth,
-                                        targetRowHeight: CGFloat(tileSizeLevel * 1.08),
+                                        targetRowHeight: CGFloat(tileSizeLevel * 1.15),
                                         spacing: 4
                                     )
                                     let itemByPath = Dictionary(uniqueKeysWithValues: sec.items.map { ($0.path, $0) })
@@ -713,46 +734,55 @@ public struct PhotoLibraryView: View {
                                                 }
                                             }
                                         }
-                                        .padding(.horizontal, 28)
+                                        .padding(.horizontal, 40)
                                     } header: {
                                         timelineSectionHeader(sec)
-                                            .padding(.horizontal, 28)
+                                            .padding(.horizontal, 40)
                                     }
                                     .id(sec.yearMonth)
                                 }
+                                if gallery.filteredItems.count <= 6 {
+                                    sparseLibraryFooter
+                                        .padding(.horizontal, 40)
+                                }
                             }
-                            .padding(.top, 6)
-                            .padding(.bottom, 86)
+                            .padding(.top, 8)
+                            .padding(.bottom, 88)
                             .padding(.trailing, sections.count > 1 ? 24 : 0)
                         }
                     }
                 } else {
-                    // Single-Grid True-Virtualized 120fps Square Gallery
                     ScrollView {
-                        LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: minCol, maximum: minCol + 42), spacing: 3)],
-                            spacing: 3,
-                            pinnedViews: [.sectionHeaders]
-                        ) {
-                            ForEach(sections) { sec in
-                                Section {
-                                    ForEach(sec.items) { item in
-                                        makeCellView(
-                                            item: item,
-                                            udid: udid,
-                                            height: rowHeight,
-                                            orderedPaths: orderedPaths
-                                        )
+                        VStack(alignment: .leading, spacing: 24) {
+                            LazyVGrid(
+                                columns: [GridItem(.adaptive(minimum: minCol, maximum: minCol + 42), spacing: 4)],
+                                spacing: 4,
+                                pinnedViews: [.sectionHeaders]
+                            ) {
+                                ForEach(sections) { sec in
+                                    Section {
+                                        ForEach(sec.items) { item in
+                                            makeCellView(
+                                                item: item,
+                                                udid: udid,
+                                                height: rowHeight,
+                                                orderedPaths: orderedPaths
+                                            )
+                                        }
+                                    } header: {
+                                        timelineSectionHeader(sec)
                                     }
-                                } header: {
-                                    timelineSectionHeader(sec)
+                                    .id(sec.yearMonth)
                                 }
-                                .id(sec.yearMonth)
+                            }
+
+                            if gallery.filteredItems.count <= 6 {
+                                sparseLibraryFooter
                             }
                         }
-                        .padding(.horizontal, 28)
-                        .padding(.top, 6)
-                        .padding(.bottom, 86)
+                        .padding(.horizontal, 40)
+                        .padding(.top, 8)
+                        .padding(.bottom, 88)
                         .padding(.trailing, sections.count > 1 ? 26 : 0)
                     }
                 }
@@ -824,9 +854,9 @@ public struct PhotoLibraryView: View {
                         Text("\(sec.shortLabel) · \(sec.items.count)")
                             .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                             .foregroundStyle(NestColors.textPrimary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(NestColors.elevatedSurface(for: scheme), in: Capsule())
+                            .padding(.horizontal, 9)
+                            .frame(height: NestControlHeight.xs + 4)
+                            .nestLiquidGlassCapsule()
                             .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
                     } else if isYearAnchor {
                         Text(sec.year)
@@ -860,10 +890,9 @@ public struct PhotoLibraryView: View {
             ? Color(red: 0.08, green: 0.085, blue: 0.095).opacity(0.96)
             : Color(red: 0.965, green: 0.96, blue: 0.945).opacity(0.96)
 
-        return HStack(spacing: 10) {
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(sec.displayTitle)
-                .font(NestFont.rowTitle)
-                .monospacedDigit()
+                .font(.system(size: 16, weight: .semibold).monospacedDigit())
                 .foregroundStyle(NestColors.textPrimary)
             Text("\(sec.items.count) 项 · \(ByteFormat.gbString(sec.totalBytes))")
                 .font(NestFont.caption)
@@ -881,9 +910,43 @@ public struct PhotoLibraryView: View {
             .font(NestFont.captionMedium)
             .foregroundStyle(allSelected ? NestColors.persimmon : NestColors.textSecondary)
         }
-        .padding(.vertical, 9)
-        .padding(.top, 6)
+        .padding(.vertical, 10)
+        .padding(.top, 8)
         .background(headerBg)
+    }
+
+    private var sparseLibraryFooter: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.seal")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(NestColors.celadon)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("当前图库十分清爽（仅 \(gallery.filteredItems.count) 项 · \(ByteFormat.gbString(gallery.activeTotalBytes))）")
+                    .font(NestFont.bodyMedium)
+                    .monospacedDigit()
+                    .foregroundStyle(NestColors.textPrimary)
+                Text("已归档到本机的原图均安全存放在「\(store.archiveDirectory.lastPathComponent)」中，随时可在访达查看。")
+                    .font(NestFont.caption)
+                    .foregroundStyle(NestColors.textTertiary)
+            }
+            Spacer()
+            Button("打开归档目录 ›") {
+                NSWorkspace.shared.open(store.archiveDirectory)
+            }
+            .buttonStyle(.plain)
+            .font(NestFont.captionMedium)
+            .foregroundStyle(NestColors.persimmon)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(NestColors.bentoTileFill(for: scheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(NestColors.hairline(for: scheme), lineWidth: 0.5)
+        )
     }
 
     private func handleTileSelectionTap(path: String, orderedPaths: [String]) {
@@ -1132,9 +1195,9 @@ private struct GalleryPhotoCellView: View {
                 height: height
             )
             .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(
                         isSelected ? NestColors.persimmon : (isFocused ? NestColors.cobalt : .clear),
                         lineWidth: isSelected ? 2.2 : (isFocused ? 1.8 : 0)

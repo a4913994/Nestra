@@ -193,103 +193,107 @@ public struct PhotoLightboxOverlayView: View {
 
             Spacer()
 
-            if let item = currentItem, item.kind != "video" {
-                Button {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        if zoomScale > 1.05 {
-                            zoomScale = 1.0
-                            panOffset = .zero
-                            dragStartOffset = .zero
-                        } else {
-                            zoomScale = 2.2
+            NestGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    if let item = currentItem, item.kind != "video" {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                if zoomScale > 1.05 {
+                                    zoomScale = 1.0
+                                    panOffset = .zero
+                                    dragStartOffset = .zero
+                                } else {
+                                    zoomScale = 2.2
+                                }
+                            }
+                        } label: {
+                            Text(zoomScale > 1.05 ? "\(Int(zoomScale * 100))% · 复位" : "1:1 放大查对焦")
+                                .font(NestFont.captionMedium)
+                                .monospacedDigit()
+                                .foregroundStyle(zoomScale > 1.05 ? NestColors.persimmon : .white.opacity(0.9))
+                                .padding(.horizontal, 11)
+                                .frame(height: NestControlHeight.sm)
+                                .nestLiquidGlassCapsule(darkOverlay: true, interactive: true)
                         }
+                        .buttonStyle(.plain)
+                        .help("双击照片或按 + / - / 0 缩放检查对焦清晰度")
                     }
-                } label: {
-                    Text(zoomScale > 1.05 ? "\(Int(zoomScale * 100))% · 复位" : "1:1 放大查对焦")
-                        .font(NestFont.captionMedium)
-                        .monospacedDigit()
-                        .foregroundStyle(zoomScale > 1.05 ? NestColors.persimmon : .white.opacity(0.85))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.13), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("双击照片或按 + / - / 0 缩放检查对焦清晰度")
-            }
 
-            if let item = currentItem {
-                let staged = store.stagedMediaPaths.contains(item.path)
-                Button {
-                    store.toggleStagedMedia(item.path)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: staged ? "checkmark.circle.fill" : "plus.circle")
-                            .font(.system(size: 11.5))
-                        Text(staged ? "已在整理托盘 (S)" : "加入整理托盘 (S)")
-                    }
-                    .font(NestFont.captionMedium)
-                    .foregroundStyle(staged ? .white : .white.opacity(0.85))
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5)
-                    .background(staged ? NestColors.persimmon : Color.white.opacity(0.13), in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    deleteCurrentPhotoAndAdvance(item)
-                } label: {
-                    HStack(spacing: 5) {
-                        if isDeletingCurrent {
-                            ProgressView().controlSize(.mini).tint(.white)
-                        } else {
-                            Image(systemName: "trash").font(.system(size: 11))
+                    if let item = currentItem {
+                        let staged = store.stagedMediaPaths.contains(item.path)
+                        Button {
+                            store.toggleStagedMedia(item.path)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: staged ? "checkmark.circle.fill" : "plus.circle")
+                                    .font(.system(size: 11.5))
+                                Text(staged ? "已勾选 (S)" : "勾选 (S)")
+                            }
+                            .font(NestFont.captionMedium)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .frame(height: NestControlHeight.sm)
+                            .nestLiquidGlassCapsule(darkOverlay: true, interactive: true, tint: staged ? NestColors.persimmon.opacity(0.65) : nil)
                         }
-                        Text("移入最近删除 (⌫)")
+                        .buttonStyle(.plain)
+
+                        Button {
+                            deleteCurrentPhotoAndAdvance(item)
+                        } label: {
+                            HStack(spacing: 5) {
+                                if isDeletingCurrent {
+                                    ProgressView().controlSize(.mini).tint(.white)
+                                } else {
+                                    Image(systemName: "trash").font(.system(size: 11))
+                                }
+                                Text("移入最近删除 (⌫)")
+                            }
+                            .font(NestFont.captionMedium)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: NestControlHeight.sm)
+                            .background(NestColors.persimmon, in: Capsule(style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isDeletingCurrent)
+
+                        Button {
+                            Task {
+                                await store.exportStagedMediaVerified(remotePaths: [item.path], releaseFromPhone: false)
+                            }
+                        } label: {
+                            Text("无损归档")
+                                .font(NestFont.captionMedium)
+                                .foregroundStyle(.white.opacity(0.9))
+                                .padding(.horizontal, 11)
+                                .frame(height: NestControlHeight.sm)
+                                .nestLiquidGlassCapsule(darkOverlay: true, interactive: true)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .font(NestFont.captionMedium)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5)
-                    .background(NestColors.persimmon, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(isDeletingCurrent)
 
-                Button {
-                    Task {
-                        await store.exportStagedMediaVerified(remotePaths: [item.path], releaseFromPhone: false)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) { showEXIFInspector.toggle() }
+                    } label: {
+                        Image(systemName: "info.circle")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(showEXIFInspector ? NestColors.persimmon : .white.opacity(0.85))
+                            .frame(width: NestControlHeight.sm, height: NestControlHeight.sm)
+                            .nestLiquidGlassCircle(darkOverlay: true, interactive: true)
                     }
-                } label: {
-                    Text("无损归档")
-                        .font(NestFont.captionMedium)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.13), in: Capsule())
+                    .buttonStyle(.plain)
+                    .help("EXIF 摄影参数（I）")
+
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: NestControlHeight.sm, height: NestControlHeight.sm)
+                            .nestLiquidGlassCircle(darkOverlay: true, interactive: true)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
-
-            Button {
-                withAnimation(.easeInOut(duration: 0.16)) { showEXIFInspector.toggle() }
-            } label: {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 13))
-                    .foregroundStyle(showEXIFInspector ? NestColors.persimmon : .white.opacity(0.75))
-                    .frame(width: 28, height: 28)
-                    .background(Color.white.opacity(0.12), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help("EXIF 摄影参数（I）")
-
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
-                    .background(Color.white.opacity(0.14), in: Circle())
-            }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
@@ -361,94 +365,148 @@ public struct PhotoLightboxOverlayView: View {
         }
     }
 
-    // MARK: - Right EXIF Camera Inspector (`I` Key)
+    // MARK: - Right EXIF Camera Inspector (`I` Key) — Spec-Aligned Inset Cards + 2×2 Hardware Badges
 
     private func exifInspectorSidebar(_ item: DeviceMediaItem) -> some View {
         let ext = (item.filename as NSString).pathExtension.uppercased()
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("摄影参数档案")
-                        .font(NestFont.rowTitle)
-                        .foregroundStyle(.white)
-                    Text(item.path)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.42))
-                        .lineLimit(2)
-                }
+        let mpText: String = {
+            if let w = exif?.pixelWidth, let h = exif?.pixelHeight, w > 0, h > 0 {
+                return String(format: "%.1f MP", Double(w * h) / 1_000_000.0)
+            }
+            return item.kind == "video" ? "VIDEO" : "—"
+        }()
+        let colorText = exif?.colorProfile ?? "sRGB"
 
-                exifSection("文件规格") {
-                    exifRow("格式", ext.isEmpty ? "MEDIA" : ext)
-                    exifRow("文件大小", ByteFormat.gbString(item.byteSize))
-                    if let w = exif?.pixelWidth, let h = exif?.pixelHeight, w > 0, h > 0 {
-                        let mp = Double(w * h) / 1_000_000.0
-                        exifRow("分辨率", String(format: "%d × %d (%.1f MP)", w, h, mp))
+        return VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("摄影参数档案")
+                            .font(NestFont.rowTitle)
+                            .foregroundStyle(.white)
+                        Text(item.path)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.42))
+                            .lineLimit(2)
                     }
-                    if let prof = exif?.colorProfile, !prof.isEmpty {
-                        exifRow("色域配置", prof)
-                    }
-                    let dateStr = exif?.captureDate.map(formatDate) ?? String(item.modifiedAt.prefix(19)).replacingOccurrences(of: "T", with: " ")
-                    exifRow("拍摄/修改时间", dateStr)
-                }
 
-                if exif?.cameraModel != nil || exif?.lensModel != nil || exif?.fNumber != nil || exif?.isoSpeed != nil {
-                    exifSection("相机与曝光") {
+                    // 2×2 Compact Hardware Spec Badges (single-layer dark inset cards, 0.5pt hairline!)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        exifBadgeTile("格式", ext.isEmpty ? "MEDIA" : ext)
+                        exifBadgeTile("文件体积", ByteFormat.gbString(item.byteSize))
+                        exifBadgeTile("像素密度", mpText)
+                        exifBadgeTile("色域", colorText)
+                    }
+
+                    // Single-layer dark inset card with 0.5pt hairline dividers
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let w = exif?.pixelWidth, let h = exif?.pixelHeight, w > 0, h > 0 {
+                            exifInsetRow("精确分辨率", "\(w) × \(h)")
+                            darkHairline
+                        }
+                        let dateStr = exif?.captureDate.map(formatDate) ?? String(item.modifiedAt.prefix(19)).replacingOccurrences(of: "T", with: " ")
+                        exifInsetRow("拍摄 / 修改时间", dateStr)
                         if let model = exif?.cameraModel, !model.isEmpty {
-                            exifRow("拍摄机型", model)
+                            darkHairline
+                            exifInsetRow("拍摄机型", model)
                         }
                         if let lens = exif?.lensModel, !lens.isEmpty {
-                            exifRow("镜头", lens)
+                            darkHairline
+                            exifInsetRow("镜头", lens)
                         }
                         if let focal = exif?.focalLengthMM {
-                            exifRow("焦距", String(format: "%.1f mm", focal))
+                            darkHairline
+                            exifInsetRow("焦距", String(format: "%.1f mm", focal))
                         }
                         if let f = exif?.fNumber {
-                            exifRow("光圈", String(format: "f/%.1f", f))
+                            darkHairline
+                            exifInsetRow("光圈", String(format: "f/%.1f", f))
                         }
                         if let exp = exif?.exposureTimeSeconds, exp > 0 {
+                            darkHairline
                             let expStr = exp < 1.0 ? "1/\(Int((1.0 / exp).rounded())) s" : String(format: "%.2f s", exp)
-                            exifRow("快门速度", expStr)
+                            exifInsetRow("快门速度", expStr)
                         }
                         if let iso = exif?.isoSpeed {
-                            exifRow("ISO", "\(iso)")
+                            darkHairline
+                            exifInsetRow("ISO", "\(iso)")
+                        }
+                        if let lat = exif?.latitude, let lon = exif?.longitude {
+                            darkHairline
+                            exifInsetRow("GPS 坐标", String(format: "%.4f, %.4f", lat, lon), mono: true)
                         }
                     }
+                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+                    )
                 }
+                .padding(18)
+            }
 
-                if let lat = exif?.latitude, let lon = exif?.longitude {
-                    exifSection("位置信息") {
-                        exifRow("GPS 坐标", String(format: "%.4f, %.4f", lat, lon), mono: true)
-                    }
-                }
-
+            // Anchored Underlined Footer Strip (Liquid-Glass-Design-Spec Section 5!)
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
+            HStack {
                 if let localURL {
-                    Button("在访达中显示本机缓存") {
+                    Button("访达显示缓存") {
                         NSWorkspace.shared.activateFileViewerSelecting([localURL])
                     }
                     .buttonStyle(.plain)
                     .font(NestFont.captionMedium)
-                    .foregroundStyle(NestColors.persimmon)
-                    .padding(.top, 4)
+                    .underline()
+                    .foregroundStyle(.white.opacity(0.82))
                 }
-            }
-            .padding(20)
-        }
-    }
-
-    private func exifSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
+                Spacer()
+                Button("拷贝参数") {
+                    let summary = "\(item.filename) · \(ext) · \(ByteFormat.gbString(item.byteSize)) · \(mpText) · \(colorText)"
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(summary, forType: .string)
+                    store.showToast(.info, "已拷贝摄影参数摘要")
+                }
+                .buttonStyle(.plain)
                 .font(NestFont.captionMedium)
-                .foregroundStyle(.white.opacity(0.45))
-            content()
+                .underline()
+                .foregroundStyle(.white.opacity(0.82))
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
         }
     }
 
-    private func exifRow(_ label: String, _ value: String, mono: Bool = false) -> some View {
+    private var darkHairline: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.07))
+            .frame(height: 0.5)
+            .padding(.horizontal, 12)
+    }
+
+    private func exifBadgeTile(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.45))
+            Text(value)
+                .font(NestFont.captionMedium)
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.95))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.5)
+        )
+    }
+
+    private func exifInsetRow(_ label: String, _ value: String, mono: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(label)
                 .font(NestFont.caption)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.white.opacity(0.55))
             Spacer(minLength: 8)
             Text(value)
                 .font(mono ? .system(size: 11, design: .monospaced) : NestFont.captionMedium)
@@ -457,6 +515,8 @@ public struct PhotoLightboxOverlayView: View {
                 .multilineTextAlignment(.trailing)
                 .lineLimit(2)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
     }
 
     // MARK: - Bottom Filmstrip
@@ -496,10 +556,10 @@ public struct PhotoLightboxOverlayView: View {
     private func navArrowButton(systemName: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 38, height: 38)
-                .background(Color.white.opacity(0.16), in: Circle())
+                .nestLiquidGlassCircle(darkOverlay: true, interactive: true)
         }
         .buttonStyle(.plain)
     }
